@@ -59,12 +59,22 @@ export function createEffects(scene) {
 
   function burst({ type, point, strength, attack, direction, hard, launched, blocked }) {
     const travel = direction ?? still;
-    const heat = attack === 'hook' ? 0x75f5ff : attack === 'slam' ? 0xffab69 : 0xffdf65;
+    const heat = { hook: 0x75f5ff, slam: 0xffab69, impact: 0xffca55, tackle: 0xf5a5ff }[attack] ?? 0xffdf65;
+    if (type === 'special') {
+      const color = attack === 'ultra' ? 0x87fbd3 : attack === 'impact' ? 0xffca55 : 0xf5a5ff;
+      emit('ring', point, color, 0.68 + strength * 1.10, 0.30, still);
+      emit('star', point, 0xfff9d8, 0.45 + strength * 0.54, 0.19, still);
+      for (let i = 0; i < 5; i++) {
+        spread.set(Math.cos(i * 1.26), 0.5, Math.sin(i * 1.26)).multiplyScalar(2 * strength);
+        emit('pixel', point, color, 0.31, 0.19 + i * 0.015, spread);
+      }
+      return;
+    }
     if (type === 'swing' || type === 'flight') {
       const flight = type === 'flight';
       const color = flight ? 0xfff18b : heat;
       const heading = attack === 'slam' ? travel.clone().add(new Vector3(0, -0.85, 0)) : travel;
-      const length = 0.32 + strength * (attack === 'hook' ? 0.70 : 0.49);
+      const length = 0.32 + strength * (attack === 'impact' || attack === 'tackle' ? 1.15 : attack === 'hook' ? 0.70 : 0.49);
       emit('line', point, color, length, 0.10 + strength * 0.060, still, heading);
       if (attack === 'hook' || flight) {
         const tail = point.clone().addScaledVector(travel, -length * 0.32).add(new Vector3(0, 0.06, 0));

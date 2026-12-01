@@ -24,6 +24,23 @@
       </div>
     </header>
     <p id="practice-indicator" hidden>テストプレイ</p>
+    <section id="techniques" hidden aria-label="カードとスペシャル技">
+      <div class="technique-gauge">
+        <span>スペシャル技</span>
+        <div id="special-meter" role="meter" aria-label="スペシャル技ゲージ" aria-valuemin="0" aria-valuemax="3" aria-valuenow="0"></div>
+        <output id="special-count">0 / 3</output>
+      </div>
+      <div class="technique-actions">
+        <button id="card-menu" type="button" aria-expanded="false" aria-controls="technique-panel">カード <kbd class="desktop-guide">C</kbd></button>
+        <button id="special-menu" type="button" aria-expanded="false" aria-controls="technique-panel" disabled>発動 <kbd class="desktop-guide">E</kbd></button>
+      </div>
+      <p id="technique-status" role="status"></p>
+    </section>
+    <section id="technique-panel" hidden aria-labelledby="technique-title">
+      <header><h2 id="technique-title"></h2><button id="technique-close" type="button" aria-label="選択を閉じる">×</button></header>
+      <div id="technique-options"></div>
+      <button id="card-cancel" type="button" hidden>カードをキャンセル <kbd class="desktop-guide">X</kbd></button>
+    </section>
     <div id="reticle" hidden></div>
     <div id="callout" aria-live="polite"></div>
     <div id="grips" hidden>
@@ -61,6 +78,7 @@
           <div><dt>D / 右クリック長押し</dt><dd>右腕を伸ばす</dd></div>
           <div><dt>腕を伸ばしてマウス移動</dt><dd>正面に突き、横に振り、下へ叩く</dd></div>
           <div><dt>キーやクリックを離す</dt><dd>腕を縮めてガード</dd></div>
+          <div><dt>C / E</dt><dd>カード / スペシャル技を開く。1〜3で選ぶ</dd></div>
         </dl>
         <dl id="touch-guide" class="touch-guide">
           <div><dt>左右の腕ボタンを長押し</dt><dd>対応する腕を伸ばす</dd></div>
@@ -68,6 +86,7 @@
           <div><dt>ボタン以外をスワイプ</dt><dd>視点だけを動かす</dd></div>
           <div><dt>床を狙って腕を伸ばす</dt><dd>接地した拳で身体を引く</dd></div>
           <div><dt>ジャンプ</dt><dd>接地中に下中央のボタンをタップ</dd></div>
+          <div><dt>カード・発動</dt><dd>画面上のボタンから選ぶ</dd></div>
         </dl>
         <p class="footnote desktop-guide">キーボード＋マウス <span>／</span> Esc でポーズ</p>
         <p id="landscape-hint" class="footnote touch-guide">横画面にしてプレイしてください。</p>

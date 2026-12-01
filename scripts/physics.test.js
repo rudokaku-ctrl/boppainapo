@@ -407,8 +407,9 @@ test('a real glove contact can end a round and a fresh round restores both fight
     }
     armTip(arm).link.setLinvel({ x: 0, y: 0, z: -14 }, true);
     cpu.hp = 10;
-    const reports = match.step(input(), false);
+    const reports = match.step({ ...input(), card: 'hit' }, false);
     assert.ok(reports.some(report => report.type === 'hit' && report.defender === 1));
+    assert.equal(match.techniques.charge, 1);
     assert.equal(match.winner, 0);
     assert.equal(cpu.hp, 0);
   } finally {

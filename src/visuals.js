@@ -364,6 +364,9 @@ export function createView(canvas) {
       if (weakKo) fruit.rotation.z += fighter.id === 0 ? -0.68 : 0.68;
       fruit.position.y = -BODY_Y - (weakKo ? 0.12 : 0);
       const leafSway = fighter.leaves;
+      if (fighter.special?.id === 'tackle') {
+        fruit.rotation.x += fighter.special.phase === 'dash' ? -0.32 : fighter.special.phase === 'charge' ? 0.10 : 0;
+      }
       crown.rotation.z = leafSway.z + pulse * 0.31 + Math.sin(match.time * 2.3) * 0.025;
       crown.rotation.x = leafSway.x - pulse * 0.28;
       for (const [i, leg] of legs.entries()) {
@@ -381,6 +384,7 @@ export function createView(canvas) {
           visual.points[j + 1].set(p.x, p.y, p.z);
         });
         updateTube(visual);
+        visual.fist.scale.setScalar(physical.fistScale);
       });
     }
     if (title || end) {

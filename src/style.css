@@ -232,6 +232,48 @@ dd { margin: 0; font-size: .9rem; font-weight: 700; }
 }
 #game[data-portrait-blocked] :is(#hud, #practice-indicator) { visibility: hidden; }
 #overlay { z-index: 3; }
+
+#techniques {
+  position: absolute; top: clamp(70px, 12vh, 110px); left: 50%; translate: -50%; z-index: 2;
+  display: grid; gap: 5px; justify-items: center; width: min(265px, 66vw);
+  font-size: .79rem; font-weight: 850; color: #fff8e5; pointer-events: none;
+}
+.technique-gauge {
+  display: flex; align-items: center; gap: 7px; white-space: nowrap; max-width: 100%;
+  background: #241735eb; border: 1px solid #ffe14cbb; border-radius: 7px;
+  padding: 5px 8px; box-shadow: 0 3px 0 #231633;
+}
+#special-meter { display: flex; gap: 3px; }
+#special-meter i { width: clamp(12px, 2vw, 22px); height: 9px; border-radius: 2px; background: #fff5de38; }
+#special-meter i[data-filled] { background: var(--yellow); box-shadow: 0 0 7px #ffe14c6b; }
+.technique-actions { display: flex; gap: 5px; }
+#techniques button, #technique-panel button {
+  pointer-events: auto; touch-action: manipulation; cursor: pointer; font: inherit; color: inherit;
+  background: #38244efa; border: 1px solid #fff8e571; border-radius: 6px; padding: 4px 8px;
+}
+#techniques button:disabled, #technique-panel button:disabled { cursor: default; opacity: .46; }
+#techniques[data-ready] #special-menu { background: var(--yellow); color: var(--ink); border-color: #fff4a5; }
+#technique-status { margin: 0; min-height: 1.2em; text-align: center; text-shadow: 0 2px 3px #231633, 0 1px 4px #231633; }
+#technique-status[data-active] { color: var(--mint); }
+#technique-panel {
+  position: absolute; z-index: 3; left: 50%; top: 50%; translate: -50% -50%;
+  width: min(420px, 82vw); max-height: 84dvh; overflow: auto;
+  padding: 12px; border: 2px solid #ffe14c; border-radius: 12px; background: #241735f5;
+  box-shadow: 0 5px 0 #1a1026, 0 10px 30px #130e2990;
+  font-size: .9rem; font-weight: 850;
+}
+#technique-panel header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+#technique-panel h2 { color: var(--yellow); font-size: 1.08rem; margin: 0; }
+#technique-options { display: grid; gap: 5px; }
+#technique-options button { text-align: left; padding: 7px 10px; }
+#technique-options small { display: block; font-weight: 600; color: #f1e2c8; line-height: 1.2; margin-top: 2px; }
+#card-cancel { margin-top: 8px; }
+#techniques kbd, #technique-panel kbd { font-size: .78em; color: inherit; opacity: .78; margin-inline: 2px; }
+.is-touch #techniques { top: calc(var(--safe-top) + 42px); font-size: .72rem; }
+.is-touch .technique-actions button { min-height: 30px; }
+#game[data-special=impact] :is([data-touch-role=right],.grip:last-child),
+#game:is([data-special=ultra],[data-special=tackle]) :is(.arm-key,.grip),
+#game[data-special] .jump-key { opacity: .42; }
 #overlay #actions { max-width: min(680px, 100%); }
 @media (max-height: 380px) {
   #game.is-touch #actions { gap: 7px; }

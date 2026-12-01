@@ -29,7 +29,7 @@ const callout = select('callout');
 const keys = new Set();
 const buttons = [false, false];
 const look = { yaw: 0, pitch: 0 };
-let match, view, audio, screen = 'title', starting = false, fallback = false;
+let match, view, audio, screen = 'title', starting = false, leaving = false, fallback = false;
 let timeBank = 0, previousFrame = 0, shake = 0, flash = 0, callUntil = 0, roundIntro = 0;
 let resultAt = Infinity;
 const primaryPointer = window.matchMedia('(pointer: coarse)');
@@ -184,10 +184,14 @@ function show(next) {
   }
 }
 
+function syncStartButtons() {
+  primary.disabled = practiceStart.disabled = restart.disabled = starting || leaving;
+}
+
 async function startFromClick({ reset = false, practice = match?.practice ?? false } = {}) {
-  if (starting || !match) return;
+  if (starting || leaving || !match) return;
   starting = true;
-  primary.disabled = practiceStart.disabled = true;
+  syncStartButtons();
   status.textContent = '';
   try {
     const AudioContextClass = window.AudioContext ?? window.webkitAudioContext;
@@ -208,8 +212,8 @@ async function startFromClick({ reset = false, practice = match?.practice ?? fal
   if (fresh) newRound(practice);
   show('play');
   await capture;
-  primary.disabled = practiceStart.disabled = false;
   starting = false;
+  syncStartButtons();
 }
 
 function lockPointer() {
@@ -254,11 +258,16 @@ touchPause.addEventListener('click', () => { if (screen === 'play') show('pause'
 primary.addEventListener('click', () => { void startFromClick(); });
 practiceStart.addEventListener('click', () => { void startFromClick({ practice: true }); });
 restart.addEventListener('click', () => { void startFromClick({ reset: true }); });
-function quitMatch() {
+async function quitMatch() {
+  leaving = true;
+  syncStartButtons();
   newRound();
   for (let n = 0; n < 48; n++) match.step(readControls(keys, buttons, look.yaw, look.pitch), false);
   show('title');
-  void display.exit().then(syncDisplayLabel);
+  await display.exit();
+  leaving = false;
+  syncDisplayLabel();
+  syncStartButtons();
 }
 secondary.addEventListener('click', quitMatch);
 select('rotate-exit').addEventListener('click', quitMatch);
@@ -377,7 +386,7 @@ try {
   newRound();
   for (let n = 0; n < 48; n++) match.step(readControls(keys, buttons, look.yaw, look.pitch), false);
   show('title');
-  primary.disabled = practiceStart.disabled = false;
+  syncStartButtons();
   requestAnimationFrame(render);
 } catch (error) {
   console.error(error);

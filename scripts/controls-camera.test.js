@@ -49,6 +49,7 @@ test('jump consumes a ground contact, keeps the arms active and sways the leaves
     assert.equal(player.grounded, true);
     assert.ok(fist.translation().z < startFist.z - 1);
     assert.ok(player.leafVelocity.length() > 0.25);
+    assert.ok(player.landing > 0.04, 'floor impact briefly squashes the body');
     match.step({ ...press, jump: true }, false);
     assert.ok(player.body.linvel().y > 3);
   } finally {

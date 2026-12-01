@@ -312,7 +312,7 @@ function shadowMesh(scene) {
 
 export function createView(canvas) {
   const renderer = new T.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.65));
+  const mobileDisplay = window.matchMedia('(pointer: coarse)');
   renderer.outputColorSpace = T.SRGBColorSpace;
   renderer.toneMapping = T.ACESFilmicToneMapping;
   const scene = new T.Scene();
@@ -332,6 +332,7 @@ export function createView(canvas) {
   });
 
   function fit() {
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, mobileDisplay.matches ? 1.25 : 1.65));
     renderer.setSize(canvas.clientWidth, canvas.clientHeight, false);
     camera.aspect = canvas.clientWidth / Math.max(1, canvas.clientHeight);
     camera.updateProjectionMatrix();
@@ -367,7 +368,8 @@ export function createView(canvas) {
       const pulse = Math.cos(match.time * 19) * fighter.wobble;
       fruit.rotation.z = pulse * fighter.tilt.x * 0.35;
       fruit.rotation.x = pulse * fighter.tilt.z * 0.40;
-      fruit.scale.set(1 + pulse * 0.12, 1 - Math.abs(pulse) * 0.16, 1 + pulse * 0.10);
+      const squash = fighter.landing;
+      fruit.scale.set(1 + pulse * 0.12 + squash * 0.5, 1 - Math.abs(pulse) * 0.16 - squash, 1 + pulse * 0.10 + squash * 0.5);
       const weakKo = end && fighter.hp <= 0 && fighter.phase === 'ready';
       if (weakKo) fruit.rotation.z += fighter.id === 0 ? -0.68 : 0.68;
       fruit.position.y = -BODY_Y - (weakKo ? 0.12 : 0);

@@ -1,9 +1,13 @@
 import { newMatch, preparePhysics, STEP } from './physics.js';
 import { createView } from './visuals.js';
 import { GAME_KEYS, readControls } from './input.js';
+import { bindTouchPad, createTouchInput, isTouchPointer } from './touch.js';
 
 const select = id => document.getElementById(id);
+const game = select('game');
 const canvas = select('arena');
+const touchSurface = select('touch-controls');
+const touchPause = select('touch-pause');
 const overlay = select('overlay');
 const primary = select('primary');
 const secondary = select('secondary');
@@ -19,6 +23,10 @@ let jumpQueued = false;
 let match, view, audio, screen = 'title', starting = false, fallback = false;
 let timeBank = 0, previousFrame = 0, shake = 0, flash = 0, callUntil = 0, roundIntro = 0;
 let resultAt = Infinity;
+const primaryPointer = window.matchMedia('(pointer: coarse)');
+let touchMode = primaryPointer.matches;
+const touch = createTouchInput();
+const touchPad = bindTouchPad(game, touchSurface, touch, () => touchMode && screen === 'play');
 
 const controls = {
   hud: select('hud'), reticle: select('reticle'), grips: select('grips'),
@@ -26,6 +34,30 @@ const controls = {
   hp: [select('hp-you'), select('hp-cpu')],
   reach: [select('reach-left'), select('reach-right')],
 };
+
+function syncControlVisibility() {
+  game.classList.toggle('is-touch', touchMode);
+  const playing = screen === 'play';
+  controls.grips.hidden = !playing || touchMode;
+  touchSurface.hidden = touchPause.hidden = !playing || !touchMode;
+}
+
+function setTouchMode(value) {
+  if (touchMode === value) return;
+  touchMode = value;
+  touchPad.clear();
+  syncControlVisibility();
+  if (touchMode && document.pointerLockElement === canvas) document.exitPointerLock();
+}
+
+function canPlay() {
+  return screen === 'play' && match.winner === null && match.fighters[0].phase === 'ready';
+}
+
+function turn(dx, dy, yawRate, pitchRate) {
+  look.yaw -= dx * yawRate;
+  look.pitch = Math.max(-1.10, Math.min(1.10, look.pitch - dy * pitchRate));
+}
 
 function sound(type, strength) {
   if (!audio || audio.state !== 'running') return;
@@ -47,6 +79,7 @@ function clearInput() {
   keys.clear();
   buttons.fill(false);
   jumpQueued = false;
+  touchPad.clear();
 }
 
 function newRound() {
@@ -67,7 +100,9 @@ function show(next) {
   overlay.hidden = next === 'play';
   overlay.dataset.screen = next;
   controls.hud.hidden = next === 'title';
-  controls.reticle.hidden = controls.grips.hidden = next !== 'play';
+  controls.reticle.hidden = next !== 'play';
+  syncControlVisibility();
+  touch.setLocked(!canPlay());
   if (next === 'play') {
     primary.blur();
     return;
@@ -77,7 +112,8 @@ function show(next) {
   callout.textContent = '';
   status.textContent = '';
   secondary.hidden = next === 'title';
-  select('controls').hidden = next === 'result';
+  select('controls').hidden = select('touch-guide').hidden = next === 'result';
+  select('landscape-hint').hidden = next === 'result';
   if (next === 'title') {
     headline.replaceChildren(...['ボッ', 'パイナポー！'].map(text => {
       const span = document.createElement('span');
@@ -114,11 +150,13 @@ async function startFromClick() {
   }
 
   fallback = false;
-  try {
-    if (!canvas.requestPointerLock) throw new Error('Pointer lock unavailable');
-    await lockPointer();
-  } catch {
-    fallback = true;
+  if (!touchMode) {
+    try {
+      if (!canvas.requestPointerLock) throw new Error('Pointer lock unavailable');
+      await lockPointer();
+    } catch {
+      fallback = true;
+    }
   }
   if (screen !== 'pause') newRound();
   show('play');
@@ -156,6 +194,15 @@ function lockPointer() {
   });
 }
 
+game.addEventListener('pointerdown', event => {
+  if (isTouchPointer(event)) setTouchMode(true);
+  else if (event.pointerType === 'mouse' && screen !== 'play') setTouchMode(false);
+}, { capture: true });
+primaryPointer.addEventListener('change', event => {
+  if (screen !== 'play') setTouchMode(event.matches);
+});
+window.matchMedia('(orientation: landscape)').addEventListener('change', () => touchPad.clear());
+touchPause.addEventListener('click', () => { if (screen === 'play') show('pause'); });
 primary.addEventListener('click', startFromClick);
 secondary.addEventListener('click', () => {
   newRound();
@@ -164,7 +211,7 @@ secondary.addEventListener('click', () => {
 });
 document.addEventListener('pointerlockchange', () => {
   if (document.pointerLockElement === canvas) fallback = false;
-  else if (screen === 'play' && !fallback && !starting) show('pause');
+  else if (screen === 'play' && !touchMode && !fallback && !starting) show('pause');
 });
 window.addEventListener('blur', () => { if (screen === 'play') show('pause'); });
 document.addEventListener('visibilitychange', () => {
@@ -177,7 +224,7 @@ document.addEventListener('keydown', event => {
   }
   if (screen !== 'play' || !GAME_KEYS.has(event.code) || event.ctrlKey || event.metaKey) return;
   event.preventDefault();
-  if (event.code === 'Space' && !event.repeat && match.winner === null && match.fighters[0].phase === 'ready') {
+  if (event.code === 'Space' && !event.repeat && canPlay()) {
     jumpQueued = true;
   }
   keys.add(event.code);
@@ -186,7 +233,7 @@ document.addEventListener('keyup', event => keys.delete(event.code));
 const buttonIndex = button => button === 0 ? 0 : button === 2 ? 1 : -1;
 canvas.addEventListener('mousedown', event => {
   const index = buttonIndex(event.button);
-  if (screen === 'play' && index >= 0) {
+  if (!touchMode && !event.sourceCapabilities?.firesTouchEvents && screen === 'play' && index >= 0) {
     event.preventDefault();
     buttons[index] = true;
   }
@@ -196,11 +243,9 @@ window.addEventListener('mouseup', event => {
   if (index >= 0) buttons[index] = false;
 });
 document.addEventListener('mousemove', event => {
-  if (screen !== 'play' || (!fallback && document.pointerLockElement !== canvas)) return;
+  if (touchMode || !canPlay() || (!fallback && document.pointerLockElement !== canvas)) return;
   if (fallback && event.target !== canvas) return;
-  if (match.fighters[0].phase !== 'ready' || match.winner !== null) return;
-  look.yaw -= Math.max(-260, Math.min(260, event.movementX)) * 0.0032;
-  look.pitch = Math.max(-1.10, Math.min(1.10, look.pitch - event.movementY * 0.0028));
+  turn(Math.max(-260, Math.min(260, event.movementX)), event.movementY, 0.0032, 0.0028);
 });
 canvas.addEventListener('contextmenu', event => event.preventDefault());
 
@@ -213,8 +258,14 @@ function updateHud() {
 }
 
 function updateMatch() {
-  const input = readControls(keys, buttons, jumpQueued, look.yaw, look.pitch);
+  const touchJump = touchMode && touch.consumeJump();
+  const input = readControls(keys, buttons, jumpQueued || touchJump, look.yaw, look.pitch);
   jumpQueued = false;
+  if (touchMode) {
+    const mobile = touch.state();
+    input.z = Math.max(-1, Math.min(1, input.z + mobile.z));
+    input.held = input.held.map((held, index) => held || mobile.held[index]);
+  }
   for (const report of match.step(input)) {
     view.burst(report);
     sound(report.type, report.strength);
@@ -229,6 +280,7 @@ function updateMatch() {
     const loser = match.fighters[1 - match.winner];
     resultAt = match.time + (loser.phase === 'launch' ? 1.16 : 0.31);
   }
+  touch.setLocked(!canPlay());
   if (match.time >= resultAt) show('result');
 }
 
@@ -236,6 +288,10 @@ function render(now) {
   const dt = Math.min((now - (previousFrame || now)) / 1000, 0.057);
   previousFrame = now;
   if (screen === 'play') {
+    if (touchMode) {
+      const delta = touch.consumeLook();
+      if (canPlay()) turn(delta.x, delta.y, 0.006, 0.005);
+    }
     timeBank += dt;
     while (timeBank >= STEP && screen === 'play') {
       updateMatch();
@@ -250,6 +306,7 @@ function render(now) {
     }
     if (roundIntro <= 0 && callUntil <= match.time) callout.textContent = '';
     updateHud();
+    if (touchMode && screen === 'play') touchPad.render(!canPlay());
   }
   if (screen !== 'pause') {
     shake *= Math.exp(-dt * 11);
@@ -261,6 +318,7 @@ function render(now) {
   requestAnimationFrame(render);
 }
 
+syncControlVisibility();
 try {
   await preparePhysics();
   view = createView(canvas);
@@ -272,5 +330,5 @@ try {
 } catch (error) {
   console.error(error);
   primary.textContent = '起動できませんでした';
-  status.textContent = 'WebGL 2 が使える PC ブラウザでページを開き直してください。';
+  status.textContent = 'WebGL 2 に対応したブラウザでページを開き直してください。';
 }

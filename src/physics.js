@@ -39,7 +39,7 @@ function makeFighter(world, contacts, id, z, yaw) {
     .setMass(0.8).setFriction(0.12).setRestitution(0)
     .setCollisionGroups(groups(BODY_BIT[id], env)), body);
   const fighter = { id, body, yaw, bodyYaw: yaw, pitch: 0, hp: 100,
-    immuneUntil: 0, recoil: v(), wobble: 0, tilt: v(), gait: 0, arms: [],
+    immuneUntil: 0, recoil: v(), wobble: 0, landing: 0, tilt: v(), gait: 0, arms: [],
     foot, hull: [foot], grounded: true, phase: 'ready', phaseSince: 0,
     leaves: v(), leafVelocity: v(), previousVelocity: v() };
   function hurtbox(shape, y, kind) {
@@ -399,6 +399,7 @@ export function newMatch(random = Math.random) {
       if (second.kind === 'fist') hitPairs.push([second, first]);
     });
     for (const fighter of fighters) {
+      const wasGrounded = fighter.grounded;
       fighter.grounded = false;
       if (fighter.body.linvel().y < 0.75) {
         const feet = fighter.phase === 'ready' ? [fighter.foot] : fighter.hull;
@@ -408,6 +409,10 @@ export function newMatch(random = Math.random) {
           });
           if (fighter.grounded) break;
         }
+      }
+      fighter.landing *= Math.exp(-STEP * 14);
+      if (!wasGrounded && fighter.grounded && fighter.phase === 'ready' && fighter.velocity.y < -2) {
+        fighter.landing = Math.min(0.13, -fighter.velocity.y * 0.026);
       }
       updateLeaves(fighter);
       fighter.wobble *= Math.exp(-STEP * 4.0);

@@ -56,8 +56,8 @@ button:disabled { cursor: wait; opacity: .76; }
 #secondary:hover { background: #594477; }
 #status { min-height: 1em; margin: 15px 0 4px; color: #ffd0c7; font-size: .95rem; }
 #status:empty { margin: 0; min-height: 0; }
-#controls { display: grid; grid-template-columns: repeat(2, minmax(130px, 1fr)); gap: 8px 26px; margin: 27px 0 12px; width: fit-content; }
-#controls div { display: grid; gap: 2px; border-left: 2px solid #fff5de45; padding-left: 9px; }
+#controls, #touch-guide { display: grid; grid-template-columns: repeat(2, minmax(130px, 1fr)); gap: 8px 26px; margin: 27px 0 12px; width: fit-content; }
+#controls div, #touch-guide div { display: grid; gap: 2px; border-left: 2px solid #fff5de45; padding-left: 9px; }
 dt { color: var(--mint); font-size: .84rem; font-weight: 900; }
 dd { margin: 0; font-size: .9rem; font-weight: 700; }
 .footnote { font-size: .82rem; color: #e0d2ed; margin: 16px 0 0; letter-spacing: .025em; }
@@ -65,7 +65,7 @@ dd { margin: 0; font-size: .9rem; font-weight: 700; }
 #overlay:not([data-screen=title]) { justify-content: center; text-align: center; }
 #overlay:not([data-screen=title]) .shade { background: #241638a8; }
 #overlay:not([data-screen=title]) :is(.eyebrow,#actions) { justify-content: center; }
-#overlay:not([data-screen=title]) #controls { margin-inline: auto; text-align: left; }
+#overlay:not([data-screen=title]) :is(#controls,#touch-guide) { margin-inline: auto; text-align: left; }
 @media (max-height: 630px) {
   h1 { font-size: clamp(35px, 7vw, 74px); margin-block: 8px; }
   #subtitle { margin-bottom: 14px; }
@@ -78,3 +78,149 @@ dd { margin: 0; font-size: .9rem; font-weight: 700; }
   #controls { gap: 7px 12px; }
 }
 #callout.small { font-size: clamp(23px, 4.2vw, 49px); color: var(--mint); }
+
+#touch-guide, #landscape-hint { display: none; }
+#game.is-touch .desktop-guide { display: none; }
+#game.is-touch #touch-guide { display: grid; }
+#game.is-touch {
+  --safe-left: max(12px, calc(env(safe-area-inset-left) + 8px));
+  --safe-right: max(12px, calc(env(safe-area-inset-right) + 8px));
+  --safe-bottom: max(13px, calc(env(safe-area-inset-bottom) + 7px));
+  --safe-top: max(8px, calc(env(safe-area-inset-top) + 6px));
+}
+.is-touch #hud {
+  inset: var(--safe-top) var(--safe-right) auto var(--safe-left);
+}
+.is-touch #overlay {
+  padding-inline: max(var(--safe-left), 4vw) max(var(--safe-right), 4vw);
+  padding-block: var(--safe-top) var(--safe-bottom);
+}
+#touch-controls {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+  --lane-size: min(26%, 305px);
+  --arm-size: clamp(72px, min(25dvh, 18vw), 124px);
+  --stick-size: clamp(62px, min(21dvh, 15vw), 104px);
+  --jump-size: clamp(60px, min(19dvh, 13vw), 91px);
+}
+#touch-controls[data-locked] { opacity: .34; }
+.touch-lane { position: absolute; inset-block: 0; width: var(--lane-size); }
+.touch-lane.left { left: 0; color: var(--mint); }
+.touch-lane.right { right: 0; color: #ffa2bc; }
+.touch-key {
+  position: absolute;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 3px;
+  padding: 0;
+  border: 2px solid currentColor;
+  border-radius: 50%;
+  color: #fff5dd;
+  background: #25193785;
+  box-shadow: 0 3px 9px #1810214d, inset 0 0 0 2px #e0c5ff20;
+  text-shadow: 0 1px 2px #181021;
+  touch-action: none;
+  font: inherit;
+  font-size: clamp(11px, 1.7dvh, 15px);
+  font-weight: 950;
+}
+.touch-key > * { pointer-events: none; }
+.touch-key:hover { background: #25193785; }
+.touch-key:active { transform: none; }
+.touch-key[data-active] { color: #fff4bd; background: #665648bc; border-color: #fff4bd; }
+.arm-key {
+  bottom: var(--safe-bottom);
+  width: var(--arm-size);
+  height: var(--arm-size);
+  color: inherit;
+}
+.touch-lane.left .arm-key { left: var(--safe-left); }
+.touch-lane.right .arm-key { right: var(--safe-right); }
+.glove-icon {
+  position: relative;
+  width: clamp(24px, 7.5dvh, 39px);
+  aspect-ratio: 1.12;
+  border-radius: 60% 73% 58% 36%;
+  background: currentColor;
+  transform: rotate(-16deg);
+  translate: 3px 0;
+}
+.glove-icon::before {
+  content: "";
+  position: absolute;
+  width: 44%;
+  height: 65%;
+  left: -22%;
+  top: 24%;
+  border-radius: 50%;
+  background: currentColor;
+  rotate: 17deg;
+}
+.glove-icon::after {
+  content: "";
+  position: absolute;
+  left: 15%;
+  bottom: -11%;
+  width: 60%;
+  height: 30%;
+  border-radius: 2px;
+  background: currentColor;
+  border-top: 2px solid #291d40;
+}
+.touch-lane.right .glove-icon { transform: scaleX(-1) rotate(-16deg); translate: -3px 0; }
+.touch-stick {
+  z-index: 1;
+  left: max(33%, calc(var(--lane-size) + var(--stick-size) / 2 + 6px),
+    calc(var(--safe-left) + var(--arm-size) + var(--stick-size) / 2 + 8px));
+  bottom: var(--safe-bottom);
+  translate: -50% 0;
+  width: var(--stick-size);
+  height: var(--stick-size);
+  border-color: #dfd0f0bf;
+}
+.stick-thumb {
+  position: absolute; left: 50%; top: calc(50% + var(--stick-offset, 0%));
+  translate: -50% -50%;
+  width: 46%; aspect-ratio: 1;
+  border: 1px solid #fff9e6cc;
+  border-radius: 50%;
+  background: #c6a9ede0;
+  box-shadow: 0 2px 4px #27193480;
+}
+.stick-arrow { position: absolute; left: 50%; translate: -50% 0; width: 0; height: 0; border: 5px solid transparent; }
+.stick-arrow.up { top: 3px; border-top: 0; border-bottom-color: #fff5e5bd; }
+.stick-arrow.down { bottom: 3px; border-bottom: 0; border-top-color: #fff5e5bd; }
+.jump-key {
+  z-index: 2;
+  width: var(--jump-size); height: var(--jump-size);
+  left: 50%; bottom: var(--safe-bottom); translate: -50% 0;
+  color: #ffe784;
+}
+.jump-key span { line-height: .86; font-size: clamp(20px, 6dvh, 35px); }
+#touch-pause {
+  z-index: 2;
+  top: calc(var(--safe-top) + clamp(45px, 11dvh, 83px));
+  right: var(--safe-right);
+  width: 44px; height: 44px;
+  border-color: #f8e9f798;
+}
+#touch-pause span { width: 13px; height: 15px; border-inline: 4px solid currentColor; }
+
+@media (orientation: portrait) {
+  #game.is-touch #landscape-hint { display: block; }
+  .touch-stick { left: 37%; bottom: calc(var(--safe-bottom) + var(--jump-size) + 8px); }
+}
+@media (orientation: landscape) and (max-height: 480px) {
+  #game.is-touch #overlay h1 { font-size: clamp(31px, 10dvh, 48px); }
+  #game.is-touch #subtitle { margin-bottom: 10px; }
+  #touch-guide { margin: 13px 0 0; gap: 5px 20px; }
+  #game.is-touch #actions button { padding: 8px 21px; }
+  #game.is-touch .round span { margin-top: 4px; }
+}

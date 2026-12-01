@@ -2,7 +2,7 @@
 <html lang="ja">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="description" content="伸ばして、振って、パインを飛ばせ。一人称3D物理ボクシング。">
   <title>ボッパイナポー！</title>
   <link rel="stylesheet" href="/src/style.css">
@@ -29,6 +29,25 @@
       <div class="grip"><b>A / 左</b><span class="reach"><i id="reach-left"></i></span><span>左腕</span></div>
       <div class="grip"><b>D / 右</b><span class="reach"><i id="reach-right"></i></span><span>右腕</span></div>
     </div>
+    <div id="touch-controls" role="group" aria-label="タッチ操作" hidden>
+      <div class="touch-lane left" data-touch-role="left">
+        <button class="touch-key arm-key" data-touch-role="left" type="button" aria-label="左腕を伸ばす" aria-pressed="false" tabindex="-1">
+          <span class="glove-icon" aria-hidden="true"></span><span>左腕</span>
+        </button>
+      </div>
+      <div class="touch-lane right" data-touch-role="right">
+        <button class="touch-key arm-key" data-touch-role="right" type="button" aria-label="右腕を伸ばす" aria-pressed="false" tabindex="-1">
+          <span class="glove-icon" aria-hidden="true"></span><span>右腕</span>
+        </button>
+      </div>
+      <div class="touch-key touch-stick" data-touch-role="move" role="img" aria-label="上下スティックで前後移動">
+        <span class="stick-arrow up" aria-hidden="true"></span>
+        <span class="stick-thumb" aria-hidden="true"></span>
+        <span class="stick-arrow down" aria-hidden="true"></span>
+      </div>
+      <button class="touch-key jump-key" data-touch-role="jump" type="button" tabindex="-1"><span aria-hidden="true">↑</span>ジャンプ</button>
+    </div>
+    <button id="touch-pause" class="touch-key" data-touch-role="system" type="button" aria-label="ポーズ" hidden><span aria-hidden="true"></span></button>
     <section id="overlay" data-screen="title">
       <div class="shade"></div>
       <div class="sheet">
@@ -40,7 +59,7 @@
           <button id="secondary" type="button" hidden>タイトルへ</button>
         </div>
         <p id="status" role="status"></p>
-        <dl id="controls">
+        <dl id="controls" class="desktop-guide">
           <div><dt>W / S</dt><dd>前進 / 後進</dd></div>
           <div><dt>Space</dt><dd>ジャンプ</dd></div>
           <div><dt>A / 左クリック長押し</dt><dd>左腕を伸ばす</dd></div>
@@ -48,7 +67,14 @@
           <div><dt>マウス移動</dt><dd>視点・腕を振る</dd></div>
           <div><dt>キーやクリックを離す</dt><dd>腕を縮めてガード</dd></div>
         </dl>
-        <p class="footnote">キーボード＋マウス <span>／</span> Esc でポーズ</p>
+        <dl id="touch-guide" class="touch-guide">
+          <div><dt>左右を長押し</dt><dd>対応する腕を伸ばす</dd></div>
+          <div><dt>画面をスワイプ</dt><dd>腕を伸ばしながら視点を振る</dd></div>
+          <div><dt>スティックを上下</dt><dd>前進 / 後進</dd></div>
+          <div><dt>ジャンプ</dt><dd>接地中にタップ</dd></div>
+        </dl>
+        <p class="footnote desktop-guide">キーボード＋マウス <span>／</span> Esc でポーズ</p>
+        <p id="landscape-hint" class="footnote touch-guide">画面を横にすると操作しやすくなります。</p>
       </div>
     </section>
   </main>

@@ -1,0 +1,95 @@
+import { Euler, Matrix4, Quaternion, Vector3 } from 'three';
+import { fighterPosition, RING } from './physics.js';
+
+const UP = new Vector3(0, 1, 0);
+const VIEW_EDGE = RING - 0.32;
+const TARGET_HEIGHT = new Vector3(0, 0.46, 0);
+
+function keepInside(position) {
+  position.x = Math.max(-VIEW_EDGE, Math.min(VIEW_EDGE, position.x));
+  position.z = Math.max(-VIEW_EDGE, Math.min(VIEW_EDGE, position.z));
+  position.y = Math.max(0.35, Math.min(5.45, position.y));
+  return position;
+}
+
+function pickOffset(player, opponent, yaw) {
+  const behind = new Vector3(0, 0, 1).applyAxisAngle(UP, yaw);
+  const opponentDirection = opponent.clone().sub(player).setY(0).normalize();
+  let bestScore = -Infinity;
+  let bestOffset;
+  // Prefer a rear angle, but use a side of the ring when there is a wall behind the player.
+  for (const angle of [0.34, -0.34, 0.96, -0.96, 1.64, -1.64, Math.PI]) {
+    const direction = behind.clone().applyAxisAngle(UP, angle);
+    const candidate = keepInside(player.clone().addScaledVector(direction, 4.1).add(new Vector3(0, 2.25, 0)));
+    const offset = candidate.clone().sub(player).setY(0);
+    const distance = offset.length();
+    const facingOpponent = opponentDirection.dot(offset.clone().normalize());
+    const span = player.clone().sub(candidate).angleTo(opponent.clone().sub(candidate));
+    const score = distance - 0.32 * Math.abs(angle) - 1.6 * Math.max(0, facingOpponent) - 1.4 * span;
+    if (score > bestScore) {
+      bestScore = score;
+      bestOffset = offset;
+    }
+  }
+  return bestOffset.setY(2.25);
+}
+
+export function createCombatCamera() {
+  const firstRotation = new Quaternion();
+  const chaseRotation = new Quaternion();
+  const chase = new Vector3();
+  const focus = new Vector3();
+  const aim = new Matrix4();
+  let offset;
+  let progress = 0;
+
+  function chaseTarget(player, cpu) {
+    // Weight the two viewing directions so the closer fighter cannot push the other out of frame.
+    const toPlayer = player.clone().add(TARGET_HEIGHT).sub(chase).normalize();
+    const toCpu = cpu.clone().add(TARGET_HEIGHT).sub(chase).normalize();
+    return toPlayer.multiplyScalar(0.57).addScaledVector(toCpu, 0.43).normalize().multiplyScalar(5).add(chase);
+  }
+
+  function update(camera, player, cpu, input, dt, time, shake) {
+    const playerPosition = fighterPosition(player);
+    const cpuPosition = fighterPosition(cpu);
+    const down = player.phase !== 'ready';
+    if (down && !offset) {
+      offset = pickOffset(playerPosition, cpuPosition, input.yaw);
+      chase.copy(keepInside(playerPosition.clone().add(offset)));
+      focus.copy(chaseTarget(playerPosition, cpuPosition));
+    }
+    progress = down ? Math.min(1, progress + dt / 0.22) : Math.max(0, progress - dt / 0.36);
+    const blend = progress * progress * (3 - 2 * progress);
+    const bump = shake * (1 - blend) * 0.043;
+    camera.position.copy(playerPosition);
+    camera.position.x += Math.sin(time * 88) * bump;
+    camera.position.y += 1.045 + Math.cos(time * 71) * bump;
+    keepInside(camera.position);
+    firstRotation.setFromEuler(new Euler(input.pitch + Math.sin(time * 63) * bump, input.yaw,
+      Math.sin(time * 91) * bump, 'YXZ'));
+    camera.quaternion.copy(firstRotation);
+    if (blend > 0) {
+      const desired = keepInside(playerPosition.clone().add(offset));
+      // Keep some camera distance after a wall rebound, even if the chase reaches the boundary.
+      if (Math.hypot(desired.x - playerPosition.x, desired.z - playerPosition.z) < 1.45) {
+        desired.x += Math.sign(-playerPosition.x || 1) * 1.65;
+        desired.z += Math.sign(-playerPosition.z || 1) * 1.65;
+        keepInside(desired);
+      }
+      chase.lerp(desired, 1 - Math.exp(-dt * 3.5));
+      focus.lerp(chaseTarget(playerPosition, cpuPosition), 1 - Math.exp(-dt * 7));
+      chaseRotation.setFromRotationMatrix(aim.lookAt(chase, focus, UP));
+      camera.position.lerp(chase, blend);
+      camera.quaternion.slerp(chaseRotation, blend);
+    } else if (!down) {
+      offset = undefined;
+    }
+    return blend;
+  }
+
+  return {
+    update,
+    reset() { progress = 0; offset = undefined; },
+  };
+}

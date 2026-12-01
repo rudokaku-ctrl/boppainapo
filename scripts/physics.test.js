@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Vector3, Quaternion } from 'three';
-import { armTip, fighterPosition, newMatch, preparePhysics, RING, STEP } from '../src/physics.js';
+import { armTip, fighterPosition, newMatch, preparePhysics, RING, shoulderPosition, STEP } from '../src/physics.js';
 
 await preparePhysics();
 
-const input = () => ({ x: 0, z: 0, yaw: 0, pitch: 0, held: [false, false] });
+const input = () => ({ z: 0, yaw: 0, pitch: 0, held: [false, false], jump: false });
 const pos = body => {
   const { x, y, z } = body.translation();
   return new Vector3(x, y, z);
@@ -77,11 +77,70 @@ test('extended arms meet the ring wall while links stay attached during quick tu
   }
 });
 
+test('a light player hit stays in first person and a hard hit can rebound off the wall', () => {
+  for (const [speed, guarded] of [[4, false], [14, true], [14, false]]) {
+    const match = newMatch(seeded());
+    const [player, cpu] = match.fighters;
+    const state = input();
+    try {
+      player.body.setTranslation({ x: 0, y: 0.86, z: 5 }, true);
+      cpu.body.setTranslation({ x: 0, y: 0.86, z: 3 }, true);
+      for (const fighter of match.fighters) {
+        for (const arm of fighter.arms) {
+          const shoulder = shoulderPosition(fighter, arm);
+          for (const [i, part] of arm.links.entries()) {
+            const t = i + 1;
+            const width = guarded ? -0.035 : 0.09;
+            part.link.setTranslation(shoulder.clone().add(
+              new Vector3(arm.side * t * width, -0.11, (fighter.id === 0 ? -1 : 1) * t * 0.17)), true);
+          }
+        }
+      }
+      const arm = cpu.arms[0];
+      const shoulder = shoulderPosition(cpu, arm);
+      const target = new Vector3(0, 1.50, 4.26);
+      for (const [i, part] of arm.links.entries()) {
+        part.link.setTranslation(shoulder.clone().lerp(target, (i + 1) / arm.links.length), true);
+      }
+      armTip(arm).link.setLinvel({ x: 0, y: 0, z: speed }, true);
+      const hit = match.step(state, false).find(report => report.type === 'hit' && report.defender === 0);
+      assert.ok(hit);
+      assert.equal(Boolean(hit.blocked), guarded);
+      assert.equal(hit.launched, speed > 4 && !guarded);
+      if (!hit.launched) {
+        assert.equal(player.phase, 'ready');
+        assert.ok(player.body.linvel().z > 0);
+        continue;
+      }
+      assert.ok(player.body.linvel().z > 5 && player.body.linvel().y > 2);
+      const phases = new Set();
+      let rebounded = false;
+      for (let frame = 0; frame < 300; frame++) {
+        match.step({ ...state, jump: true, z: 1, held: [true, true] }, false);
+        phases.add(player.phase);
+        if (player.phase !== 'ready') {
+          assert.equal(player.arms[0].extension, 0);
+          assert.ok(player.immuneUntil > 0.9);
+          rebounded ||= player.body.linvel().z < -0.4;
+        } else if (phases.has('recover')) break;
+        const at = fighterPosition(player);
+        assert.ok(Math.abs(at.z) < RING && at.y > 0.1);
+      }
+      assert.ok(rebounded);
+      assert.deepEqual([...phases], ['launch', 'recover', 'ready']);
+    } finally {
+      match.free();
+    }
+  }
+});
+
 test('1v1 contact produces guards, damage, both KO outcomes and fresh HP', () => {
   for (const playerFights of [false, true]) {
     const match = newMatch(seeded());
     const state = input();
     const reports = new Set();
+    const launches = new Set();
+    const recovered = new Set();
     try {
       for (let frame = 0; frame < 120 * 35 && match.winner === null; frame++) {
         if (playerFights) {
@@ -95,11 +154,30 @@ test('1v1 contact produces guards, damage, both KO outcomes and fresh HP', () =>
           state.yaw = Math.atan2(-diff.x, -diff.z) + (side ? 1 : -1) * 0.42 * Math.cos(cycle * 7.4);
           state.held = [cycle < 0.60 && side === 0, cycle < 0.60 && side === 1];
         }
-        match.step(state).forEach(report => reports.add(report.type));
+        match.step(state).forEach(report => {
+          reports.add(report.type);
+          if (!report.launched) return;
+          const fighter = match.fighters[report.defender];
+          launches.add(fighter.id);
+          assert.equal(fighter.phase, 'launch');
+          assert.ok(fighter.body.linvel().y > 2, 'launch applies an upward impulse');
+          const { x, y, z } = fighter.body.angvel();
+          assert.ok(Math.hypot(x, y, z) > 1, 'off-center impact spins the body');
+          assert.equal(fighter.grounded, false);
+        });
+        for (const fighter of match.fighters) {
+          if (launches.has(fighter.id) && fighter.phase === 'ready') recovered.add(fighter.id);
+          const at = fighterPosition(fighter);
+          assert.ok(Math.abs(at.x) <= RING + 0.12 && Math.abs(at.z) <= RING + 0.12 && at.y > 0.1);
+        }
       }
       assert.equal(match.winner, playerFights ? 0 : 1);
       assert.equal(match.fighters[1 - match.winner].hp, 0);
       assert.ok(reports.has('guard') && reports.has('hit'));
+      if (playerFights) {
+        assert.ok(launches.has(1));
+        assert.ok(recovered.has(1));
+      }
     } finally {
       match.free();
     }

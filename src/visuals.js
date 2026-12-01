@@ -1,5 +1,6 @@
 import * as T from 'three';
-import { fighterPosition, RING } from './physics.js';
+import { BODY_Y, fighterPosition, fighterRotation, RING, shoulderPosition } from './physics.js';
+import { createCombatCamera } from './camera.js';
 
 const color = (value, options = {}) => new T.MeshStandardMaterial({ color: value, roughness: 0.78, ...options });
 const vec = (x = 0, y = 0, z = 0) => new T.Vector3(x, y, z);
@@ -317,6 +318,7 @@ export function createView(canvas) {
   const scene = new T.Scene();
   stadium(scene);
   const camera = new T.PerspectiveCamera(63, 1, 0.045, 65);
+  const combatCamera = createCombatCamera();
   const models = [0, 1].map(id => ({
     ...pineapple(scene, id), arms: [armMesh(scene, id), armMesh(scene, id)], shadow: shadowMesh(scene),
   }));
@@ -352,31 +354,36 @@ export function createView(canvas) {
     const title = screen === 'title';
     const end = screen === 'result';
     const [player, cpu] = match.fighters;
+    const blend = title || end ? 0 : combatCamera.update(camera, player, cpu, input, dt, match.time, shake);
     for (const fighter of match.fighters) {
       const { root, fruit, crown, legs, arms, shadow } = models[fighter.id];
       const position = fighterPosition(fighter);
-      root.position.set(position.x, 0, position.z);
-      root.rotation.y = fighter.bodyYaw;
-      root.visible = title ? fighter.id === 1 : fighter.id === 1 || end;
+      root.position.copy(position);
+      root.quaternion.copy(fighterRotation(fighter));
+      root.visible = fighter.id === 1 || end || blend > 0.26;
       shadow.visible = root.visible;
       shadow.position.set(position.x, 0.019, position.z);
+      shadow.scale.setScalar(1 + Math.max(0, position.y - BODY_Y) * 0.25);
       const pulse = Math.cos(match.time * 19) * fighter.wobble;
       fruit.rotation.z = pulse * fighter.tilt.x * 0.35;
       fruit.rotation.x = pulse * fighter.tilt.z * 0.40;
       fruit.scale.set(1 + pulse * 0.12, 1 - Math.abs(pulse) * 0.16, 1 + pulse * 0.10);
-      if (end && fighter.hp <= 0) {
-        fruit.rotation.z += fighter.id === 0 ? -0.68 : 0.68;
-        fruit.position.y = -0.12;
-      } else fruit.position.y = 0;
-      crown.rotation.z = pulse * 0.65 + Math.sin(match.time * 2.3) * 0.04;
-      crown.rotation.x = -pulse * 0.52;
-      legs.forEach((leg, i) => { leg.rotation.x = Math.sin(fighter.gait + i * Math.PI) * 0.35; });
-      const q = new T.Quaternion().setFromAxisAngle(vec(0, 1), fighter.bodyYaw);
+      const weakKo = end && fighter.hp <= 0 && fighter.phase === 'ready';
+      if (weakKo) fruit.rotation.z += fighter.id === 0 ? -0.68 : 0.68;
+      fruit.position.y = -BODY_Y - (weakKo ? 0.12 : 0);
+      const leafSway = fighter.leaves;
+      crown.rotation.z = leafSway.z + pulse * 0.31 + Math.sin(match.time * 2.3) * 0.025;
+      crown.rotation.x = leafSway.x - pulse * 0.28;
+      for (const [i, leg] of legs.entries()) {
+        leg.rotation.x = fighter.grounded && fighter.phase === 'ready'
+          ? Math.sin(fighter.gait + i * Math.PI) * 0.35
+          : 0.22 + Math.sin(i * Math.PI + match.time * 8) * (fighter.phase === 'ready' ? 0.14 : 0.28);
+      }
       fighter.arms.forEach((physical, i) => {
         const visual = arms[i];
         visual.tube.visible = visual.fist.visible = !title || fighter.id === 1;
         if (!visual.tube.visible) return;
-        visual.points[0].copy(physical.anchor).applyQuaternion(q).add(position);
+        visual.points[0].copy(shoulderPosition(fighter, physical));
         physical.links.forEach((part, j) => {
           const p = part.link.translation();
           visual.points[j + 1].set(p.x, p.y, p.z);
@@ -392,12 +399,6 @@ export function createView(canvas) {
         camera.position.set(5.3, 3.45, 4.7);
         camera.lookAt(fighterPosition(player).lerp(fighterPosition(cpu), 0.5).setY(0.9));
       }
-    } else {
-      const position = fighterPosition(player);
-      const bump = shake * 0.055;
-      camera.position.copy(position).add(vec(Math.sin(match.time * 88) * bump, 1.045 + Math.cos(match.time * 71) * bump, 0));
-      camera.rotation.set(input.pitch + Math.sin(match.time * 63) * bump, input.yaw,
-        Math.sin(match.time * 91) * bump, 'YXZ');
     }
     for (const particle of particles) {
       if (particle.life <= 0) continue;
@@ -409,9 +410,11 @@ export function createView(canvas) {
       particle.object.scale.setScalar(Math.max(0, particle.life / particle.duration) * 1.4);
     }
     renderer.render(scene, camera);
+    return blend;
   }
   return {
     render, burst, reset() {
+      combatCamera.reset();
       for (const particle of particles) {
         particle.life = 0;
         particle.object.visible = false;

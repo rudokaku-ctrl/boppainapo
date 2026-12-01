@@ -6,7 +6,7 @@ await Promise.all(['dist/', 'dist/src/', 'dist/vendor/'].map(folder =>
   mkdir(resolve(folder), { recursive: true })));
 
 const files = [
-  ...['main.js', 'physics.js', 'visuals.js', 'style.css'].map(file => ['src/' + file, 'dist/src/' + file]),
+  ...['main.js', 'input.js', 'camera.js', 'physics.js', 'visuals.js', 'style.css'].map(file => ['src/' + file, 'dist/src/' + file]),
   ['node_modules/three/build/three.module.js', 'dist/vendor/three.module.js'],
   ['node_modules/three/build/three.core.js', 'dist/vendor/three.core.js'],
   ['node_modules/three/LICENSE', 'dist/vendor/three-LICENSE.txt'],

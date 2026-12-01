@@ -1,0 +1,88 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { Euler, PerspectiveCamera, Quaternion, Vector3 } from 'three';
+import { readControls } from '../src/input.js';
+import { createCombatCamera } from '../src/camera.js';
+import { armTip, fighterPosition, newMatch, preparePhysics, RING, STEP } from '../src/physics.js';
+
+await preparePhysics();
+
+test('W/S drive only fore and aft and either input can hold each arm open', () => {
+  const keys = new Set(['KeyW', 'KeyA', 'KeyD']);
+  const buttons = [true, true];
+  const read = () => readControls(keys, buttons, false, 0, 0);
+  assert.deepEqual(read(), { z: 1, held: [true, true], jump: false, yaw: 0, pitch: 0 });
+  keys.delete('KeyA');
+  buttons[1] = false;
+  assert.deepEqual(read().held, [true, true]);
+  buttons[0] = false;
+  keys.delete('KeyD');
+  assert.deepEqual(read().held, [false, false]);
+  keys.add('KeyS');
+  assert.equal(read().z, 0);
+  keys.delete('KeyW');
+  assert.equal(read().z, -1);
+});
+
+test('jump consumes a ground contact, keeps the arms active and sways the leaves on landing', () => {
+  const match = newMatch();
+  const press = { z: 0, yaw: 0, pitch: 0, held: [true, false], jump: false };
+  const player = match.fighters[0];
+  try {
+    for (let i = 0; i < 48; i++) match.step({ ...press, held: [false, false] }, false);
+    assert.equal(player.grounded, true);
+    const startHeight = fighterPosition(player).y;
+    const fist = armTip(player.arms[0]).link;
+    const startFist = fist.translation();
+    match.step({ ...press, jump: true }, false);
+    assert.equal(player.grounded, false);
+    for (let i = 0; i < 20; i++) match.step(press, false);
+    const before = player.body.linvel().y;
+    match.step({ ...press, jump: true }, false);
+    assert.ok(player.body.linvel().y < before, 'a second press in flight adds no lift');
+    let apex = 0;
+    for (let i = 0; i < 150 && !player.grounded; i++) {
+      match.step(press, false);
+      apex = Math.max(apex, fighterPosition(player).y);
+    }
+    assert.ok(apex > startHeight + 0.65 && apex < startHeight + 1.2);
+    assert.equal(player.grounded, true);
+    assert.ok(fist.translation().z < startFist.z - 1);
+    assert.ok(player.leafVelocity.length() > 0.25);
+    match.step({ ...press, jump: true }, false);
+    assert.ok(player.body.linvel().y > 3);
+  } finally {
+    match.free();
+  }
+});
+
+test('a corner knockback tracks without spinning and blends back to the original view', () => {
+  const playCamera = createCombatCamera();
+  const camera = new PerspectiveCamera(63, 1.5, 0.045, 65);
+  const fighter = (x, y, z) => ({ phase: 'ready', body: { translation: () => ({ x, y, z }) } });
+  const player = fighter(RING - 0.45, 0.86, RING - 0.45);
+  const cpu = fighter(2.4, 0.86, 1.6);
+  const input = { yaw: 0.40, pitch: 0.08 };
+  const frame = () => playCamera.update(camera, player, cpu, input, STEP, 0, 0);
+  assert.equal(frame(), 0);
+  player.phase = 'launch';
+  const firstBlend = frame();
+  assert.ok(firstBlend > 0 && firstBlend < 0.07);
+  for (let i = 0; i < 35; i++) frame();
+  assert.equal(frame(), 1);
+  assert.ok(Math.abs(camera.position.x) < RING && Math.abs(camera.position.z) < RING && camera.position.y > 2);
+  camera.updateMatrixWorld();
+  for (const actor of [player, cpu]) {
+    const center = fighterPosition(actor).add(new Vector3(0, 0.38, 0)).project(camera);
+    assert.ok(Math.abs(center.x) < 1 && Math.abs(center.y) < 1 && center.z < 1);
+  }
+  player.phase = 'recover';
+  assert.equal(frame(), 1);
+  player.phase = 'ready';
+  assert.ok(frame() < 1);
+  for (let i = 0; i < 48; i++) frame();
+  assert.equal(frame(), 0);
+  assert.ok(camera.position.distanceTo(fighterPosition(player).add(new Vector3(0, 1.045, 0))) < 0.15);
+  const firstPerson = new Quaternion().setFromEuler(new Euler(input.pitch, input.yaw, 0, 'YXZ'));
+  assert.ok(camera.quaternion.angleTo(firstPerson) < 0.001);
+});

@@ -12,6 +12,6 @@
     "dev": "vite",
     "build": "node scripts/build.mjs",
     "preview": "vite preview",
-    "test": "node --test scripts/physics.test.js"
+    "test": "node --test"
   }
 }

@@ -270,7 +270,7 @@ test('practice has one fighter and allows real floor movement without combat', (
   try {
     assert.deepEqual(match.fighters.map(fighter => fighter.id), [0]);
     const [player] = match.fighters;
-    const controls = { ...input(), pitch: -0.95 };
+    const controls = { ...input(), pitch: -Math.PI / 2 };
     for (let frame = 0; frame < 66; frame++) assert.deepEqual(match.step(controls), []);
     assert.ok(player.arms[1].planted);
     const before = fighterPosition(player).z;

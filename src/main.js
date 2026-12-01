@@ -1,6 +1,6 @@
 import { newMatch, preparePhysics, STEP } from './physics.js';
 import { createView } from './visuals.js';
-import { GAME_KEYS, readControls } from './input.js';
+import { clampViewPitch, GAME_KEYS, readControls } from './input.js';
 import { bindTouchPad, createTouchInput, isTouchPointer } from './touch.js';
 import { createDisplay } from './display.js';
 
@@ -101,7 +101,7 @@ function handleFullscreenChange() {
 
 function turn(dx, dy, yawRate, pitchRate) {
   look.yaw -= dx * yawRate;
-  look.pitch = Math.max(-1.10, Math.min(1.10, look.pitch - dy * pitchRate));
+  look.pitch = clampViewPitch(look.pitch - dy * pitchRate);
 }
 
 function sound(type, strength) {

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Euler, PerspectiveCamera, Quaternion, Vector3 } from 'three';
-import { GAME_KEYS, readControls } from '../src/input.js';
+import { clampViewPitch, GAME_KEYS, readControls } from '../src/input.js';
 import { createCombatCamera } from '../src/camera.js';
 import { fighterPosition, newMatch, preparePhysics, RING, STEP } from '../src/physics.js';
 
@@ -89,4 +89,19 @@ test('the camera returns from a fall in a ring without an opponent', () => {
   for (let i = 0; i < 48; i++) frame();
   assert.equal(frame(), 0);
   assert.ok(camera.position.distanceTo(new Vector3(0, 1.845, 0)) < 0.001);
+});
+
+test('the first person camera can face straight down without flipping past the floor', () => {
+  const view = createCombatCamera();
+  const camera = new PerspectiveCamera();
+  const player = { phase: 'ready', body: { translation: () => ({ x: 0, y: 0.86, z: 0 }) } };
+  const controls = { yaw: 1.4, pitch: clampViewPitch(-5) };
+  const downward = new Vector3(0, -1, 0);
+  for (const shake of [0, 1]) {
+    view.update(camera, player, undefined, controls, STEP, 3 * Math.PI / 126, shake);
+    assert.ok(camera.getWorldDirection(new Vector3()).distanceTo(downward) < 1e-9);
+  }
+  controls.pitch = clampViewPitch(controls.pitch + 0.2);
+  view.update(camera, player, undefined, controls, STEP, 0, 0);
+  assert.ok(camera.getWorldDirection(new Vector3()).y > -1);
 });

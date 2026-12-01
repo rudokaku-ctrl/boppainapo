@@ -11,6 +11,8 @@ const touchSurface = select('touch-controls');
 const touchPause = select('touch-pause');
 const overlay = select('overlay');
 const primary = select('primary');
+const practiceStart = select('practice-start');
+const practiceIndicator = select('practice-indicator');
 const secondary = select('secondary');
 const restart = select('restart');
 const displayMode = select('display-mode');
@@ -124,9 +126,9 @@ function clearInput() {
   touchPad.clear();
 }
 
-function newRound() {
+function newRound(practice = false) {
   match?.free();
-  match = newMatch();
+  match = newMatch(Math.random, { practice });
   view.reset();
   look.yaw = look.pitch = 0;
   resultAt = Infinity;
@@ -141,7 +143,9 @@ function show(next) {
   screen = next;
   overlay.hidden = next === 'play';
   overlay.dataset.screen = next;
-  controls.hud.hidden = next === 'title';
+  controls.hud.hidden = next === 'title' || match.practice;
+  practiceIndicator.hidden = next !== 'play' || !match.practice;
+  practiceStart.hidden = next !== 'title';
   controls.reticle.hidden = next !== 'play';
   syncOrientation();
   touch.setLocked(!canPlay());
@@ -150,6 +154,7 @@ function show(next) {
   restart.hidden = next !== 'pause';
   if (next === 'play') {
     primary.blur();
+    practiceStart.blur();
     return;
   }
   clearInput();
@@ -170,7 +175,7 @@ function show(next) {
   } else if (next === 'pause') {
     headline.textContent = 'ポーズ';
     subtitle.textContent = 'リングに戻る準備はいい？';
-    primary.textContent = '対戦に戻る';
+    primary.textContent = match.practice ? 'テストプレイに戻る' : '対戦に戻る';
   } else {
     const win = match.winner === 0;
     headline.textContent = win ? 'WIN' : 'KO';
@@ -179,10 +184,10 @@ function show(next) {
   }
 }
 
-async function startFromClick(reset = false) {
+async function startFromClick({ reset = false, practice = match?.practice ?? false } = {}) {
   if (starting || !match) return;
   starting = true;
-  primary.disabled = true;
+  primary.disabled = practiceStart.disabled = true;
   status.textContent = '';
   try {
     const AudioContextClass = window.AudioContext ?? window.webkitAudioContext;
@@ -200,10 +205,10 @@ async function startFromClick(reset = false) {
   const capture = touchMode ? null : lockPointer().catch(() => { fallback = true; });
   if (fresh && display.preferred) void display.enter(touchMode);
   else if (touchMode) void display.lockLandscape();
-  if (fresh) newRound();
+  if (fresh) newRound(practice);
   show('play');
   await capture;
-  primary.disabled = false;
+  primary.disabled = practiceStart.disabled = false;
   starting = false;
 }
 
@@ -247,7 +252,8 @@ document.addEventListener('webkitfullscreenchange', handleFullscreenChange);
 displayMode.addEventListener('click', changeDisplay);
 touchPause.addEventListener('click', () => { if (screen === 'play') show('pause'); });
 primary.addEventListener('click', () => { void startFromClick(); });
-restart.addEventListener('click', () => { void startFromClick(true); });
+practiceStart.addEventListener('click', () => { void startFromClick({ practice: true }); });
+restart.addEventListener('click', () => { void startFromClick({ reset: true }); });
 function quitMatch() {
   newRound();
   for (let n = 0; n < 48; n++) match.step(readControls(keys, buttons, look.yaw, look.pitch), false);
@@ -371,7 +377,7 @@ try {
   newRound();
   for (let n = 0; n < 48; n++) match.step(readControls(keys, buttons, look.yaw, look.pitch), false);
   show('title');
-  primary.disabled = false;
+  primary.disabled = practiceStart.disabled = false;
   requestAnimationFrame(render);
 } catch (error) {
   console.error(error);

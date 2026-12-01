@@ -264,3 +264,22 @@ test('a real glove contact can end a round and a fresh round restores both fight
     rematch.free();
   }
 });
+
+test('practice has one fighter and allows real floor movement without combat', () => {
+  const match = newMatch(() => { throw new Error('CPU logic ran during practice'); }, { practice: true });
+  try {
+    assert.deepEqual(match.fighters.map(fighter => fighter.id), [0]);
+    const [player] = match.fighters;
+    const controls = { ...input(), pitch: -0.95 };
+    for (let frame = 0; frame < 66; frame++) assert.deepEqual(match.step(controls), []);
+    assert.ok(player.arms[1].planted);
+    const before = fighterPosition(player).z;
+    controls.held[1] = true;
+    for (let frame = 0; frame < 84; frame++) assert.deepEqual(match.step(controls), []);
+    assert.ok(fighterPosition(player).z > before + 0.3);
+    assert.equal(player.hp, 100);
+    assert.equal(match.winner, null);
+  } finally {
+    match.free();
+  }
+});

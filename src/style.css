@@ -209,7 +209,22 @@ dd { margin: 0; font-size: .9rem; font-weight: 700; }
   border-radius: 7px;
   transform: rotate(-13deg);
 }
-#game[data-portrait-blocked] #hud { visibility: hidden; }
+#practice-indicator {
+  position: absolute;
+  top: var(--safe-top, 18px);
+  left: 50%;
+  translate: -50% 0;
+  margin: 0;
+  padding: 5px 13px;
+  border: 1px solid #61eed198;
+  border-radius: 6px;
+  background: #211634bf;
+  color: var(--mint);
+  font-size: .83rem;
+  font-weight: 900;
+  pointer-events: none;
+}
+#game[data-portrait-blocked] :is(#hud, #practice-indicator) { visibility: hidden; }
 #overlay { z-index: 3; }
 #overlay #actions { max-width: min(680px, 100%); }
 @media (max-height: 380px) {

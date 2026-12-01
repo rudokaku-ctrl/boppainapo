@@ -52,7 +52,7 @@ export function createCombatCamera() {
 
   function update(camera, player, cpu, input, dt, time, shake) {
     const playerPosition = fighterPosition(player);
-    const cpuPosition = fighterPosition(cpu);
+    const cpuPosition = cpu ? fighterPosition(cpu) : playerPosition;
     const down = player.phase !== 'ready';
     if (down && !offset) {
       offset = pickOffset(playerPosition, cpuPosition, input.yaw);

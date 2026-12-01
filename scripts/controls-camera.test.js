@@ -76,3 +76,17 @@ test('a corner knockback tracks without spinning and blends back to the original
   const firstPerson = new Quaternion().setFromEuler(new Euler(input.pitch, input.yaw, 0, 'YXZ'));
   assert.ok(camera.quaternion.angleTo(firstPerson) < 0.001);
 });
+
+test('the camera returns from a fall in a ring without an opponent', () => {
+  const playCamera = createCombatCamera();
+  const camera = new PerspectiveCamera(63, 1.5, 0.045, 65);
+  const player = { phase: 'recover', body: { translation: () => ({ x: 0, y: 0.8, z: 0 }) } };
+  const frame = () => playCamera.update(camera, player, undefined, { yaw: 0, pitch: 0 }, STEP, 0, 0);
+  for (let i = 0; i < 35; i++) frame();
+  assert.equal(frame(), 1);
+  assert.ok(camera.position.y > 2 && camera.position.toArray().every(Number.isFinite));
+  player.phase = 'ready';
+  for (let i = 0; i < 48; i++) frame();
+  assert.equal(frame(), 0);
+  assert.ok(camera.position.distanceTo(new Vector3(0, 1.845, 0)) < 0.001);
+});

@@ -357,6 +357,11 @@ export function createView(canvas) {
     const title = screen === 'title';
     const end = screen === 'result';
     const [player, cpu] = match.fighters;
+    if (!cpu) {
+      const rival = models[1];
+      rival.root.visible = rival.shadow.visible = false;
+      for (const { tube, fist } of rival.arms) tube.visible = fist.visible = false;
+    }
     const blend = title || end ? 0 : combatCamera.update(camera, player, cpu, input, dt, match.time, shake);
     for (const fighter of match.fighters) {
       const { root, fruit, crown, legs, arms, shadow } = models[fighter.id];
@@ -421,6 +426,7 @@ export function createView(canvas) {
       combatCamera.reset();
       for (const particle of particles) {
         particle.life = 0;
+        particle.object.visible = false;
         particle.object.visible = false;
       }
     },

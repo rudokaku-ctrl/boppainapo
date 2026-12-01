@@ -293,7 +293,7 @@ export async function preparePhysics() {
   await R.init();
 }
 
-export function newMatch(random = Math.random) {
+export function newMatch(random = Math.random, { practice = false } = {}) {
   const world = new R.World({ x: 0, y: -9.81, z: 0 });
   world.timestep = STEP;
   world.numSolverIterations = 12;
@@ -315,7 +315,8 @@ export function newMatch(random = Math.random) {
       .setCollisionGroups(groups(env, 0xffff)).setRestitution(0.55).setFriction(0.38)
       .setRestitutionCombineRule(R.CoefficientCombineRule.Max), fixed);
   }
-  const fighters = [makeFighter(world, contacts, 0, 2.15, 0), makeFighter(world, contacts, 1, -2.15, Math.PI)];
+  const fighters = [makeFighter(world, contacts, 0, practice ? 0 : 2.15, 0)];
+  if (!practice) fighters.push(makeFighter(world, contacts, 1, -2.15, Math.PI));
   const ai = { start: 0, attack: 0, recover: 0.55, guard: 0, side: 0, error: 0, height: 0, stroke: null, walkingSide: 0 };
   let time = 0;
   let winner = null;
@@ -414,16 +415,17 @@ export function newMatch(random = Math.random) {
       }
       player.arms.forEach((arm, i) => steerArm(player, arm, winner === null && input.held[i]));
     }
-    if (cpu.phase === 'ready') {
-      if (winner === null && cpuActive) driveCpu(cpu, player, time, ai, random);
-      else {
+    if (cpu) {
+      if (cpu.phase !== 'ready') {
+        ai.attack = 0;
+        ai.stroke = null;
+        ai.recover = time + 0.24;
+      } else if (winner === null && cpuActive) {
+        driveCpu(cpu, player, time, ai, random);
+      } else {
         stance(cpu, cpu.yaw);
         cpu.arms.forEach(arm => steerArm(cpu, arm, false));
       }
-    } else {
-      ai.attack = 0;
-      ai.stroke = null;
-      ai.recover = time + 0.24;
     }
     for (const fighter of fighters) {
       fighter.velocity = from(fighter.body.linvel());
@@ -482,7 +484,7 @@ export function newMatch(random = Math.random) {
   }
 
   return {
-    fighters, step, get winner() { return winner; }, get time() { return time; },
+    practice, fighters, step, get winner() { return winner; }, get time() { return time; },
     free() { events.free(); world.free(); },
   };
 }

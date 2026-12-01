@@ -334,6 +334,11 @@ function updateMatch() {
   }
   for (const report of match.step(input)) {
     view.burst(report);
+    if (report.type === 'wall') {
+      sound('hit', report.strength);
+      shake = Math.max(shake, report.strength * 0.64);
+    }
+    if (report.type !== 'hit' && report.type !== 'guard') continue;
     sound(report.type, report.strength);
     shake = Math.max(shake, report.strength * (report.defender === 0 ? 1 : 0.48));
     if (report.type === 'hit' && report.defender === 0) flash = Math.max(flash, 0.37 + report.strength * 0.42);
@@ -367,7 +372,7 @@ function render(now) {
       roundIntro -= dt;
       if (roundIntro > 0 && callUntil <= match.time) {
         callout.classList.add('small');
-        callout.textContent = '下を向いて拳を置き、前を向いて進もう';
+        callout.textContent = '床を狙って腕を伸ばすと、拳の方へ進む';
       }
     }
     if (roundIntro <= 0 && callUntil <= match.time) callout.textContent = '';

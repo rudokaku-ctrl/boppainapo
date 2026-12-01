@@ -9,7 +9,9 @@ const FIST_GRIP = 2.18;
 const FIST_SLIDE = 1.10;
 const FIST_BOUNCE_SPEED = 8.4;
 const FIST_BOUNCE_COOLDOWN = 0.27;
-const SWEEP_START = -0.24;
+const GRIP_PITCH = -0.44;
+const GRIP_TIME = 0.54;
+const GRIP_SPEED = 4.7;
 const LINEAR_DRAG = 0.72;
 export const BODY_Y = 0.86;
 const UP = new Vector3(0, 1, 0);
@@ -47,7 +49,7 @@ function makeFighter(world, contacts, id, z, yaw) {
   const foot = world.createCollider(R.ColliderDesc.ball(0.36).setTranslation(0, -0.50, 0)
     .setMass(0.8).setFriction(0.14).setFrictionCombineRule(R.CoefficientCombineRule.Min).setRestitution(0)
     .setCollisionGroups(groups(BODY_BIT[id], env)), body);
-  const fighter = { id, body, yaw, bodyYaw: yaw, pitch: 0, pitchRate: 0, leadArm: -1, hp: 100,
+  const fighter = { id, body, yaw, bodyYaw: yaw, pitch: 0, hp: 100,
     immuneUntil: 0, wobble: 0, landing: 0, tilt: v(), arms: [],
     foot, hull: [foot], grounded: true, phase: 'ready', phaseSince: 0,
     leaves: v(), leafVelocity: v(), previousVelocity: v() };
@@ -62,7 +64,9 @@ function makeFighter(world, contacts, id, z, yaw) {
 
   for (const side of [-1, 1]) {
     const arm = { side, extension: 0, planted: false, links: [], shieldUntil: 0,
-      aimPitch: 0, wasHeld: false, sweep: null, rake: null, bounceAt: -Infinity, anchor: v(side * 0.50, 0.64, -0.20) };
+      aimPitch: 0, aimYaw: yaw, attack: 'jab', attackTime: 0, extensionRate: 0,
+      grip: null, wantsGrip: false, usedGrip: false, nextGrip: 0, nextTrail: 0, nextDust: 0,
+      bounceAt: -Infinity, anchor: v(side * 0.50, 0.64, -0.20) };
     const shoulder = shoulderPosition(fighter, arm);
     let previous = body;
     for (let i = 0; i < SEGMENTS; i++) {
@@ -92,31 +96,30 @@ function makeFighter(world, contacts, id, z, yaw) {
 }
 
 function steerArm(fighter, arm, held, pose = {}) {
-  const { yaw = fighter.yaw, pitch = fighter.pitch, loose = false, sweep = null, swing = 0, rake = null } = pose;
+  const { yaw = fighter.yaw, pitch = fighter.pitch, loose = false, swing = 0, floor = false } = pose;
+  const previousExtension = arm.extension;
   arm.extension = clamp(arm.extension + (held ? 5.9 : -7.8) * STEP, 0, 1);
+  arm.extensionRate += (Math.max(0, (arm.extension - previousExtension) / STEP) - arm.extensionRate) * STEP * 15;
   const extension = arm.extension;
   const smooth = extension * (0.42 + 0.58 * extension * (3 - 2 * extension));
-  const reach = (1.11 + 1.80 * smooth) * (rake ? 0.57 + 0.43 * rake.follow : 1);
+  const reach = 1.11 + 1.85 * smooth;
   const shoulder = shoulderPosition(fighter, arm);
-  const aim = loose ? fighterRotation(fighter) : aimRotation(yaw, pitch);
+  const attackPitch = Math.max(pitch, -0.25 - smooth * 1.32);
+  const aim = loose ? fighterRotation(fighter) : aimRotation(yaw, attackPitch);
   const flatAim = yawRotation(yaw);
-  const floorIntent = loose ? 0 : clamp((-pitch - 0.29) / 0.50, 0, 1);
-  const sweeping = sweep !== null;
-  const floorBlend = Math.max(rake?.pressure ?? 0, sweeping ? 1 : floorIntent * floorIntent * (3 - 2 * floorIntent));
-  const vertical = clamp((-pitch - 0.89) / (Math.PI / 2 - 0.89), 0, 1);
-  const forwardReach = 0.88 + 1.53 * smooth;
-  const flatReach = rake?.reach ?? (forwardReach + (0.49 + 0.36 * smooth - forwardReach) * vertical);
-  // The drive presses through the surface; Rapier's contacts supply the normal and the grip.
-  const downReach = rake ? clamp(shoulder.y + 0.42 + rake.speed * 0.012, 0, 2.82)
-    : clamp(shoulder.y + 0.36 + smooth * 0.30, 0, 1.88 + smooth * 0.65);
-  const floorLength = Math.hypot(flatReach, Math.max(0, downReach - 0.43));
-  const targetLength = rake ? Math.max(1.12, Math.hypot(flatReach, Math.max(0, shoulder.y - 0.22)) + 0.14)
-    : Math.max(reach, floorLength);
-  const backswing = sweeping ? 1 - clamp(sweep / 0.39, 0, 1) : 0;
-  const downwardSwing = swing * clamp(((sweep ?? 1) - 0.53) / 0.47, 0, 1);
-  const gap = (reach + (targetLength - reach) * floorBlend - backswing * smooth * 0.53) / SEGMENTS;
+  const floorBlend = floor ? clamp((-pitch - 0.33) / 0.32, 0, 1) * clamp(extension * 2.5, 0, 1) : 0;
+  const sightReach = (shoulder.y - 0.25) / Math.tan(Math.max(0.36, -pitch));
+  const flatReach = clamp(sightReach, 0.30 + 0.31 * smooth, 0.47 + 1.90 * smooth);
+  const downReach = clamp(shoulder.y + 0.28, 0, 2.45);
+  const grip = arm.grip;
+  const toPlant = grip?.point.clone().sub(shoulder);
+  const floorLength = Math.hypot(flatReach, Math.max(0, downReach - 0.35));
+  const targetLength = grip ? clamp(toPlant.length() * 0.89, 0.95, 3.08) : Math.max(reach, floorLength);
+  const gap = (reach + (targetLength - reach) * (grip ? 1 : floorBlend)) / SEGMENTS;
   const bodyVelocity = from(fighter.body.linvel());
   const reaction = v();
+  const thrust = held && arm.attack === 'jab' && !floor ? v(0, 0, -1).applyQuaternion(aim)
+    .multiplyScalar(arm.extensionRate * 12) : v();
   let preceding = fighter.body;
   let anchor = shoulder;
 
@@ -125,32 +128,26 @@ function steerArm(fighter, arm, held, pose = {}) {
     const t = (i + 1) / SEGMENTS;
     const position = from(link.translation());
     const velocity = from(link.linvel());
-    const positionGoal = v(-arm.side * (0.20 + 0.22 * smooth) * t,
-      -0.31 * Math.sin(t * 2.15) + t * 0.11 * smooth, -reach * t)
+    const positionGoal = v(-arm.side * (0.20 + 0.29 * smooth) * t,
+      -0.31 * Math.sin(t * 2.15) + t * 0.03 * smooth, -reach * t)
       .applyQuaternion(aim);
-    const groundGoal = v(arm.side * (0.30 + 0.16 * vertical) * t,
-      -downReach * t + Math.sin(t * Math.PI) * 0.16, -flatReach * t);
-    if (sweeping) {
-      // Lead from the shoulder. Motors describe the sweep; contacts and springs decide where each link goes.
-      const phase = clamp(sweep + (1 - t) * 0.14, 0, 1);
-      const angle = phase * Math.PI;
-      const arc = v(arm.side * (0.44 + 0.22 * smooth) * t,
-        -(0.31 + 0.48 * Math.sin(angle)) * t, (1.31 + 0.69 * smooth) * Math.cos(angle) * t);
-      groundGoal.lerp(arc, 1 - clamp((phase - 0.57) / 0.43, 0, 1));
-    }
-    positionGoal.lerp(groundGoal.applyQuaternion(flatAim), floorBlend).add(shoulder);
+    const groundGoal = v(arm.side * 0.31 * t, -downReach * t + Math.sin(t * Math.PI) * 0.16, -flatReach * t);
+    positionGoal.lerp(groundGoal.applyQuaternion(flatAim), floorBlend);
+    if (grip) positionGoal.copy(toPlant).multiplyScalar(t).addScaledVector(UP, 0.19 * Math.sin(t * Math.PI));
+    positionGoal.add(shoulder);
     // A positional spring pulls each mass toward the opening of the guard.
     // Lower stiffness at the fist lets the outer end trail and overshoot.
-    const stiffness = (120 - 62 * t) * (0.87 + 0.24 * smooth)
-      * (loose ? 0.15 : 1 + 0.60 * floorBlend + backswing * 0.85 + (rake ? 0.32 + rake.speed * 0.026 : 0));
+    const stiffness = (125 - 60 * t) * (0.90 + 0.30 * smooth)
+      * (loose ? 0.15 : 1 + 0.35 * floorBlend);
     const acceleration = positionGoal.sub(position).multiplyScalar(stiffness)
       .addScaledVector(velocity.sub(bodyVelocity), -(6.0 - 2.8 * t));
-    if (rake && arm.planted && i === SEGMENTS - 1) {
-      // Let contact friction hold the glove during the pull instead of steering it along the ground.
-      acceleration.x *= 1 - rake.pressure;
-      acceleration.z *= 1 - rake.pressure;
+    if (grip && i === SEGMENTS - 1) {
+      acceleration.x = acceleration.z = 0;
+      acceleration.y = -27;
+    } else if (!loose) {
+      acceleration.y += 5.9 - swing * t;
+      acceleration.addScaledVector(thrust, t * t);
     }
-    if (!loose) acceleration.y += 5.9 - downwardSwing * floorBlend * t;
     const guideImpulse = acceleration.clampLength(0, 168).multiplyScalar(mass * STEP);
     link.applyImpulse(guideImpulse, true);
     reaction.sub(guideImpulse);
@@ -176,83 +173,48 @@ function steerArm(fighter, arm, held, pose = {}) {
   // an equal reaction on the assembly, so air strokes cannot propel its center of mass.
   const reactionPoint = from(fighter.body.worldCom()).lerp(shoulder, arm.planted ? 0.55 : 0.23);
   fighter.body.applyImpulseAtPoint(reaction, reactionPoint, true);
-  if (rake?.pressure > 0.55 && arm.planted) applyRakeTension(fighter, arm, shoulder, flatAim, rake);
+  if (grip && arm.planted) pullOnGrip(fighter, arm, shoulder);
 }
 
-function applyRakeTension(fighter, arm, shoulder, flatAim, rake) {
-  const glove = armTip(arm).link;
-  const offset = from(glove.translation()).sub(shoulder).setY(0);
+function pullOnGrip(fighter, arm, shoulder) {
+  const glove = armTip(arm);
+  const drift = arm.grip.point.clone().sub(from(glove.link.translation())).setY(0);
+  const gloveSpeed = from(glove.link.linvel()).setY(0);
+  // Compliant contact anchor. It can slip under load and disappears when contact is lost.
+  const anchorForce = drift.multiplyScalar(510).addScaledVector(gloveSpeed, -43).clampLength(0, 130);
+  glove.link.applyImpulse(anchorForce.multiplyScalar(STEP), true);
+
+  const offset = arm.grip.point.clone().sub(shoulder).setY(0);
   const distance = offset.length();
-  const forward = v(0, 0, -1).applyQuaternion(flatAim);
-  if (distance < 0.18 || offset.dot(forward) < 0.12) return;
-  const axis = offset.multiplyScalar(1 / distance);
-  const speed = from(glove.linvel()).sub(from(fighter.body.velocityAtPoint(shoulder))).dot(axis);
-  const force = clamp((distance - rake.reach) * (137 + rake.speed * 8) + speed * 8, 0, 88)
-    * rake.pressure;
+  const axis = offset.multiplyScalar(1 / Math.max(0.001, distance));
+  const speed = from(fighter.body.linvel()).dot(axis);
+  const force = clamp((distance - 0.18) * 111 - speed * 12, 0, 101);
   const impulse = axis.multiplyScalar(force * STEP);
-  const attachment = from(fighter.body.worldCom()).lerp(shoulder, 0.30);
-  // This tension belongs to the arm. The glove needs floor friction to tow the fighter.
+  const attachment = from(fighter.body.worldCom()).lerp(shoulder, 0.28);
   fighter.body.applyImpulseAtPoint(impulse, attachment, true);
-  glove.applyImpulse(impulse.negate(), true);
+  glove.link.applyImpulse(impulse.negate(), true);
 }
 
-function steerPlayerArm(player, arm, held, startSweep) {
-  const lead = arm.side === player.leadArm;
-  // Different spring response times and alternating leads stagger floor contact.
-  arm.aimPitch += (player.pitch - arm.aimPitch) * (1 - Math.exp(-STEP * (lead ? 26 : 19)));
-  if (startSweep) {
-    arm.rake = null;
-    arm.sweep = { progress: lead ? 0 : -0.10, depth: 0, speed: 0, age: 0, returnAge: 0, raiseSpeed: 0 };
+function steerAimedArm(fighter, arm, held, yaw, pitch, time, floor) {
+  const turn = wrap(yaw - arm.aimYaw);
+  const tilt = pitch - arm.aimPitch;
+  const down = Math.max(0, -tilt);
+  if (held && arm.extension > 0.30 && (down > 0.16 || Math.abs(turn) > 0.20)) {
+    arm.attack = down > Math.abs(turn) * 0.82 ? 'slam' : 'hook';
+    arm.attackTime = time + 0.24;
+  } else if (time >= arm.attackTime || !held) {
+    arm.attack = 'jab';
   }
-  const sweep = arm.sweep;
-  if (sweep) {
-    sweep.age += STEP;
-    sweep.depth = Math.max(sweep.depth, -player.pitch);
-    sweep.speed = Math.max(sweep.speed, -player.pitchRate);
-    const limit = clamp((sweep.depth + SWEEP_START) / 0.54, 0, 1);
-    const rate = sweep.progress < 0.16 ? 2.45 : 4.3 + sweep.speed * 0.54;
-    sweep.progress = Math.min(limit, sweep.progress + STEP * rate);
-    if (player.pitch > -1.08 && player.pitch + sweep.depth > 0.20 && player.pitchRate > 0.18) {
-      sweep.raiseSpeed = Math.max(sweep.raiseSpeed, player.pitchRate);
-    }
-    // Give the joints time to finish a fast sweep even if the camera is already facing forward.
-    if (sweep.raiseSpeed > 0) sweep.returnAge += STEP;
-    if (sweep.returnAge > 0.44 || player.pitch > 0.15) arm.sweep = null;
-    if (sweep.age > 0.64 && sweep.depth < 0.62 && player.pitchRate > -0.12) arm.sweep = null;
-  }
-  const raisedView = arm.sweep?.raiseSpeed > 0 && sweep.progress > 0.72;
-  const releasedGlove = arm.wasHeld && !held && arm.extension > 0.17 && player.pitch < -0.62;
-  arm.wasHeld = held;
-  if (arm.planted && (raisedView || releasedGlove)) {
-    const tip = from(armTip(arm).link.translation());
-    const shoulder = shoulderPosition(player, arm);
-    const forward = v(0, 0, -1).applyQuaternion(yawRotation(player.yaw));
-    const reach = tip.clone().sub(shoulder).dot(forward);
-    if (reach > 0.14 && tip.sub(fighterPosition(player)).dot(forward) > 0.26) {
-      const speed = releasedGlove ? 8 : clamp(sweep.raiseSpeed, 0.6, 15);
-      arm.rake = { age: 0, reach: clamp(reach, 0.26, 2.74), speed, duration: 0.46 - speed * 0.009 };
-      arm.sweep = null;
-    }
-  }
-  const stroke = arm.rake;
-  let rake = null;
-  if (stroke) {
-    stroke.age += STEP;
-    const recovery = clamp((stroke.age - stroke.duration) / (0.38 - stroke.speed * 0.009), 0, 1);
-    if (recovery >= 1) arm.rake = null;
-    else {
-      const progress = clamp(stroke.age / (stroke.duration * 0.76), 0, 1);
-      const eased = progress * (2 - progress);
-      rake = {
-        speed: stroke.speed,
-        reach: stroke.reach + (0.12 - stroke.reach) * eased,
-        pressure: Math.max(0, 1 - recovery * 2),
-        follow: clamp((recovery - 0.13) / 0.87, 0, 1),
-      };
-    }
-  }
-  const swing = Math.max(0, -player.pitchRate) * 3.2;
-  steerArm(player, arm, held, { pitch: arm.aimPitch, sweep: arm.sweep?.progress, swing, rake });
+  const follow = 1 - Math.exp(-STEP * (25 - arm.extension * 8));
+  arm.aimYaw += turn * follow;
+  arm.aimPitch += tilt * follow;
+  arm.wantsGrip = held && floor && pitch < GRIP_PITCH;
+  if (!held) arm.usedGrip = false;
+  if (!arm.wantsGrip || (arm.grip && time >= arm.grip.until)) arm.grip = null;
+  steerArm(fighter, arm, held, {
+    yaw: arm.aimYaw, pitch: arm.aimPitch, floor: arm.wantsGrip,
+    swing: arm.attack === 'slam' ? Math.min(43, down * 75) : 0,
+  });
 }
 
 function stance(fighter, targetYaw, recovering = false) {
@@ -270,17 +232,20 @@ function stance(fighter, targetYaw, recovering = false) {
   return up.y;
 }
 
-function launch(fighter, direction, point, power, time) {
+function launch(fighter, direction, point, power, time, attack) {
   const body = fighter.body;
   fighter.phase = 'launch';
   fighter.phaseSince = time;
   fighter.grounded = false;
   fighter.immuneUntil = time + 0.95;
+  fighter.wallHits = 0;
+  fighter.nextWall = time;
+  fighter.nextFlightTrail = time;
   body.setEnabledRotations(true, true, true, true);
   body.setAngularDamping(0.55);
   const brace = fighter.arms.filter(arm => arm.planted && arm.extension < 0.46).length;
   const velocity = direction.clone().multiplyScalar((5.4 + power * 3.8) * (1 - 0.10 * brace));
-  velocity.y = (2.65 + power * 1.85) * (1 - 0.055 * brace);
+  velocity.y = attack === 'slam' ? -1.7 - power * 2.7 : (2.65 + power * 1.85) * (1 - 0.055 * brace);
   const mass = body.mass();
   const lever = point.clone().sub(from(body.worldCom())).clampLength(0, 0.43);
   const contact = from(body.worldCom()).add(lever);
@@ -351,9 +316,12 @@ function driveCpu(cpu, player, time, ai, random) {
     ai.recover = ai.attack + (open ? 0.50 : 0.91) + random() * 0.46;
     ai.error = (random() - 0.5) * (open ? 0.38 : 0.82);
     ai.height = (random() - 0.49) * 0.48;
+    ai.move = random();
   }
   const attacking = time < ai.attack;
-  const swing = attacking ? (ai.side ? 1 : -1) * 0.40 * Math.cos((time - ai.start) * 7.4) : 0;
+  const attackAge = time - ai.start;
+  const swing = attacking && ai.move > 0.48 && ai.move <= 0.78
+    ? (ai.side ? 1 : -1) * 0.55 * Math.cos(attackAge * 8.0) : 0;
   const target = Math.atan2(-forward.x, -forward.z) + 0.07 * Math.sin(time * 1.4) + (attacking ? ai.error : 0);
   const retreats = distance < 1.23;
   const position = fighterPosition(cpu);
@@ -366,31 +334,26 @@ function driveCpu(cpu, player, time, ai, random) {
     }
     ai.stroke = {
       start: time, until: time + 1.00, side: ai.walkingSide,
-      yaw: (retreats ? Math.atan2(escape.x, escape.z) : target) + (random() - 0.5) * 0.31,
-      push: retreats, extra: (random() - 0.5) * 0.11,
+      yaw: (retreats ? Math.atan2(-escape.x, -escape.z) : target) + (random() - 0.5) * 0.31,
+      extra: (random() - 0.5) * 0.11,
     };
     ai.walkingSide = 1 - ai.walkingSide;
   }
 
   const stroke = ai.stroke;
-  const facing = stroke?.push ? stroke.yaw + Math.PI : target + swing;
+  const facing = target + swing;
   cpu.yaw += clamp(wrap(facing - cpu.yaw), -7.5 * STEP, 7.5 * STEP);
-  cpu.pitch += ((attacking ? ai.height : 0) - cpu.pitch) * STEP * 7;
+  const attackPitch = ai.move > 0.78 ? ai.height + 0.52 - clamp((attackAge - 0.18) * 13, 0, 0.93) : ai.height;
+  cpu.pitch += ((attacking ? attackPitch : 0) - cpu.pitch) * STEP * 9;
   stance(cpu, cpu.yaw);
   cpu.arms.forEach((arm, side) => {
     if (stroke?.side !== side) {
-      steerArm(cpu, arm, attacking && side === ai.side && time > ai.guard, { yaw: target + swing });
+      steerAimedArm(cpu, arm, attacking && side === ai.side && time > ai.guard, target + swing, cpu.pitch, time, false);
       return;
     }
     const age = time - stroke.start;
-    if (stroke.push) {
-      const held = age > 0.24 && age < 0.69;
-      steerArm(cpu, arm, held, { yaw: stroke.yaw, pitch: age < 0.69 ? -1.05 : 0.04 });
-    } else {
-      const planting = age > 0.28 && age < 0.78 + stroke.extra;
-      const held = age < 0.52 + stroke.extra;
-      steerArm(cpu, arm, held, { yaw: stroke.yaw, pitch: planting ? -1.05 : -0.04 });
-    }
+    const holding = age < 0.81 + stroke.extra;
+    steerAimedArm(cpu, arm, holding, stroke.yaw, holding ? -0.73 : 0.04, time, true);
   });
 }
 
@@ -415,22 +378,48 @@ export function newMatch(random = Math.random, { practice = false } = {}) {
     [RING + 0.16, 3.1, 0, 0.16, 3.1, RING + 0.3],
     [-RING - 0.16, 3.1, 0, 0.16, 3.1, RING + 0.3],
   ];
-  for (const [x, y, z, w, h, d] of bounds) {
-    world.createCollider(R.ColliderDesc.cuboid(w, h, d).setTranslation(x, y, z)
-      .setCollisionGroups(groups(env, 0xffff)).setRestitution(0.55).setFriction(0.38)
-      .setRestitutionCombineRule(R.CoefficientCombineRule.Max), fixed);
-  }
+  const walls = bounds.map(([x, y, z, w, h, d]) => ({
+    collider: world.createCollider(R.ColliderDesc.cuboid(w, h, d).setTranslation(x, y, z)
+      .setCollisionGroups(groups(env, 0xffff)).setRestitution(0.58).setFriction(0.38)
+      .setRestitutionCombineRule(R.CoefficientCombineRule.Max), fixed),
+    inward: v(Math.sign(-x), 0, Math.sign(-z)),
+  }));
   const fighters = [makeFighter(world, contacts, 0, practice ? 0 : 2.15, 0)];
   if (!practice) fighters.push(makeFighter(world, contacts, 1, -2.15, Math.PI));
-  const ai = { start: 0, attack: 0, recover: 0.55, guard: 0, side: 0, error: 0, height: 0, stroke: null, walkingSide: 0 };
+  const ai = { start: 0, attack: 0, recover: 0.55, guard: 0, side: 0, error: 0, height: 0, move: 0, stroke: null, walkingSide: 0 };
   let time = 0;
   let winner = null;
   const hitPairs = [];
   const reports = [];
 
+  function reportWallImpact(fighter) {
+    if (fighter.phase !== 'launch' || fighter.wallHits >= 3 || time < fighter.nextWall) return;
+    for (const wall of walls) {
+      const impact = -fighter.velocity.dot(wall.inward);
+      if (impact < 2.4) continue;
+      let point;
+      for (const collider of fighter.hull) {
+        world.contactPair(collider, wall.collider, manifold => {
+          if (!point && manifold.numSolverContacts()) point = from(manifold.solverContactPoint(0));
+        });
+        if (point) break;
+      }
+      if (!point) continue;
+      const velocity = from(fighter.body.linvel());
+      const solved = velocity.dot(wall.inward);
+      const rebound = clamp(solved, impact * 0.18, impact * (0.55 - fighter.wallHits * 0.12));
+      fighter.body.applyImpulse(wall.inward.clone().multiplyScalar((rebound - solved) * fighter.body.mass()), true);
+      const direction = from(fighter.body.linvel()).normalize();
+      reports.push({ type: 'wall', point, direction, defender: fighter.id, strength: clamp(impact / 12, 0.2, 1) });
+      fighter.wallHits++;
+      fighter.nextWall = time + 0.15;
+      break;
+    }
+  }
+
   function processContacts() {
     for (const [attacker, target] of hitPairs) {
-      if (!target.arm) continue;
+      if (!target.arm || attacker.arm.extension < 0.24 || attacker.arm.grip) continue;
       const short = target.arm.extension < 0.52;
       const speed = attacker.velocity.clone().sub(target.velocity).length();
       if (!short || speed < 2.45) continue;
@@ -443,7 +432,9 @@ export function newMatch(random = Math.random, { practice = false } = {}) {
     }
 
     for (const [attacker, target] of hitPairs) {
-      if (target.arm || target.fighter.immuneUntil > time || target.fighter.phase !== 'ready') continue;
+      const arm = attacker.arm;
+      if (arm.extension < 0.24 || arm.grip || attacker.fighter.phase !== 'ready'
+        || target.arm || target.fighter.immuneUntil > time || target.fighter.phase !== 'ready') continue;
       const defender = target.fighter;
       const targetCenter = from(target.collider.translation());
       const point = from(attacker.link.translation());
@@ -463,7 +454,9 @@ export function newMatch(random = Math.random, { practice = false } = {}) {
       const impact = Math.min(normalSpeed, incoming + 1.1);
       if (impact < 2.35 || incoming < 1.2) continue;
       const blocked = attacker.arm.shieldUntil >= time;
-      const damage = clamp((impact - 2.15) * attacker.mass * 3.0, 1, 31)
+      const attack = arm.attack;
+      const bonus = attack === 'jab' ? arm.extensionRate * 0.061 : attack === 'slam' ? Math.max(0, -relative.y) * 0.037 : 0.09;
+      const damage = clamp((impact - 2.15) * attacker.mass * 3.0 * (1 + bonus), 1, 35)
         * (target.kind === 'head' ? 1.13 : 1) * (blocked ? 0.32 : 1);
       if (damage < 1) continue;
 
@@ -471,22 +464,29 @@ export function newMatch(random = Math.random, { practice = false } = {}) {
       defender.immuneUntil = time + 0.30;
       const horizontal = direction.clone().setY(0);
       if (horizontal.lengthSq() < 0.05) horizontal.copy(targetCenter).sub(fighterPosition(attacker.fighter)).setY(0);
+      const travel = relative.clone().setY(0).normalize();
+      const facing = v(0, 0, -1).applyQuaternion(yawRotation(arm.aimYaw));
+      horizontal.normalize().multiplyScalar(0.40).addScaledVector(travel, attack === 'hook' ? 0.85 : 0.49);
+      if (attack !== 'hook') horizontal.addScaledVector(facing, attack === 'slam' ? 0.65 : 0.31);
+      if (attack === 'slam') horizontal.addScaledVector(facing, Math.max(0, 0.55 - horizontal.dot(facing)));
       horizontal.normalize();
       const open = (defender.arms[0].extension + defender.arms[1].extension) / 2;
-      const force = impact * (0.87 + open * 0.26) * (target.kind === 'head' ? 1.14 : 1)
+      const force = impact * (0.87 + open * 0.26 + bonus * 0.54) * (target.kind === 'head' ? 1.14 : 1)
         * (blocked ? 0.45 : 1);
       const launched = force >= 8.0 && damage >= 12;
       if (launched) {
-        launch(defender, horizontal, point, clamp((force - 7) / 8, 0.2, 1), time);
+        launch(defender, horizontal, point, clamp((force - 7) / 8, 0.2, 1), time, attack);
       } else {
-        const push = horizontal.multiplyScalar(damage * 0.145);
+        const push = horizontal.clone().multiplyScalar(damage * 0.145);
+        if (attack === 'slam') push.y = -damage * 0.11;
         defender.body.applyImpulse(push.multiplyScalar(defender.body.mass() * 0.42), true);
       }
       defender.tilt.copy(direction);
       defender.wobble = Math.min(1.2, 0.28 + damage * 0.037);
       const bounce = direction.clone().multiplyScalar(-Math.min(impact * 0.18, 2.5) * attacker.mass);
       attacker.link.applyImpulse(bounce, true);
-      reports.push({ type: 'hit', defender: defender.id, point, damage, strength: Math.min(damage / 26, 1), blocked, launched });
+      reports.push({ type: 'hit', defender: defender.id, point, damage, strength: Math.min(damage / 26, 1),
+        blocked, launched, attack, direction: relative.normalize() });
       if (defender.hp <= 0) {
         winner = attacker.fighter.id;
         return;
@@ -505,36 +505,30 @@ export function newMatch(random = Math.random, { practice = false } = {}) {
         if (fighter.phase !== 'ready') {
           const bracing = fighter.phase === 'recover' && fighter.hp > 0 && time - fighter.phaseSince > 0.12;
           for (const arm of fighter.arms) {
+            arm.grip = null;
+            arm.wantsGrip = false;
             steerArm(fighter, arm, bracing, {
-              loose: !bracing, yaw: fighter.bodyYaw + arm.side * 0.48, pitch: -1.02,
+              loose: !bracing, floor: bracing, yaw: fighter.bodyYaw + arm.side * 0.48, pitch: -1.02,
             });
           }
         }
       }
     }
     if (player.phase === 'ready') {
-      let startSweep = false;
       if (winner === null) {
         player.yaw = input.yaw;
-        const pitchSpeed = (input.pitch - player.pitch) / STEP;
-        startSweep = player.pitch >= SWEEP_START && input.pitch < SWEEP_START;
-        if (startSweep) player.leadArm = -player.leadArm;
         player.pitch = input.pitch;
-        player.pitchRate = clamp(player.pitchRate + (pitchSpeed - player.pitchRate) * (1 - Math.exp(-STEP * 26)), -16, 16);
         stance(player, player.yaw);
         if (input.jump && player.grounded) {
           player.grounded = false;
           player.body.applyImpulse(v(0, player.body.mass() * 7.75, 0), true);
+          for (const arm of player.arms) {
+            arm.grip = null;
+            arm.nextGrip = time + 0.35;
+          }
         }
       }
-      player.arms.forEach((arm, i) => steerPlayerArm(player, arm, winner === null && input.held[i], startSweep));
-    } else {
-      player.pitchRate = 0;
-      for (const arm of player.arms) {
-        arm.rake = null;
-        arm.sweep = null;
-        arm.wasHeld = false;
-      }
+      player.arms.forEach((arm, i) => steerAimedArm(player, arm, winner === null && input.held[i], player.yaw, player.pitch, time, true));
     }
     if (cpu) {
       if (cpu.phase !== 'ready') {
@@ -545,7 +539,7 @@ export function newMatch(random = Math.random, { practice = false } = {}) {
         driveCpu(cpu, player, time, ai, random);
       } else {
         stance(cpu, cpu.yaw);
-        cpu.arms.forEach(arm => steerArm(cpu, arm, false));
+        cpu.arms.forEach(arm => steerAimedArm(cpu, arm, false, cpu.yaw, 0, time, false));
       }
     }
     for (const fighter of fighters) {
@@ -575,6 +569,7 @@ export function newMatch(random = Math.random, { practice = false } = {}) {
           if (normal.y > 0.7) floorNormal = normal;
         });
         arm.planted = Boolean(floorNormal);
+        if (!arm.planted) arm.grip = null;
         if (floorNormal && !wasPlanted && time >= arm.bounceAt + FIST_BOUNCE_COOLDOWN) {
           const incoming = -tip.velocity.dot(floorNormal);
           if (incoming > FIST_BOUNCE_SPEED) {
@@ -583,14 +578,49 @@ export function newMatch(random = Math.random, { practice = false } = {}) {
             const solvedSpeed = from(tip.link.linvel()).dot(floorNormal);
             tip.link.applyImpulse(floorNormal.multiplyScalar(Math.max(0, rebound - solvedSpeed) * tip.mass), true);
             arm.bounceAt = time;
+            reports.push({ type: 'floor', point: from(tip.link.translation()).setY(0.07), strength: clamp(incoming / 16, 0, 1), hard: true });
           }
         }
         const rebounding = time - arm.bounceAt < 0.085;
-        const grip = arm.planted && !rebounding;
-        const slip = from(tip.link.linvel()).setY(0).length();
-        tip.collider.setFriction(grip && slip < 2.0 ? FIST_GRIP : rebounding ? 0.53 : FIST_SLIDE);
-        // A planted spherical glove should resist rolling, but is never fixed to the ring.
-        tip.link.setAngularDamping(grip ? 61 : 3.5);
+        const settled = arm.planted && !rebounding;
+        const point = from(tip.link.translation());
+        const planar = from(tip.link.linvel()).setY(0);
+        const slip = planar.length();
+        if (settled && arm.wantsGrip && arm.extension > 0.28 && time >= arm.nextGrip && !arm.usedGrip) {
+          arm.grip = { point, until: time + GRIP_TIME };
+          arm.usedGrip = true;
+          reports.push({ type: 'floor', point: point.clone().setY(0.07), strength: clamp(-tip.velocity.y / 10, 0.25, 0.7) });
+        }
+        tip.collider.setFriction(arm.grip ? 3.6 : settled && slip < 2 ? FIST_GRIP : rebounding ? 0.53 : FIST_SLIDE);
+        tip.link.setAngularDamping(settled ? 61 : 3.5);
+        if (settled && arm.extension > 0.28 && slip > 1.9 && time >= arm.nextDust) {
+          arm.nextDust = time + 0.083;
+          reports.push({ type: 'slide', point: point.clone().setY(0.09), direction: planar.normalize(), strength: clamp(slip / 8, 0.15, 1) });
+        }
+        const speed = tip.velocity.length();
+        if (!arm.planted && fighter.phase === 'ready' && arm.extension > 0.28 && speed > 3.5 && time >= arm.nextTrail) {
+          const sting = arm.attack !== 'jab' || arm.extensionRate > 0.9;
+          if (sting) {
+            arm.nextTrail = time + (arm.attack === 'hook' ? 0.033 : 0.048);
+            reports.push({ type: 'swing', point, direction: tip.velocity.clone().normalize(), attack: arm.attack, strength: clamp(speed / 15, 0.19, 1) });
+          }
+        }
+      }
+      if (fighter.phase === 'ready' && fighter.arms.some(arm => arm.grip)) {
+        const velocity = from(fighter.body.linvel());
+        const planar = velocity.clone().setY(0);
+        if (planar.lengthSq() > GRIP_SPEED ** 2) fighter.body.setLinvel(planar.setLength(GRIP_SPEED).setY(velocity.y), true);
+      }
+      reportWallImpact(fighter);
+      if (fighter.phase === 'launch' && time >= fighter.nextFlightTrail) {
+        const velocity = from(fighter.body.linvel());
+        const speed = velocity.length();
+        if (speed > 3) {
+          fighter.nextFlightTrail = time + 0.055;
+          const direction = velocity.normalize();
+          const point = from(fighter.body.worldCom()).addScaledVector(direction, -0.49);
+          reports.push({ type: 'flight', point, direction, strength: clamp(speed / 13, 0.22, 1) });
+        }
       }
       const spin = from(fighter.body.angvel());
       if (spin.lengthSq() > 11 ** 2) fighter.body.setAngvel(spin.setLength(11), true);

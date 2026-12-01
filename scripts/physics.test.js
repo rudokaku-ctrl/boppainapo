@@ -103,6 +103,7 @@ test('a light player hit stays in first person and a hard hit can rebound off th
         }
       }
       const arm = cpu.arms[0];
+      arm.extension = 0.75;
       const shoulder = shoulderPosition(cpu, arm);
       const target = new Vector3(0, 1.50, 4.26);
       for (const [i, part] of arm.links.entries()) {
@@ -121,8 +122,12 @@ test('a light player hit stays in first person and a hard hit can rebound off th
       assert.ok(player.body.linvel().z > 5 && player.body.linvel().y > 2);
       const phases = new Set();
       let rebounded = false;
+      let wallImpact;
+      let flight = false;
       for (let frame = 0; frame < 300; frame++) {
-        match.step({ ...state, held: [true, true] }, false);
+        const reports = match.step({ ...state, held: [true, true] }, false);
+        wallImpact ??= reports.find(report => report.type === 'wall' && report.defender === 0);
+        flight ||= reports.some(report => report.type === 'flight');
         phases.add(player.phase);
         if (player.phase !== 'ready') {
           if (player.phase === 'launch') assert.equal(player.arms[0].extension, 0);
@@ -133,40 +138,13 @@ test('a light player hit stays in first person and a hard hit can rebound off th
         assert.ok(Math.abs(at.z) < RING && at.y > 0.1);
       }
       assert.ok(rebounded);
+      assert.ok(wallImpact && wallImpact.direction.z < 0 && wallImpact.point.z > RING - 0.18);
+      assert.ok(flight);
+      assert.ok(player.wallHits <= 3);
       assert.deepEqual([...phases], ['launch', 'recover', 'ready']);
     } finally {
       match.free();
     }
-  }
-});
-
-test('floor contact turns extension into a push and retraction into a pull', () => {
-  const match = newMatch(seeded());
-  try {
-    const player = match.fighters[0];
-    const state = input();
-    stepFor(match, state, 0.5);
-    const start = fighterPosition(player);
-    state.held[1] = true;
-    stepFor(match, state, 0.7);
-    state.held[1] = false;
-    stepFor(match, state, 0.6);
-    assert.ok(fighterPosition(player).distanceTo(start) < 0.20);
-    assert.ok(player.arms.every(arm => !arm.planted));
-
-    state.pitch = -0.95;
-    stepFor(match, state, 0.55);
-    assert.equal(player.arms[1].planted, true);
-    const beforePush = fighterPosition(player).z;
-    state.held[1] = true;
-    stepFor(match, state, 0.7);
-    const afterPush = fighterPosition(player).z;
-    assert.ok(afterPush > beforePush + 0.34, 'pushes backwards off a forward glove');
-    state.held[1] = false;
-    stepFor(match, state, 0.65);
-    assert.ok(fighterPosition(player).z < afterPush - 0.16, 'pulls towards a forward glove');
-  } finally {
-    match.free();
   }
 });
 
@@ -179,30 +157,43 @@ function pitchOver(match, controls, target, duration) {
   }
 }
 
-test('both gloves circle behind the shoulders, plant ahead, and grip through the pull', () => {
+test('aiming down only moves the view; alternating held gloves grip ahead and pull the body', () => {
   const match = newMatch(seeded(), { practice: true });
   const [player] = match.fighters;
   const controls = input();
   try {
     stepFor(match, controls, 0.5);
-    const rear = new Set();
-    const plantedAhead = new Set();
-    for (let i = 1; i <= 115; i++) {
-      controls.pitch = -1.24 * Math.min(1, i / 71);
-      match.step(controls, false);
-      for (const arm of player.arms) {
-        const tip = pos(armTip(arm).link);
-        if (tip.z > shoulderPosition(player, arm).z + 0.08) rear.add(arm);
-        if (rear.has(arm) && arm.planted && tip.z < fighterPosition(player).z - 0.45) plantedAhead.add(arm);
+    const start = fighterPosition(player);
+    controls.pitch = -0.66;
+    stepFor(match, controls, 0.55);
+    assert.ok(player.arms.every(arm => !arm.grip));
+    assert.ok(Math.abs(fighterPosition(player).z - start.z) < 0.18);
+
+    for (const side of [0, 1, 0]) {
+      const arm = player.arms[side];
+      controls.held[side] = true;
+      const bodyStart = fighterPosition(player).z;
+      let plant;
+      let travel = 0;
+      for (let frame = 0; frame < 82; frame++) {
+        match.step(controls, false);
+        const speed = player.body.linvel();
+        assert.ok(Math.hypot(speed.x, speed.z) <= 4.71);
+        if (!arm.grip) continue;
+        assert.ok(arm.planted);
+        plant ??= arm.grip.point.clone();
+        assert.ok(arm.grip.point.equals(plant));
+        assert.ok(pos(armTip(arm).link).distanceTo(plant) < 0.32);
+        travel = Math.max(travel, bodyStart - fighterPosition(player).z);
       }
+      assert.ok(plant && plant.z < bodyStart - 0.75);
+      assert.ok(travel > 0.27);
+      controls.held[side] = false;
+      match.step(controls, false);
+      assert.equal(arm.grip, null);
+      stepFor(match, controls, 0.15);
     }
-    assert.equal(plantedAhead.size, 2);
-    const before = fighterPosition(player).z;
-    const gloveStarts = player.arms.map(arm => pos(armTip(arm).link));
-    pitchOver(match, controls, 0, 0.15);
-    stepFor(match, controls, 0.07);
-    assert.ok(fighterPosition(player).z < before - 0.08);
-    assert.ok(player.arms.some((arm, i) => arm.planted && pos(armTip(arm).link).distanceTo(gloveStarts[i]) < 0.5));
+    assert.ok(fighterPosition(player).z < start.z - 0.77);
   } finally {
     match.free();
   }
@@ -213,53 +204,91 @@ test('an airborne sweep has no pull and cannot propel the assembly forward', () 
   const [player] = match.fighters;
   const controls = { ...input(), held: [true, true] };
   const bodies = [player.body, ...player.arms.flatMap(arm => arm.links.map(part => part.link))];
-  const mass = bodies.reduce((sum, body) => sum + body.mass(), 0);
-  const forwardCenter = () => bodies.reduce((sum, body) => sum + body.mass() * body.worldCom().z, 0) / mass;
   try {
-    for (const body of bodies) body.setTranslation(pos(body).add(new Vector3(0, 4, 0)), true);
+    stepFor(match, input(), 0.40);
+    const mass = bodies.reduce((sum, body) => sum + body.mass(), 0);
+    const forwardCenter = () => bodies.reduce((sum, body) => sum + body.mass() * body.worldCom().z, 0) / mass;
+    for (const body of bodies) {
+      body.setTranslation(pos(body).add(new Vector3(0, 4, 0)), true);
+      body.setLinvel(new Vector3(), true);
+    }
     const start = forwardCenter();
     pitchOver(match, controls, -1.24, 0.18);
     pitchOver(match, controls, 0, 0.18);
     stepFor(match, controls, 0.14);
-    assert.ok(player.arms.every(arm => !arm.planted && !arm.rake));
+    assert.ok(player.arms.every(arm => !arm.planted && !arm.grip));
     assert.ok(Math.abs(forwardCenter() - start) < 0.02);
   } finally {
     match.free();
   }
 });
 
-test('looking down and forward crawls without buttons, and faster strokes cover more per second', () => {
-  function crawl(duration, extended = false) {
+test('aiming farther places the glove farther away and yields a longer pull', () => {
+  function pull(pitch) {
     const match = newMatch(seeded(), { practice: true });
-    const controls = input();
     const [player] = match.fighters;
+    const controls = input();
     try {
       stepFor(match, controls, 0.5);
-      const initialTime = match.time;
-      const start = fighterPosition(player).z;
-      controls.held.fill(extended);
-      let forwardOnRaise = 0;
-      for (let i = 0; i < 3; i++) {
-        pitchOver(match, controls, -1.24, duration);
-        stepFor(match, controls, 0.42);
-        assert.ok(player.arms.some(arm => arm.planted));
-        const beforeRaise = fighterPosition(player).z;
-        pitchOver(match, controls, 0, duration);
-        stepFor(match, controls, 0.53);
-        forwardOnRaise += beforeRaise - fighterPosition(player).z;
+      controls.pitch = pitch;
+      stepFor(match, controls, 0.5);
+      controls.held[1] = true;
+      let reach;
+      let bodyAtGrip;
+      let travel = 0;
+      for (let frame = 0; frame < 100; frame++) {
+        match.step(controls, false);
+        const arm = player.arms[1];
+        if (!arm.grip) continue;
+        bodyAtGrip ??= fighterPosition(player).z;
+        reach ??= bodyAtGrip - arm.grip.point.z;
+        travel = Math.max(travel, bodyAtGrip - fighterPosition(player).z);
       }
-      const distance = start - fighterPosition(player).z;
-      assert.ok(forwardOnRaise > 0.14);
-      assert.ok(distance > 0.75);
-      return { distance, efficiency: distance / (match.time - initialTime) };
+      return { reach, travel };
     } finally {
       match.free();
     }
   }
-  const slow = crawl(0.59);
-  const fast = crawl(0.13);
-  assert.ok(fast.efficiency > slow.efficiency);
-  assert.ok(crawl(0.13, true).distance > fast.distance + 0.35);
+
+  const near = pull(-1.45);
+  const far = pull(-0.48);
+  assert.ok(far.reach > near.reach + 0.25);
+  assert.ok(far.travel > near.travel + 0.10);
+});
+
+test('straight reach, a sideways turn, and a downward cut land distinct physical attacks', () => {
+  for (const [attack, distance] of [['jab', 2.65], ['hook', 2.35], ['slam', 2.65]]) {
+    const match = newMatch(() => 0.5);
+    const [player, cpu] = match.fighters;
+    const controls = { ...input(), yaw: attack === 'hook' ? -0.87 : 0, pitch: attack === 'slam' ? 0.68 : attack === 'jab' ? 0.18 : 0 };
+    try {
+      for (const [fighter, shift] of [[player, -2.15], [cpu, 2.15 - distance]]) {
+        const bodies = [fighter.body, ...fighter.arms.flatMap(arm => arm.links.map(part => part.link))];
+        for (const body of bodies) body.setTranslation(pos(body).add(new Vector3(0, 0, shift)), true);
+      }
+      stepFor(match, controls, 0.35);
+      assert.equal(cpu.hp, 100);
+      controls.held[0] = true;
+      let hit;
+      let trail = false;
+      for (let i = 0; i < 90 && !hit; i++) {
+        if (i >= 30 && attack === 'hook') controls.yaw = -0.87 + Math.min(1, (i - 30) / 13) * 1.52;
+        if (i >= 30 && attack === 'slam') controls.pitch = 0.68 - Math.min(1, (i - 30) / 12) * 1.52;
+        const reports = match.step(controls, false);
+        trail ||= reports.some(report => report.type === 'swing' && report.attack === attack);
+        hit = reports.find(report => report.type === 'hit' && report.defender === 1);
+      }
+      assert.ok(trail, attack);
+      assert.equal(hit?.attack, attack);
+      assert.ok(hit?.damage > 7);
+      const speed = cpu.body.linvel();
+      if (attack === 'jab') assert.ok(speed.z < -1);
+      if (attack === 'hook') assert.ok(Math.abs(speed.x) > Math.abs(speed.z));
+      if (attack === 'slam') assert.ok(speed.y < -1 && speed.z < 0);
+    } finally {
+      match.free();
+    }
+  }
 });
 
 test('a slow plant grips; a fast downward strike rebounds and both gloves can lift the body', () => {
@@ -269,8 +298,9 @@ test('a slow plant grips; a fast downward strike rebounds and both gloves can li
     const state = input();
     try {
       stepFor(match, state, 0.5);
-      const origin = fighterPosition(player).y;
       state.held = held;
+      stepFor(match, state, 0.34);
+      const origin = fighterPosition(player).y;
       const frames = Math.round(duration / STEP);
       let peak = origin;
       const bounced = [];
@@ -288,8 +318,8 @@ test('a slow plant grips; a fast downward strike rebounds and both gloves can li
         }
       }
       assert.ok(!stillBouncing);
-      assert.ok(player.arms.every(arm => arm.planted));
-      for (const arm of player.arms) {
+      assert.ok(player.arms.every((arm, i) => arm.planted === held[i]));
+      for (const arm of player.arms.filter((_, i) => held[i])) {
         const delta = pos(armTip(arm).link).sub(shoulderPosition(player, arm));
         assert.ok(delta.y < -0.85 && Math.abs(delta.z) < 0.95);
       }
@@ -299,12 +329,12 @@ test('a slow plant grips; a fast downward strike rebounds and both gloves can li
     }
   }
 
-  const slow = strike(1.4, [false, false]);
+  const slow = strike(1.4, [true, true]);
   assert.deepEqual(slow.bounced, []);
   const quick = strike(0.08, [true, true]);
   assert.deepEqual(new Set(quick.bounced.map(([side]) => side)), new Set([-1, 1]));
   assert.ok(quick.bounced.every(([, , speed]) => speed > 1));
-  assert.ok(quick.lift > 0.7 && quick.lift < 1.6);
+  assert.ok(quick.lift > 0.40 && quick.lift < 1.6);
   const single = strike(0.08, [true, false]);
   assert.ok(quick.lift > single.lift + 0.16);
 });
@@ -369,6 +399,7 @@ test('a real glove contact can end a round and a fresh round restores both fight
       }
     }
     const arm = player.arms[0];
+    arm.extension = 0.75;
     const shoulder = shoulderPosition(player, arm);
     const target = new Vector3(0, 1.50, -4.30);
     for (const [i, part] of arm.links.entries()) {
@@ -399,12 +430,14 @@ test('practice has one fighter and allows real floor movement without combat', (
     assert.deepEqual(match.fighters.map(fighter => fighter.id), [0]);
     const [player] = match.fighters;
     const controls = { ...input(), pitch: -Math.PI / 2 };
-    for (let frame = 0; frame < 66; frame++) assert.deepEqual(match.step(controls), []);
-    assert.ok(player.arms[1].planted);
+    stepFor(match, controls, 0.55);
+    assert.equal(player.arms[1].grip, null);
     const before = fighterPosition(player).z;
     controls.held[1] = true;
-    for (let frame = 0; frame < 84; frame++) assert.deepEqual(match.step(controls), []);
-    assert.ok(player.arms[1].planted);
+    const events = [];
+    for (let frame = 0; frame < 84; frame++) events.push(...match.step(controls));
+    assert.ok(events.some(event => event.type === 'floor'));
+    assert.ok(events.every(event => event.type !== 'hit' && event.type !== 'guard'));
     assert.ok(Math.abs(fighterPosition(player).z - before) > 0.03 || fighterPosition(player).y > 1.0);
     assert.equal(player.hp, 100);
     assert.equal(match.winner, null);

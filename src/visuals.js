@@ -1,3 +1,4 @@
+import { createEffects } from './effects.js';
 import * as T from 'three';
 import { BODY_Y, fighterPosition, fighterRotation, RING, shoulderPosition } from './physics.js';
 import { createCombatCamera } from './camera.js';
@@ -322,14 +323,7 @@ export function createView(canvas) {
   const models = [0, 1].map(id => ({
     ...pineapple(scene, id), arms: [armMesh(scene, id), armMesh(scene, id)], shadow: shadowMesh(scene),
   }));
-  const sparkMaterial = new T.MeshBasicMaterial({ color: 0xffdf63 });
-  const guardMaterial = new T.MeshBasicMaterial({ color: 0xa5ffe6 });
-  const sparkGeometry = new T.OctahedronGeometry(0.075);
-  const particles = Array.from({ length: 44 }, () => {
-    const object = mesh(scene, sparkGeometry, sparkMaterial, [0, 0, 0], [1, 1, 1]);
-    object.visible = false;
-    return { object, velocity: vec(), life: 0, duration: 0 };
-  });
+  const effects = createEffects(scene);
 
   function fit() {
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, mobileDisplay.matches ? 1.25 : 1.65));
@@ -341,17 +335,6 @@ export function createView(canvas) {
   resizeObserver.observe(canvas);
   window.addEventListener('resize', fit);
   fit();
-
-  function burst(report) {
-    const count = report.type === 'hit' ? 9 : 5;
-    for (const particle of particles.filter(p => p.life <= 0).slice(0, count)) {
-      particle.life = particle.duration = 0.23 + Math.random() * 0.20;
-      particle.object.position.copy(report.point);
-      particle.object.material = report.type === 'hit' ? sparkMaterial : guardMaterial;
-      particle.object.visible = true;
-      particle.velocity.set((Math.random() - 0.5) * 6, Math.random() * 3 + 1, (Math.random() - 0.5) * 6);
-    }
-  }
 
   function render(match, screen, input, dt, shake) {
     const title = screen === 'title';
@@ -409,26 +392,14 @@ export function createView(canvas) {
         camera.lookAt(fighterPosition(player).lerp(fighterPosition(cpu), 0.5).setY(0.9));
       }
     }
-    for (const particle of particles) {
-      if (particle.life <= 0) continue;
-      particle.life -= dt;
-      particle.object.visible = particle.life > 0;
-      particle.velocity.y -= dt * 7;
-      particle.object.position.addScaledVector(particle.velocity, dt);
-      particle.object.rotation.x += dt * 7;
-      particle.object.scale.setScalar(Math.max(0, particle.life / particle.duration) * 1.4);
-    }
+    effects.update(camera, dt);
     renderer.render(scene, camera);
     return blend;
   }
   return {
-    render, burst, reset() {
+    render, burst: effects.burst, reset() {
       combatCamera.reset();
-      for (const particle of particles) {
-        particle.life = 0;
-        particle.object.visible = false;
-        particle.object.visible = false;
-      }
+      effects.reset();
     },
   };
 }

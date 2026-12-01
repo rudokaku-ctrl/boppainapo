@@ -1,0 +1,130 @@
+import { CanvasTexture, NearestFilter, Sprite, SpriteMaterial, Vector3 } from 'three';
+
+const SIZE = 24;
+
+function pixelTexture(kind) {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = SIZE;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#fff';
+  for (let y = 0; y < SIZE; y++) {
+    for (let x = 0; x < SIZE; x++) {
+      const dx = Math.abs(x - 11.5);
+      const dy = Math.abs(y - 11.5);
+      const r = Math.hypot(dx, dy);
+      const lit = kind === 'star' ? (dx + dy < 6 || (Math.min(dx, dy) < 2 && dx + dy < 11))
+        : kind === 'ring' ? r >= 8 && r < 10.7 && !(dx < 2 && dy > 8)
+        : kind === 'line' ? dx < 10 && dy < 2.1 - dx * 0.13
+        : kind === 'dust' ? (dx < 6 && dy < 4) || (Math.abs(x - 7) < 4 && Math.abs(y - 8) < 3)
+          || (Math.abs(x - 18) < 2 && Math.abs(y - 12) < 2)
+        : dx < 3 && dy < 3;
+      if (lit) ctx.fillRect(x, y, 1, 1);
+    }
+  }
+  const texture = new CanvasTexture(canvas);
+  texture.magFilter = texture.minFilter = NearestFilter;
+  texture.generateMipmaps = false;
+  return texture;
+}
+
+export function createEffects(scene) {
+  const maps = Object.fromEntries(['star', 'ring', 'line', 'dust', 'pixel'].map(kind => [kind, pixelTexture(kind)]));
+  const pool = Array.from({ length: 88 }, () => {
+    const sprite = new Sprite(new SpriteMaterial({ map: maps.pixel, transparent: true, depthWrite: false, toneMapped: false }));
+    sprite.visible = false;
+    scene.add(sprite);
+    return { sprite, velocity: new Vector3(), heading: new Vector3(), life: 0 };
+  });
+  const ahead = new Vector3();
+  const screenPoint = new Vector3();
+  const spread = new Vector3();
+  const still = new Vector3();
+  let cursor = 0;
+
+  function emit(kind, position, color, size, life, velocity, heading = null) {
+    const p = pool[cursor];
+    cursor = (cursor + 1) % pool.length;
+    Object.assign(p, { kind, size, life, duration: life });
+    p.velocity.set(0, 0, 0).add(velocity);
+    p.heading.set(0, 0, 0);
+    if (heading) p.heading.copy(heading);
+    p.sprite.position.copy(position);
+    p.sprite.scale.setScalar(size);
+    p.sprite.material.map = maps[kind];
+    p.sprite.material.color.setHex(color);
+    p.sprite.material.opacity = 1;
+    p.sprite.material.rotation = 0;
+    p.sprite.visible = true;
+  }
+
+  function burst({ type, point, strength, attack, direction, hard, launched, blocked }) {
+    const travel = direction ?? still;
+    const heat = attack === 'hook' ? 0x75f5ff : attack === 'slam' ? 0xffab69 : 0xffdf65;
+    if (type === 'swing' || type === 'flight') {
+      const flight = type === 'flight';
+      const color = flight ? 0xfff18b : heat;
+      const heading = attack === 'slam' ? travel.clone().add(new Vector3(0, -0.85, 0)) : travel;
+      const length = 0.32 + strength * (attack === 'hook' ? 0.70 : 0.49);
+      emit('line', point, color, length, 0.10 + strength * 0.060, still, heading);
+      if (attack === 'hook' || flight) {
+        const tail = point.clone().addScaledVector(travel, -length * 0.32).add(new Vector3(0, 0.06, 0));
+        emit(flight ? 'star' : 'pixel', tail, 0xffffff, length * 0.36, 0.13, still);
+      }
+      return;
+    }
+    if (type === 'floor' || type === 'slide') {
+      const count = type === 'slide' ? 2 : hard ? 7 : 4;
+      if (hard) emit('ring', point, 0xffdc8c, 0.55 + strength * 0.6, 0.20, still);
+      for (let i = 0; i < count; i++) {
+        spread.set((Math.random() - 0.5) * 2.3, 0.42 + Math.random() * 0.75, (Math.random() - 0.5) * 2.3)
+          .addScaledVector(travel, -1.7);
+        emit(i % 2 ? 'pixel' : 'dust', point, i % 2 ? 0xffb95f : 0xffe3af,
+          0.13 + strength * 0.36, 0.13 + Math.random() * 0.10, spread);
+      }
+      return;
+    }
+    const wall = type === 'wall';
+    const guard = type === 'guard' || blocked;
+    const color = wall ? 0xa7faff : guard ? 0x94ffe5 : heat;
+    const size = (wall || launched ? 0.58 : 0.33) + strength * 0.74;
+    emit('star', point, 0xffffff, size, 0.14, still);
+    if (wall || launched || strength > 0.7) emit('ring', point, color, size * 1.32, 0.20, still);
+    if (wall) {
+      emit('line', point.clone().addScaledVector(travel, size * 0.55), color, size * 1.42, 0.19, still, travel);
+    }
+    for (let i = 0; i < Math.ceil(3 + strength * 5); i++) {
+      spread.set(Math.random() - 0.5, Math.random() - 0.35, Math.random() - 0.5).multiplyScalar(2.4 + strength * 2)
+        .addScaledVector(travel, wall || attack === 'hook' ? 2.2 : 0.8);
+      emit(i % 3 ? 'pixel' : 'star', point, i % 2 ? color : 0xffffff, size * 0.32, 0.15 + Math.random() * 0.09, spread);
+    }
+  }
+
+  function update(camera, dt) {
+    camera.updateMatrixWorld();
+    for (const p of pool) {
+      if (p.life <= 0) continue;
+      p.life -= dt;
+      p.sprite.visible = p.life > 0;
+      if (!p.sprite.visible) continue;
+      p.sprite.position.addScaledVector(p.velocity, dt);
+      const remaining = p.life / p.duration;
+      p.sprite.material.opacity = Math.min(1, remaining * 2.7);
+      p.sprite.scale.setScalar(p.size * (p.kind === 'ring' ? 1.65 - remaining * 0.95 : 0.76 + remaining * 0.24));
+      if (p.heading.lengthSq() > 0) {
+        screenPoint.copy(p.sprite.position).project(camera);
+        ahead.copy(p.sprite.position).addScaledVector(p.heading, 0.17).project(camera);
+        p.sprite.material.rotation = Math.atan2(ahead.y - screenPoint.y, (ahead.x - screenPoint.x) * camera.aspect);
+      }
+    }
+  }
+
+  function reset() {
+    cursor = 0;
+    for (const p of pool) {
+      p.life = 0;
+      p.sprite.visible = false;
+    }
+  }
+
+  return { burst, update, reset };
+}

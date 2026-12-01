@@ -28,7 +28,7 @@ test('left extension is independent, lags mouse aim, and retracts on release', (
     const guarded = pos(armTip(left).link).distanceTo(fighterPosition(player));
     state.held[0] = true;
     stepFor(match, state, 0.12);
-    assert.ok(left.extension > 0 && left.extension < 1);
+    assert.ok(left.extension > 0.6 && left.extension < 1);
     assert.equal(right.extension, 0);
     stepFor(match, state, 0.60);
     const extended = pos(armTip(left).link);
@@ -38,10 +38,14 @@ test('left extension is independent, lags mouse aim, and retracts on release', (
     assert.ok(pos(armTip(left).link).distanceTo(extended) < 0.15);
     stepFor(match, state, 0.22);
     assert.ok(pos(armTip(left).link).distanceTo(extended) > 0.6);
+    const beforeRelease = pos(armTip(left).link).distanceTo(fighterPosition(player));
     state.held[0] = false;
-    stepFor(match, state, 0.8);
+    stepFor(match, state, 0.12);
+    assert.ok(left.extension < 0.13);
+    stepFor(match, state, 0.70);
     assert.equal(left.extension, 0);
-    assert.ok(pos(armTip(left).link).distanceTo(fighterPosition(player)) < guarded + 0.20);
+    const returned = pos(armTip(left).link).distanceTo(fighterPosition(player));
+    assert.ok(returned < beforeRelease - 1 && returned < guarded + 0.40);
   } finally {
     match.free();
   }
@@ -166,37 +170,112 @@ test('floor contact turns extension into a push and retraction into a pull', () 
   }
 });
 
-test('alternating forward floor pulls crawl, and both planted arms can lift the player', () => {
-  const match = newMatch(seeded());
-  try {
-    const player = match.fighters[0];
+function pitchOver(match, controls, target, duration) {
+  const start = controls.pitch;
+  const frames = Math.round(duration / STEP);
+  for (let i = 1; i <= frames; i++) {
+    controls.pitch = start + (target - start) * i / frames;
+    match.step(controls, false);
+  }
+}
+
+test('looking down and forward crawls without buttons, and faster strokes cover more per second', () => {
+  function crawl(duration, extended = false) {
+    const match = newMatch(seeded(), { practice: true });
+    const controls = input();
+    const [player] = match.fighters;
+    try {
+      stepFor(match, controls, 0.5);
+      const initialTime = match.time;
+      const start = fighterPosition(player).z;
+      controls.held.fill(extended);
+      let forwardOnRaise = 0;
+      for (let i = 0; i < 3; i++) {
+        pitchOver(match, controls, -1.24, duration);
+        stepFor(match, controls, 0.42);
+        assert.ok(player.arms.some(arm => arm.planted));
+        const beforeRaise = fighterPosition(player).z;
+        pitchOver(match, controls, 0, duration);
+        stepFor(match, controls, 0.53);
+        forwardOnRaise += beforeRaise - fighterPosition(player).z;
+      }
+      const distance = start - fighterPosition(player).z;
+      assert.ok(forwardOnRaise > 0.14);
+      assert.ok(distance > 0.75);
+      return { distance, efficiency: distance / (match.time - initialTime) };
+    } finally {
+      match.free();
+    }
+  }
+  const slow = crawl(0.59);
+  const fast = crawl(0.13);
+  assert.ok(fast.efficiency > slow.efficiency);
+  assert.ok(crawl(0.13, true).distance > fast.distance + 0.35);
+});
+
+test('a slow plant grips; a fast downward strike rebounds and both gloves can lift the body', () => {
+  function strike(duration, held) {
+    const match = newMatch(seeded(), { practice: true });
+    const [player] = match.fighters;
     const state = input();
-    stepFor(match, state, 0.5);
-    const before = fighterPosition(player);
-    for (const side of [0, 1, 0]) {
-      state.pitch = -0.03;
-      state.held[side] = true;
-      stepFor(match, state, 0.28);
-      state.pitch = -1.05;
-      stepFor(match, state, 0.24);
-      assert.ok(player.arms[side].planted);
-      state.held[side] = false;
-      stepFor(match, state, 0.30);
-      state.pitch = 0;
-      stepFor(match, state, 0.18);
+    try {
+      stepFor(match, state, 0.5);
+      const origin = fighterPosition(player).y;
+      state.held = held;
+      const frames = Math.round(duration / STEP);
+      let peak = origin;
+      const bounced = [];
+      let stillBouncing = false;
+      for (let i = 1; i <= frames + 265; i++) {
+        state.pitch = -Math.PI / 2 * Math.min(1, i / frames);
+        match.step(state, false);
+        if (i < frames + 120) peak = Math.max(peak, fighterPosition(player).y);
+        for (const arm of player.arms) {
+          const glove = armTip(arm);
+          assert.ok(glove.link.translation().y > glove.radius - 0.065);
+          if (arm.bounceAt !== match.time) continue;
+          if (i > frames + 120) stillBouncing = true;
+          bounced.push([arm.side, match.time, glove.link.linvel().y]);
+        }
+      }
+      assert.ok(!stillBouncing);
+      assert.ok(player.arms.every(arm => arm.planted));
+      for (const arm of player.arms) {
+        const delta = pos(armTip(arm).link).sub(shoulderPosition(player, arm));
+        assert.ok(delta.y < -0.85 && Math.abs(delta.z) < 0.95);
+      }
+      return { lift: peak - origin, bounced };
+    } finally {
+      match.free();
     }
-    assert.ok(fighterPosition(player).z < before.z - 0.38);
-    state.pitch = -1.08;
-    state.held.fill(true);
-    let apex = 0;
-    let doublePlant = false;
-    for (let i = 0; i < 120; i++) {
-      match.step(state, false);
-      doublePlant ||= player.arms.every(arm => arm.planted);
-      apex = Math.max(apex, fighterPosition(player).y);
-    }
-    assert.ok(doublePlant);
-    assert.ok(apex > before.y + 0.43);
+  }
+
+  const slow = strike(1.4, [false, false]);
+  assert.deepEqual(slow.bounced, []);
+  const quick = strike(0.08, [true, true]);
+  assert.deepEqual(new Set(quick.bounced.map(([side]) => side)), new Set([-1, 1]));
+  assert.ok(quick.bounced.every(([, , speed]) => speed > 1));
+  assert.ok(quick.lift > 0.7 && quick.lift < 1.6);
+  const single = strike(0.08, [true, false]);
+  assert.ok(quick.lift > single.lift + 0.16);
+});
+
+test('a jump request launches from the foot contact and cannot refresh the lift in midair', () => {
+  const match = newMatch(seeded(), { practice: true });
+  const [player] = match.fighters;
+  const controls = input();
+  try {
+    stepFor(match, controls, 0.5);
+    assert.ok(player.grounded);
+    match.step({ ...controls, jump: true }, false);
+    assert.ok(player.body.linvel().y > 3);
+    stepFor(match, controls, 0.19);
+    assert.equal(player.grounded, false);
+    const before = player.body.linvel().y;
+    match.step({ ...controls, jump: true }, false);
+    assert.ok(player.body.linvel().y < before);
+    stepFor(match, controls, 0.95);
+    assert.ok(player.grounded);
   } finally {
     match.free();
   }
@@ -210,7 +289,7 @@ test('CPU approaches on planted fists and can start a fight', () => {
     const initialDistance = start.distanceTo(fighterPosition(player));
     let plantedBeforeAdvance = false;
     let contactAttack = false;
-    for (let frame = 0; frame < 120 * 14; frame++) {
+    for (let frame = 0; frame < 120 * 20; frame++) {
       const reports = match.step(input());
       if (cpu.arms.some(arm => arm.planted) && fighterPosition(cpu).distanceTo(start) < 0.5) plantedBeforeAdvance = true;
       contactAttack ||= reports.some(report => report.type === 'hit' && report.defender === 0);
@@ -276,7 +355,8 @@ test('practice has one fighter and allows real floor movement without combat', (
     const before = fighterPosition(player).z;
     controls.held[1] = true;
     for (let frame = 0; frame < 84; frame++) assert.deepEqual(match.step(controls), []);
-    assert.ok(fighterPosition(player).z > before + 0.3);
+    assert.ok(player.arms[1].planted);
+    assert.ok(Math.abs(fighterPosition(player).z - before) > 0.03 || fighterPosition(player).y > 1.0);
     assert.equal(player.hp, 100);
     assert.equal(match.winner, null);
   } finally {

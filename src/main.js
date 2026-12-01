@@ -29,6 +29,7 @@ const callout = select('callout');
 const keys = new Set();
 const buttons = [false, false];
 const look = { yaw: 0, pitch: 0 };
+let jumpQueued = false;
 let match, view, audio, screen = 'title', starting = false, leaving = false, fallback = false;
 let timeBank = 0, previousFrame = 0, shake = 0, flash = 0, callUntil = 0, roundIntro = 0;
 let resultAt = Infinity;
@@ -123,6 +124,7 @@ function sound(type, strength) {
 function clearInput() {
   keys.clear();
   buttons.fill(false);
+  jumpQueued = false;
   touchPad.clear();
 }
 
@@ -288,6 +290,7 @@ document.addEventListener('keydown', event => {
   }
   if (screen !== 'play' || !GAME_KEYS.has(event.code) || event.ctrlKey || event.metaKey) return;
   event.preventDefault();
+  if (event.code === 'Space' && !event.repeat && canPlay()) jumpQueued = true;
   keys.add(event.code);
 });
 document.addEventListener('keyup', event => keys.delete(event.code));
@@ -322,7 +325,9 @@ function updateHud() {
 }
 
 function updateMatch() {
-  const input = readControls(keys, buttons, look.yaw, look.pitch);
+  const touchJump = touchMode && touch.consumeJump();
+  const input = { ...readControls(keys, buttons, look.yaw, look.pitch), jump: jumpQueued || touchJump };
+  jumpQueued = false;
   if (touchMode) {
     const touched = touch.held();
     input.held = input.held.map((held, index) => held || touched[index]);
@@ -362,7 +367,7 @@ function render(now) {
       roundIntro -= dt;
       if (roundIntro > 0 && callUntil <= match.time) {
         callout.classList.add('small');
-        callout.textContent = '下を向いて、拳で床を押そう';
+        callout.textContent = '床と前方を交互に向いて進もう';
       }
     }
     if (roundIntro <= 0 && callUntil <= match.time) callout.textContent = '';

@@ -94,3 +94,15 @@ test('touch surface routes a drag outside the buttons to look only', () => {
   windowEvents.get('pointerup')(point(2, blank, 200, 180));
   assert.deepEqual(input.held(), [false, false]);
 });
+
+test('the jump button queues one jump without turning the camera or releasing a held arm', () => {
+  const input = createTouchInput();
+  assert.ok(input.begin(1, 'left', 30, 480));
+  assert.ok(input.begin(2, 'jump', 340, 480));
+  input.move(2, 340, 410);
+  input.end(2);
+  assert.equal(input.consumeJump(), true);
+  assert.equal(input.consumeJump(), false);
+  assert.deepEqual(input.consumeLook(), { x: 0, y: 0 });
+  assert.deepEqual(input.held(), [true, false]);
+});

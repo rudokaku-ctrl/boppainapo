@@ -7,7 +7,7 @@ import { fighterPosition, newMatch, preparePhysics, RING, STEP } from '../src/ph
 
 await preparePhysics();
 
-test('W/S and Space are unbound; keyboard or mouse can hold each arm open', () => {
+test('W/S are unbound, Space can jump, and keyboard or mouse can hold each arm open', () => {
   const keys = new Set(['KeyW', 'Space', 'KeyA', 'KeyD']);
   const buttons = [true, true];
   const read = () => readControls(keys, buttons, 0, 0);
@@ -20,7 +20,7 @@ test('W/S and Space are unbound; keyboard or mouse can hold each arm open', () =
   assert.deepEqual(read().held, [false, false]);
   assert.equal(GAME_KEYS.has('KeyW'), false);
   assert.equal(GAME_KEYS.has('KeyS'), false);
-  assert.equal(GAME_KEYS.has('Space'), false);
+  assert.equal(GAME_KEYS.has('Space'), true);
   keys.add('KeyS');
   assert.deepEqual(read(), { held: [false, false], yaw: 0, pitch: 0 });
 });

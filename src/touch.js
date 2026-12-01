@@ -1,4 +1,4 @@
-const roles = new Set(['left', 'right']);
+const roles = new Set(['look', 'left', 'right']);
 
 export function createTouchInput() {
   const contacts = new Map();
@@ -82,8 +82,8 @@ export function bindTouchPad(surface, input, isPlaying) {
 
   surface.addEventListener('pointerdown', event => {
     if (!isTouchPointer(event) || !isPlaying()) return;
-    const button = event.target.closest('button[data-touch-role]');
-    if (!button || !input.begin(event.pointerId, button.dataset.touchRole, event.clientX, event.clientY)) return;
+    const role = event.target.closest('button[data-touch-role]')?.dataset.touchRole ?? 'look';
+    if (!input.begin(event.pointerId, role, event.clientX, event.clientY)) return;
     event.preventDefault();
     captured.add(event.pointerId);
     surface.setPointerCapture?.(event.pointerId);

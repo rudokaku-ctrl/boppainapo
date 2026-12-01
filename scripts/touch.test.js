@@ -1,14 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createTouchInput } from '../src/touch.js';
+import { bindTouchPad, createTouchInput } from '../src/touch.js';
 
-test('only glove touches start controls; a captured finger can drag across the canvas', () => {
+test('arm drags keep their initial glove held after leaving the button', () => {
   const input = createTouchInput();
   assert.ok(input.begin(71, 'left', 11, 100));
   assert.ok(input.begin(72, 'right', 700, 100));
-  assert.equal(input.begin(74, 'look', 310, 50), false);
-  input.move(74, 324, 32);
-  assert.deepEqual(input.consumeLook(), { x: 0, y: 0 });
 
   input.move(72, 330, 82);
   assert.deepEqual(input.held(), [true, true]);
@@ -55,5 +52,45 @@ test('knockback suppresses inputs and rotating clears captured fingers and pendi
   input.move(1, 723, 147);
   input.clear();
   assert.deepEqual(input.consumeLook(), { x: 0, y: 0 });
+  assert.deepEqual(input.held(), [false, false]);
+});
+
+test('touch surface routes a drag outside the buttons to look only', () => {
+  const surfaceEvents = new Map();
+  const windowEvents = new Map();
+  const input = createTouchInput();
+  const captures = [];
+  const surface = {
+    querySelector: () => null,
+    addEventListener: (type, handle) => surfaceEvents.set(type, handle),
+    setPointerCapture: id => captures.push(id),
+  };
+  const previousWindow = globalThis.window;
+  try {
+    globalThis.window = { addEventListener: (type, handle) => windowEvents.set(type, handle) };
+    bindTouchPad(surface, input, () => true);
+  } finally {
+    if (previousWindow === undefined) delete globalThis.window;
+    else globalThis.window = previousWindow;
+  }
+  const blank = { closest: () => null };
+  const left = { closest: () => ({ dataset: { touchRole: 'left' } }) };
+  const point = (id, target, x, y) => ({
+    pointerType: 'touch', pointerId: id, target, clientX: x, clientY: y, preventDefault() {},
+  });
+
+  surfaceEvents.get('pointerdown')(point(1, blank, 200, 150));
+  windowEvents.get('pointermove')(point(1, left, 55, 240));
+  assert.deepEqual(captures, [1]);
+  assert.deepEqual(input.held(), [false, false]);
+  assert.deepEqual(input.consumeLook(), { x: -145, y: 90 });
+
+  surfaceEvents.get('pointerdown')(point(2, left, 55, 240));
+  windowEvents.get('pointermove')(point(2, blank, 200, 180));
+  assert.deepEqual(input.held(), [true, false]);
+  assert.deepEqual(input.consumeLook(), { x: 145, y: -60 });
+  windowEvents.get('pointerup')(point(1, left, 55, 240));
+  assert.deepEqual(input.held(), [true, false]);
+  windowEvents.get('pointerup')(point(2, blank, 200, 180));
   assert.deepEqual(input.held(), [false, false]);
 });

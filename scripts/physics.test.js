@@ -179,6 +179,55 @@ function pitchOver(match, controls, target, duration) {
   }
 }
 
+test('both gloves circle behind the shoulders, plant ahead, and grip through the pull', () => {
+  const match = newMatch(seeded(), { practice: true });
+  const [player] = match.fighters;
+  const controls = input();
+  try {
+    stepFor(match, controls, 0.5);
+    const rear = new Set();
+    const plantedAhead = new Set();
+    for (let i = 1; i <= 115; i++) {
+      controls.pitch = -1.24 * Math.min(1, i / 71);
+      match.step(controls, false);
+      for (const arm of player.arms) {
+        const tip = pos(armTip(arm).link);
+        if (tip.z > shoulderPosition(player, arm).z + 0.08) rear.add(arm);
+        if (rear.has(arm) && arm.planted && tip.z < fighterPosition(player).z - 0.45) plantedAhead.add(arm);
+      }
+    }
+    assert.equal(plantedAhead.size, 2);
+    const before = fighterPosition(player).z;
+    const gloveStarts = player.arms.map(arm => pos(armTip(arm).link));
+    pitchOver(match, controls, 0, 0.15);
+    stepFor(match, controls, 0.07);
+    assert.ok(fighterPosition(player).z < before - 0.08);
+    assert.ok(player.arms.some((arm, i) => arm.planted && pos(armTip(arm).link).distanceTo(gloveStarts[i]) < 0.5));
+  } finally {
+    match.free();
+  }
+});
+
+test('an airborne sweep has no pull and cannot propel the assembly forward', () => {
+  const match = newMatch(seeded(), { practice: true });
+  const [player] = match.fighters;
+  const controls = { ...input(), held: [true, true] };
+  const bodies = [player.body, ...player.arms.flatMap(arm => arm.links.map(part => part.link))];
+  const mass = bodies.reduce((sum, body) => sum + body.mass(), 0);
+  const forwardCenter = () => bodies.reduce((sum, body) => sum + body.mass() * body.worldCom().z, 0) / mass;
+  try {
+    for (const body of bodies) body.setTranslation(pos(body).add(new Vector3(0, 4, 0)), true);
+    const start = forwardCenter();
+    pitchOver(match, controls, -1.24, 0.18);
+    pitchOver(match, controls, 0, 0.18);
+    stepFor(match, controls, 0.14);
+    assert.ok(player.arms.every(arm => !arm.planted && !arm.rake));
+    assert.ok(Math.abs(forwardCenter() - start) < 0.02);
+  } finally {
+    match.free();
+  }
+});
+
 test('looking down and forward crawls without buttons, and faster strokes cover more per second', () => {
   function crawl(duration, extended = false) {
     const match = newMatch(seeded(), { practice: true });

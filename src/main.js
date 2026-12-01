@@ -367,7 +367,7 @@ function render(now) {
       roundIntro -= dt;
       if (roundIntro > 0 && callUntil <= match.time) {
         callout.classList.add('small');
-        callout.textContent = '床と前方を交互に向いて進もう';
+        callout.textContent = '下を向いて拳を置き、前を向いて進もう';
       }
     }
     if (roundIntro <= 0 && callUntil <= match.time) callout.textContent = '';

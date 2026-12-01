@@ -1,4 +1,4 @@
-const roles = new Set(['look', 'left', 'right']);
+const roles = new Set(['left', 'right']);
 
 export function createTouchInput() {
   const contacts = new Map();
@@ -75,17 +75,16 @@ export function createTouchInput() {
 
 export const isTouchPointer = event => event.pointerType === 'touch' || event.pointerType === 'pen';
 
-export function bindTouchPad(game, surface, input, isPlaying) {
+export function bindTouchPad(surface, input, isPlaying) {
   const captured = new Set();
   const armButtons = ['left', 'right']
     .map(role => surface.querySelector('button[data-touch-role="' + role + '"]'));
 
-  game.addEventListener('pointerdown', event => {
+  surface.addEventListener('pointerdown', event => {
     if (!isTouchPointer(event) || !isPlaying()) return;
-    const role = event.target.closest('[data-touch-role]')?.dataset.touchRole ?? 'look';
-    if (role === 'system') return;
+    const button = event.target.closest('button[data-touch-role]');
+    if (!button || !input.begin(event.pointerId, button.dataset.touchRole, event.clientX, event.clientY)) return;
     event.preventDefault();
-    if (!input.begin(event.pointerId, role, event.clientX, event.clientY)) return;
     captured.add(event.pointerId);
     surface.setPointerCapture?.(event.pointerId);
   }, { passive: false });

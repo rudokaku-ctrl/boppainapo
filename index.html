@@ -31,18 +31,14 @@
       <div class="grip"><b>D / 右</b><span class="reach"><i id="reach-right"></i></span><span>右腕</span></div>
     </div>
     <div id="touch-controls" role="group" aria-label="タッチ操作" hidden>
-      <div class="touch-lane left" data-touch-role="left">
-        <button class="touch-key arm-key" data-touch-role="left" type="button" aria-label="左腕を伸ばす" aria-pressed="false" tabindex="-1">
-          <span class="glove-icon" aria-hidden="true"></span><span>左腕</span>
-        </button>
-      </div>
-      <div class="touch-lane right" data-touch-role="right">
-        <button class="touch-key arm-key" data-touch-role="right" type="button" aria-label="右腕を伸ばす" aria-pressed="false" tabindex="-1">
-          <span class="glove-icon" aria-hidden="true"></span><span>右腕</span>
-        </button>
-      </div>
+      <button class="touch-key arm-key" data-touch-role="left" type="button" aria-label="左腕を伸ばす" aria-pressed="false" tabindex="-1">
+        <span class="glove-icon" aria-hidden="true"></span><span>左腕</span>
+      </button>
+      <button class="touch-key arm-key" data-touch-role="right" type="button" aria-label="右腕を伸ばす" aria-pressed="false" tabindex="-1">
+        <span class="glove-icon" aria-hidden="true"></span><span>右腕</span>
+      </button>
     </div>
-    <button id="touch-pause" class="touch-key" data-touch-role="system" type="button" aria-label="ポーズ" hidden><span aria-hidden="true"></span></button>
+    <button id="touch-pause" class="touch-key" type="button" aria-label="ポーズ" hidden><span aria-hidden="true"></span></button>
     <section id="overlay" data-screen="title">
       <div class="shade"></div>
       <div class="sheet">
@@ -65,8 +61,8 @@
           <div><dt>キーやクリックを離す</dt><dd>腕を縮めてガード</dd></div>
         </dl>
         <dl id="touch-guide" class="touch-guide">
-          <div><dt>左右を長押し</dt><dd>対応する腕を伸ばす</dd></div>
-          <div><dt>画面をスワイプ</dt><dd>腕を伸ばしながら視点を振る</dd></div>
+          <div><dt>左右の腕ボタンを長押し</dt><dd>対応する腕を伸ばす</dd></div>
+          <div><dt>腕ボタンからスワイプ</dt><dd>ボタンの外でも離すまで視点を振れる</dd></div>
           <div><dt>下を向いて床に拳を置く</dt><dd>伸ばして押す・縮めて引く</dd></div>
         </dl>
         <p class="footnote desktop-guide">キーボード＋マウス <span>／</span> Esc でポーズ</p>

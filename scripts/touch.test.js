@@ -2,21 +2,22 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createTouchInput } from '../src/touch.js';
 
-test('both arms and center look can be held; ending one finger leaves the others active', () => {
+test('only glove touches start controls; a captured finger can drag across the canvas', () => {
   const input = createTouchInput();
   assert.ok(input.begin(71, 'left', 11, 100));
   assert.ok(input.begin(72, 'right', 700, 100));
-  assert.ok(input.begin(74, 'look', 310, 50));
-  assert.equal(input.begin(76, 'move', 250, 215), false);
+  assert.equal(input.begin(74, 'look', 310, 50), false);
+  input.move(74, 324, 32);
+  assert.deepEqual(input.consumeLook(), { x: 0, y: 0 });
 
-  input.move(72, 650, 82);
+  input.move(72, 330, 82);
   assert.deepEqual(input.held(), [true, true]);
-  assert.deepEqual(input.consumeLook(), { x: -50, y: -18 });
+  assert.deepEqual(input.consumeLook(), { x: -370, y: -18 });
 
   input.end(72);
-  input.move(74, 324, 32);
+  input.move(71, 290, 74);
   assert.deepEqual(input.held(), [true, false]);
-  assert.deepEqual(input.consumeLook(), { x: 14, y: -18 });
+  assert.deepEqual(input.consumeLook(), { x: 279, y: -26 });
 });
 
 test('swipes apply only each finger’s travel and a stationary hold does not turn the camera', () => {

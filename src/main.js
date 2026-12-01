@@ -35,7 +35,7 @@ let resultAt = Infinity;
 const primaryPointer = window.matchMedia('(pointer: coarse)');
 let touchMode = primaryPointer.matches;
 const touch = createTouchInput();
-const touchPad = bindTouchPad(game, touchSurface, touch, () => touchMode && screen === 'play');
+const touchPad = bindTouchPad(touchSurface, touch, () => touchMode && screen === 'play');
 
 const controls = {
   hud: select('hud'), reticle: select('reticle'), grips: select('grips'),

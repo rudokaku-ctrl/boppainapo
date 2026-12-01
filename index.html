@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="伸ばして、振って、パインを飛ばせ。一人称3D物理ボクシング。">
+  <title>ボッパイナポー！</title>
+  <link rel="stylesheet" href="/src/style.css">
+</head>
+<body>
+  <main id="game">
+    <canvas id="arena" aria-label="3Dボクシングリング"></canvas>
+    <div class="vignette"></div>
+    <div id="flash"></div>
+    <header id="hud" hidden aria-label="対戦状況">
+      <div class="fighter you">
+        <div class="fighter-label"><span>YOU</span><b id="hp-you">100</b></div>
+        <div class="track"><div id="bar-you"></div></div>
+      </div>
+      <div class="round"><b>VS</b><span>ROUND 1</span></div>
+      <div class="fighter rival">
+        <div class="fighter-label"><span>CPU</span><b id="hp-cpu">100</b></div>
+        <div class="track"><div id="bar-cpu"></div></div>
+      </div>
+    </header>
+    <div id="reticle" hidden></div>
+    <div id="callout" aria-live="polite"></div>
+    <div id="grips" hidden>
+      <div class="grip"><b>L</b><span class="reach"><i id="reach-left"></i></span><span>左腕</span></div>
+      <div class="grip"><b>R</b><span class="reach"><i id="reach-right"></i></span><span>右腕</span></div>
+    </div>
+    <section id="overlay" data-screen="title">
+      <div class="shade"></div>
+      <div class="sheet">
+        <div class="eyebrow"><i></i> PINEAPPLE BOXING</div>
+        <h1 id="headline"><span>ボッ</span><span>パイナポー！</span></h1>
+        <p id="subtitle">伸ばして、振って、パインを飛ばせ。</p>
+        <div id="actions">
+          <button id="primary" type="button" disabled>読み込み中…</button>
+          <button id="secondary" type="button" hidden>タイトルへ</button>
+        </div>
+        <p id="status" role="status"></p>
+        <dl id="controls">
+          <div><dt>W A S D</dt><dd>移動</dd></div>
+          <div><dt>マウス</dt><dd>視点・腕を振る</dd></div>
+          <div><dt>左 / 右 長押し</dt><dd>左腕 / 右腕を伸ばす</dd></div>
+          <div><dt>クリックを離す</dt><dd>腕を縮めてガード</dd></div>
+        </dl>
+        <p class="footnote">キーボード＋マウス <span>／</span> Esc でポーズ</p>
+      </div>
+    </section>
+  </main>
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>

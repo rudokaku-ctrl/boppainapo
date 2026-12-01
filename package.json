@@ -1,0 +1,17 @@
+{
+  "dependencies": {
+    "@dimforge/rapier3d-compat": "0.21.0",
+    "three": "0.187.0"
+  },
+  "devDependencies": {
+    "vite": "7.3.8"
+  },
+  "name": "boppainapo",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "node scripts/build.mjs",
+    "preview": "vite preview",
+    "test": "node --test scripts/physics.test.js"
+  }
+}

@@ -1,9 +1,11 @@
 import { createHash } from 'node:crypto';
-import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 
 const root = new URL('../', import.meta.url);
 const resolve = name => new URL(name, root);
-const gameFiles = ['main.js', 'input.js', 'touch.js', 'display.js', 'camera.js', 'physics.js', 'visuals.js', 'style.css'];
+const gameFiles = (await readdir(resolve('src/'), { withFileTypes: true }))
+  .filter(file => file.isFile() && /\.(js|css)$/.test(file.name))
+  .map(file => file.name).sort();
 const fingerprint = createHash('sha256');
 for (const name of ['package-lock.json', ...gameFiles.map(file => 'src/' + file)]) {
   fingerprint.update(name).update(await readFile(resolve(name)));

@@ -5,7 +5,7 @@ import { armTip, fighterPosition, newMatch, preparePhysics, RING, shoulderPositi
 
 await preparePhysics();
 
-const input = () => ({ yaw: 0, pitch: 0, held: [false, false], jump: false });
+const input = () => ({ yaw: 0, pitch: 0, held: [false, false] });
 const pos = body => {
   const { x, y, z } = body.translation();
   return new Vector3(x, y, z);
@@ -118,7 +118,7 @@ test('a light player hit stays in first person and a hard hit can rebound off th
       const phases = new Set();
       let rebounded = false;
       for (let frame = 0; frame < 300; frame++) {
-        match.step({ ...state, jump: true, held: [true, true] }, false);
+        match.step({ ...state, held: [true, true] }, false);
         phases.add(player.phase);
         if (player.phase !== 'ready') {
           if (player.phase === 'launch') assert.equal(player.arms[0].extension, 0);
@@ -166,7 +166,7 @@ test('floor contact turns extension into a push and retraction into a pull', () 
   }
 });
 
-test('alternating forward floor pulls crawl, and both arms can lift the player without jump input', () => {
+test('alternating forward floor pulls crawl, and both planted arms can lift the player', () => {
   const match = newMatch(seeded());
   try {
     const player = match.fighters[0];

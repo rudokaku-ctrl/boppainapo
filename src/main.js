@@ -27,7 +27,6 @@ const callout = select('callout');
 const keys = new Set();
 const buttons = [false, false];
 const look = { yaw: 0, pitch: 0 };
-let jumpQueued = false;
 let match, view, audio, screen = 'title', starting = false, fallback = false;
 let timeBank = 0, previousFrame = 0, shake = 0, flash = 0, callUntil = 0, roundIntro = 0;
 let resultAt = Infinity;
@@ -122,7 +121,6 @@ function sound(type, strength) {
 function clearInput() {
   keys.clear();
   buttons.fill(false);
-  jumpQueued = false;
   touchPad.clear();
 }
 
@@ -252,7 +250,7 @@ primary.addEventListener('click', () => { void startFromClick(); });
 restart.addEventListener('click', () => { void startFromClick(true); });
 function quitMatch() {
   newRound();
-  for (let n = 0; n < 48; n++) match.step(readControls(keys, buttons, false, look.yaw, look.pitch), false);
+  for (let n = 0; n < 48; n++) match.step(readControls(keys, buttons, look.yaw, look.pitch), false);
   show('title');
   void display.exit().then(syncDisplayLabel);
 }
@@ -275,9 +273,6 @@ document.addEventListener('keydown', event => {
   }
   if (screen !== 'play' || !GAME_KEYS.has(event.code) || event.ctrlKey || event.metaKey) return;
   event.preventDefault();
-  if (event.code === 'Space' && !event.repeat && canPlay()) {
-    jumpQueued = true;
-  }
   keys.add(event.code);
 });
 document.addEventListener('keyup', event => keys.delete(event.code));
@@ -312,12 +307,10 @@ function updateHud() {
 }
 
 function updateMatch() {
-  const touchJump = touchMode && touch.consumeJump();
-  const input = readControls(keys, buttons, jumpQueued || touchJump, look.yaw, look.pitch);
-  jumpQueued = false;
+  const input = readControls(keys, buttons, look.yaw, look.pitch);
   if (touchMode) {
-    const mobile = touch.state();
-    input.held = input.held.map((held, index) => held || mobile.held[index]);
+    const touched = touch.held();
+    input.held = input.held.map((held, index) => held || touched[index]);
   }
   for (const report of match.step(input)) {
     view.burst(report);
@@ -376,7 +369,7 @@ try {
   await preparePhysics();
   view = createView(canvas);
   newRound();
-  for (let n = 0; n < 48; n++) match.step(readControls(keys, buttons, false, look.yaw, look.pitch), false);
+  for (let n = 0; n < 48; n++) match.step(readControls(keys, buttons, look.yaw, look.pitch), false);
   show('title');
   primary.disabled = false;
   requestAnimationFrame(render);

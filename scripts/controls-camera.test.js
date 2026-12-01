@@ -3,15 +3,15 @@ import test from 'node:test';
 import { Euler, PerspectiveCamera, Quaternion, Vector3 } from 'three';
 import { GAME_KEYS, readControls } from '../src/input.js';
 import { createCombatCamera } from '../src/camera.js';
-import { armTip, fighterPosition, newMatch, preparePhysics, RING, STEP } from '../src/physics.js';
+import { fighterPosition, newMatch, preparePhysics, RING, STEP } from '../src/physics.js';
 
 await preparePhysics();
 
-test('W/S are unbound and either remaining input can hold each arm open', () => {
-  const keys = new Set(['KeyW', 'KeyA', 'KeyD']);
+test('W/S and Space are unbound; keyboard or mouse can hold each arm open', () => {
+  const keys = new Set(['KeyW', 'Space', 'KeyA', 'KeyD']);
   const buttons = [true, true];
-  const read = () => readControls(keys, buttons, false, 0, 0);
-  assert.deepEqual(read(), { held: [true, true], jump: false, yaw: 0, pitch: 0 });
+  const read = () => readControls(keys, buttons, 0, 0);
+  assert.deepEqual(read(), { held: [true, true], yaw: 0, pitch: 0 });
   keys.delete('KeyA');
   buttons[1] = false;
   assert.deepEqual(read().held, [true, true]);
@@ -20,38 +20,27 @@ test('W/S are unbound and either remaining input can hold each arm open', () => 
   assert.deepEqual(read().held, [false, false]);
   assert.equal(GAME_KEYS.has('KeyW'), false);
   assert.equal(GAME_KEYS.has('KeyS'), false);
+  assert.equal(GAME_KEYS.has('Space'), false);
   keys.add('KeyS');
-  assert.deepEqual(read(), { held: [false, false], jump: false, yaw: 0, pitch: 0 });
+  assert.deepEqual(read(), { held: [false, false], yaw: 0, pitch: 0 });
 });
 
-test('jump consumes a ground contact, keeps the arms active and sways the leaves on landing', () => {
+test('landing from a physical fall sways the leaves and squashes the body', () => {
   const match = newMatch();
-  const press = { yaw: 0, pitch: 0, held: [true, false], jump: false };
-  const player = match.fighters[0];
+  const [player] = match.fighters;
+  const bodies = [player.body, ...player.arms.flatMap(arm => arm.links.map(part => part.link))];
   try {
-    for (let i = 0; i < 48; i++) match.step({ ...press, held: [false, false] }, false);
-    assert.equal(player.grounded, true);
-    const startHeight = fighterPosition(player).y;
-    const fist = armTip(player.arms[0]).link;
-    const startFist = fist.translation();
-    match.step({ ...press, jump: true }, false);
-    assert.equal(player.grounded, false);
-    for (let i = 0; i < 20; i++) match.step(press, false);
-    const before = player.body.linvel().y;
-    match.step({ ...press, jump: true }, false);
-    assert.ok(player.body.linvel().y < before, 'a second press in flight adds no lift');
-    let apex = 0;
-    for (let i = 0; i < 150 && !player.grounded; i++) {
-      match.step(press, false);
-      apex = Math.max(apex, fighterPosition(player).y);
+    for (const body of bodies) {
+      const { x, y, z } = body.translation();
+      body.setTranslation({ x, y: y + 0.85, z }, true);
     }
-    assert.ok(apex > startHeight + 0.58 && apex < startHeight + 1.2);
+    const controls = { yaw: 0, pitch: 0, held: [false, false] };
+    match.step(controls, false);
+    assert.equal(player.grounded, false);
+    for (let i = 0; i < 150 && !player.grounded; i++) match.step(controls, false);
     assert.equal(player.grounded, true);
-    assert.ok(fist.translation().z < startFist.z - 1);
     assert.ok(player.leafVelocity.length() > 0.25);
-    assert.ok(player.landing > 0.04, 'floor impact briefly squashes the body');
-    match.step({ ...press, jump: true }, false);
-    assert.ok(player.body.linvel().y > 3);
+    assert.ok(player.landing > 0.04);
   } finally {
     match.free();
   }

@@ -410,10 +410,6 @@ export function newMatch(random = Math.random) {
       if (winner === null) {
         player.yaw = input.yaw;
         player.pitch = input.pitch;
-        if (input.jump && player.grounded) {
-          player.grounded = false;
-          player.body.applyImpulse(v(0, player.body.mass() * 7.75, 0), true);
-        }
         stance(player, player.yaw);
       }
       player.arms.forEach((arm, i) => steerArm(player, arm, winner === null && input.held[i]));

@@ -1,23 +1,20 @@
-const lookRoles = new Set(['look', 'left', 'right']);
-const roles = new Set([...lookRoles, 'jump']);
+const roles = new Set(['look', 'left', 'right']);
 
 export function createTouchInput() {
   const contacts = new Map();
   const pendingLook = new Map();
-  const pendingJumps = new Set();
   let locked = false;
 
   function begin(id, role, x, y) {
     if (locked || contacts.has(id) || !roles.has(role)) return false;
     contacts.set(id, { role, x, y });
-    if (role === 'jump') pendingJumps.add(id);
     return true;
   }
 
   function move(id, x, y) {
     const contact = contacts.get(id);
     if (!contact) return;
-    if (!locked && lookRoles.has(contact.role)) {
+    if (!locked) {
       const dx = x - contact.x;
       const dy = y - contact.y;
       if (dx || dy) {
@@ -33,10 +30,7 @@ export function createTouchInput() {
 
   function end(id, cancelled = false) {
     contacts.delete(id);
-    if (cancelled) {
-      pendingLook.delete(id);
-      pendingJumps.delete(id);
-    }
+    if (cancelled) pendingLook.delete(id);
   }
 
   function consumeLook() {
@@ -54,40 +48,27 @@ export function createTouchInput() {
     return result;
   }
 
-  function state() {
+  function held() {
+    if (locked) return [false, false];
     let left = false;
     let right = false;
-    let jumping = false;
-    if (!locked) {
-      for (const { role } of contacts.values()) {
-        left ||= role === 'left';
-        right ||= role === 'right';
-        jumping ||= role === 'jump';
-      }
+    for (const { role } of contacts.values()) {
+      left ||= role === 'left';
+      right ||= role === 'right';
     }
-    return { held: [left, right], jumping };
-  }
-
-  function discardTransientInput() {
-    pendingLook.clear();
-    pendingJumps.clear();
+    return [left, right];
   }
 
   return {
-    begin, move, end, consumeLook, state,
-    consumeJump() {
-      const pending = !locked && pendingJumps.size > 0;
-      pendingJumps.clear();
-      return pending;
-    },
+    begin, move, end, consumeLook, held,
     setLocked(value) {
       if (locked === value) return;
       locked = value;
-      discardTransientInput();
+      pendingLook.clear();
     },
     clear() {
       contacts.clear();
-      discardTransientInput();
+      pendingLook.clear();
     },
   };
 }
@@ -96,7 +77,7 @@ export const isTouchPointer = event => event.pointerType === 'touch' || event.po
 
 export function bindTouchPad(game, surface, input, isPlaying) {
   const captured = new Set();
-  const [left, right, jump] = ['left', 'right', 'jump']
+  const armButtons = ['left', 'right']
     .map(role => surface.querySelector('button[data-touch-role="' + role + '"]'));
 
   game.addEventListener('pointerdown', event => {
@@ -136,19 +117,18 @@ export function bindTouchPad(game, surface, input, isPlaying) {
       captured.clear();
     },
     render(locked, grounded) {
-      const { held, jumping } = input.state();
-      const state = [locked, ...held, ...grounded, jumping].join(',');
+      const held = input.held();
+      const state = [locked, ...held, ...grounded].join(',');
       if (lastState === state) return;
       lastState = state;
 
       surface.toggleAttribute('data-locked', locked);
       surface.setAttribute('aria-disabled', String(locked));
-      [left, right].forEach((button, index) => {
+      armButtons.forEach((button, index) => {
         button.toggleAttribute('data-active', held[index]);
         button.toggleAttribute('data-planted', !locked && grounded[index]);
         button.setAttribute('aria-pressed', String(held[index]));
       });
-      jump.toggleAttribute('data-active', jumping);
     },
   };
 }

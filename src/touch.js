@@ -1,22 +1,20 @@
-const roles = new Set(['look', 'left', 'right', 'jump']);
+const roles = new Set(['look', 'left', 'right']);
 
 export function createTouchInput() {
   const contacts = new Map();
   const pendingLook = new Map();
-  const pendingJump = new Set();
   let locked = false;
 
   function begin(id, role, x, y) {
     if (locked || contacts.has(id) || !roles.has(role)) return false;
     contacts.set(id, { role, x, y });
-    if (role === 'jump') pendingJump.add(id);
     return true;
   }
 
   function move(id, x, y) {
     const contact = contacts.get(id);
     if (!contact) return;
-    if (!locked && contact.role !== 'jump') {
+    if (!locked) {
       const dx = x - contact.x;
       const dy = y - contact.y;
       if (dx || dy) {
@@ -32,10 +30,7 @@ export function createTouchInput() {
 
   function end(id, cancelled = false) {
     contacts.delete(id);
-    if (cancelled) {
-      pendingLook.delete(id);
-      pendingJump.delete(id);
-    }
+    if (cancelled) pendingLook.delete(id);
   }
 
   function consumeLook() {
@@ -66,21 +61,14 @@ export function createTouchInput() {
 
   return {
     begin, move, end, consumeLook, held,
-    consumeJump() {
-      const requested = !locked && pendingJump.size > 0;
-      pendingJump.clear();
-      return requested;
-    },
     setLocked(value) {
       if (locked === value) return;
       locked = value;
       pendingLook.clear();
-      pendingJump.clear();
     },
     clear() {
       contacts.clear();
       pendingLook.clear();
-      pendingJump.clear();
     },
   };
 }

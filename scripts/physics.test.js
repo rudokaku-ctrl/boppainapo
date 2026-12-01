@@ -113,6 +113,7 @@ test('a light player hit stays in first person and a hard hit can rebound off th
       const hit = match.step(state, false).find(report => report.type === 'hit' && report.defender === 0);
       assert.ok(hit);
       assert.equal(Boolean(hit.blocked), guarded);
+      assert.equal(match.techniques.charge, guarded ? 1 : 0);
       assert.equal(hit.launched, speed > 4 && !guarded);
       if (!hit.launched) {
         assert.equal(player.phase, 'ready');
@@ -339,27 +340,6 @@ test('a slow plant grips; a fast downward strike rebounds and both gloves can li
   assert.ok(quick.lift > single.lift + 0.16);
 });
 
-test('a jump request launches from the foot contact and cannot refresh the lift in midair', () => {
-  const match = newMatch(seeded(), { practice: true });
-  const [player] = match.fighters;
-  const controls = input();
-  try {
-    stepFor(match, controls, 0.5);
-    assert.ok(player.grounded);
-    match.step({ ...controls, jump: true }, false);
-    assert.ok(player.body.linvel().y > 3);
-    stepFor(match, controls, 0.19);
-    assert.equal(player.grounded, false);
-    const before = player.body.linvel().y;
-    match.step({ ...controls, jump: true }, false);
-    assert.ok(player.body.linvel().y < before);
-    stepFor(match, controls, 0.95);
-    assert.ok(player.grounded);
-  } finally {
-    match.free();
-  }
-});
-
 test('CPU approaches on planted fists and can start a fight', () => {
   const match = newMatch(seeded());
   try {
@@ -407,9 +387,9 @@ test('a real glove contact can end a round and a fresh round restores both fight
     }
     armTip(arm).link.setLinvel({ x: 0, y: 0, z: -14 }, true);
     cpu.hp = 10;
-    const reports = match.step({ ...input(), card: 'hit' }, false);
+    const reports = match.step(input(), false);
     assert.ok(reports.some(report => report.type === 'hit' && report.defender === 1));
-    assert.equal(match.techniques.charge, 1);
+    assert.equal(match.techniques.charge, 0);
     assert.equal(match.winner, 0);
     assert.equal(cpu.hp, 0);
   } finally {

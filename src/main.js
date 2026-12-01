@@ -3,13 +3,15 @@ import { createView } from './visuals.js';
 import { clampViewPitch, GAME_KEYS, readControls } from './input.js';
 import { bindTouchPad, createTouchInput, isTouchPointer } from './touch.js';
 import { createDisplay } from './display.js';
-import { CARDS, GAUGE_MAX, SPECIALS } from './techniques.js';
+import { GAUGE_MAX } from './techniques.js';
 
 const select = id => document.getElementById(id);
 const game = select('game');
 const canvas = select('arena');
 const touchSurface = select('touch-controls');
 const touchPause = select('touch-pause');
+const touchSpecial = select('touch-special');
+const specialIcon = select('special-icon');
 const overlay = select('overlay');
 const primary = select('primary');
 const practiceStart = select('practice-start');
@@ -30,15 +32,14 @@ const callout = select('callout');
 const keys = new Set();
 const buttons = [false, false];
 const look = { yaw: 0, pitch: 0 };
-let jumpQueued = false;
-let cardQueued, specialQueued, techniqueMenu = null;
+let specialQueued = false;
 let match, view, audio, screen = 'title', starting = false, leaving = false, fallback = false;
 let timeBank = 0, previousFrame = 0, shake = 0, flash = 0, callUntil = 0, roundIntro = 0;
 let resultAt = Infinity;
 const primaryPointer = window.matchMedia('(pointer: coarse)');
 let touchMode = primaryPointer.matches;
 const touch = createTouchInput();
-const touchPad = bindTouchPad(touchSurface, touch, () => touchMode && canPlay() && !techniqueMenu);
+const touchPad = bindTouchPad(touchSurface, touch, () => touchMode && canPlay());
 
 const controls = {
   hud: select('hud'), reticle: select('reticle'), grips: select('grips'),
@@ -49,9 +50,7 @@ const controls = {
 
 const technique = {
   hud: select('techniques'), meter: select('special-meter'), count: select('special-count'),
-  status: select('technique-status'), panel: select('technique-panel'), title: select('technique-title'),
-  options: select('technique-options'), cardButton: select('card-menu'), specialButton: select('special-menu'),
-  cancel: select('card-cancel'),
+  status: select('technique-status'),
 };
 const segments = Array.from({ length: GAUGE_MAX }, () => document.createElement('i'));
 technique.meter.setAttribute('aria-valuemax', GAUGE_MAX);
@@ -63,7 +62,7 @@ function syncControlVisibility() {
   game.classList.toggle('is-touch', touchMode);
   const playing = screen === 'play';
   controls.grips.hidden = !playing || touchMode;
-  touchSurface.hidden = touchPause.hidden = !playing || !touchMode || rotationBlocked;
+  touchSurface.hidden = touchPause.hidden = touchSpecial.hidden = !playing || !touchMode || rotationBlocked;
   technique.hud.hidden = !playing || rotationBlocked;
 }
 
@@ -83,7 +82,6 @@ function syncOrientation() {
   const blocked = touchMode && screen === 'play' && !landscape.matches;
   if (rotationBlocked !== blocked) {
     rotationBlocked = blocked;
-    setTechniqueMenu(null);
     clearInput();
     timeBank = 0;
     touch.setLocked(!canPlay());
@@ -140,8 +138,7 @@ function sound(type, strength) {
 function clearInput() {
   keys.clear();
   buttons.fill(false);
-  jumpQueued = false;
-  cardQueued = specialQueued = undefined;
+  specialQueued = false;
   touchPad.clear();
 }
 
@@ -160,7 +157,6 @@ function newRound(practice = false) {
 
 function show(next) {
   screen = next;
-  setTechniqueMenu(null);
   overlay.hidden = next === 'play';
   overlay.dataset.screen = next;
   controls.hud.hidden = next === 'title' || match.practice;
@@ -292,10 +288,7 @@ async function quitMatch() {
 }
 secondary.addEventListener('click', quitMatch);
 select('rotate-exit').addEventListener('click', quitMatch);
-technique.cardButton.addEventListener('click', () => toggleTechniqueMenu('card'));
-technique.specialButton.addEventListener('click', () => toggleTechniqueMenu('special'));
-select('technique-close').addEventListener('click', () => setTechniqueMenu(null));
-technique.cancel.addEventListener('click', () => chooseTechnique('cancel'));
+touchSpecial.addEventListener('click', queueSpecial);
 document.addEventListener('pointerlockchange', () => {
   if (document.pointerLockElement === canvas) fallback = false;
   else if (screen === 'play' && !touchMode && !fallback && !starting) show('pause');
@@ -307,40 +300,23 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden && screen === 'play' && !rotationBlocked && !starting) show('pause');
 });
 document.addEventListener('keydown', event => {
-  if (screen === 'play' && !rotationBlocked && !event.ctrlKey && !event.metaKey) {
-    if (event.code === 'KeyC' || event.code === 'KeyE') {
-      event.preventDefault();
-      if (!event.repeat) toggleTechniqueMenu(event.code === 'KeyC' ? 'card' : 'special');
-      return;
-    }
-    if (event.code === 'KeyX' && match.techniques.card) {
-      event.preventDefault();
-      if (!event.repeat) chooseTechnique('cancel');
-      return;
-    }
-    if (techniqueMenu) {
-      if (/^(Digit|Numpad)[123]$/.test(event.code)) {
-        event.preventDefault();
-        const option = technique.options.children[Number(event.code.at(-1)) - 1];
-        if (!event.repeat && !option.disabled) option.click();
-      }
-      if (event.code !== 'Escape') return;
-    }
-  }
   if (event.code === 'Escape' && screen === 'play' && !rotationBlocked) {
     event.preventDefault();
     show('pause');
   }
   if (screen !== 'play' || !GAME_KEYS.has(event.code) || event.ctrlKey || event.metaKey) return;
   event.preventDefault();
-  if (event.code === 'Space' && !event.repeat && canPlay()) jumpQueued = true;
+  if (event.code === 'Space') {
+    if (!event.repeat) queueSpecial();
+    return;
+  }
   keys.add(event.code);
 });
 document.addEventListener('keyup', event => keys.delete(event.code));
 const buttonIndex = button => button === 0 ? 0 : button === 2 ? 1 : -1;
 canvas.addEventListener('mousedown', event => {
   const index = buttonIndex(event.button);
-  if (!techniqueMenu && !touchMode && !event.sourceCapabilities?.firesTouchEvents && screen === 'play' && index >= 0) {
+  if (!touchMode && !event.sourceCapabilities?.firesTouchEvents && screen === 'play' && index >= 0) {
     event.preventDefault();
     buttons[index] = true;
   }
@@ -350,82 +326,44 @@ window.addEventListener('mouseup', event => {
   if (index >= 0) buttons[index] = false;
 });
 document.addEventListener('mousemove', event => {
-  if (touchMode || !canPlay() || techniqueMenu || match.fighters[0].special || (!fallback && document.pointerLockElement !== canvas)) return;
+  if (touchMode || !canPlay() || match.fighters[0].special || (!fallback && document.pointerLockElement !== canvas)) return;
   if (fallback && event.target !== canvas) return;
   turn(Math.max(-260, Math.min(260, event.movementX)), event.movementY, 0.0032, 0.0028);
 });
 canvas.addEventListener('contextmenu', event => event.preventDefault());
 
-function chooseTechnique(id) {
-  const menu = techniqueMenu;
-  setTechniqueMenu(null);
-  if (menu === 'special' && id !== 'cancel') specialQueued = id;
-  else cardQueued = id;
-}
-
-function toggleTechniqueMenu(menu) {
-  if (!canPlay()) return;
-  if (menu === 'special' && technique.specialButton.disabled) return;
-  setTechniqueMenu(techniqueMenu === menu ? null : menu);
-}
-
-function setTechniqueMenu(menu) {
-  if (techniqueMenu === menu) return;
-  techniqueMenu = menu;
-  technique.panel.hidden = !menu;
-  technique.cardButton.setAttribute('aria-expanded', String(menu === 'card'));
-  technique.specialButton.setAttribute('aria-expanded', String(menu === 'special'));
-  if (!menu) return;
-  clearInput();
-  technique.title.textContent = menu === 'card' ? 'チャレンジカード' : 'スペシャル技を選ぶ';
-  const options = menu === 'card' ? CARDS : SPECIALS;
-  technique.options.replaceChildren(...options.map(({ id, name, hint }, i) => {
-    const button = document.createElement('button');
-    button.type = 'button';
-    const key = document.createElement('kbd');
-    key.className = 'desktop-guide';
-    key.textContent = i + 1;
-    const description = document.createElement('small');
-    description.textContent = match.practice && id === 'hit' ? '対戦で挑戦できます' : hint;
-    button.append(key, document.createTextNode(name), description);
-    button.addEventListener('click', () => chooseTechnique(id));
-    return button;
-  }));
-  renderTechniques();
+function queueSpecial() {
+  if (canPlay() && match.canActivateSpecial) specialQueued = true;
 }
 
 function renderTechniques() {
-  const { charge, card, result } = match.techniques;
-  const player = match.fighters[0];
-  const active = player.special;
-  const full = charge === GAUGE_MAX;
-  const playable = canPlay();
+  const { charge, selected } = match.techniques;
+  const active = match.fighters[0].special;
   const count = `${charge} / ${GAUGE_MAX}`;
   if (technique.count.textContent !== count) {
     technique.count.textContent = count;
     technique.meter.setAttribute('aria-valuenow', charge);
     segments.forEach((segment, i) => segment.toggleAttribute('data-filled', i < charge));
   }
-  technique.hud.toggleAttribute('data-ready', full && !active);
+
+  const ready = canPlay() && match.canActivateSpecial;
+  technique.hud.toggleAttribute('data-ready', ready);
+  touchSpecial.disabled = !ready;
+  const icon = selected?.icon ?? '✦';
+  if (specialIcon.textContent !== icon) specialIcon.textContent = icon;
+  const label = selected ? `スペシャル技、${selected.name}` : 'スペシャル技';
+  if (touchSpecial.getAttribute('aria-label') !== label) touchSpecial.setAttribute('aria-label', label);
   if (active) game.dataset.special = active.id;
   else if (game.hasAttribute('data-special')) delete game.dataset.special;
-  technique.cardButton.disabled = !playable || Boolean(active);
-  technique.specialButton.disabled = !playable || !full || Boolean(active);
-  if (techniqueMenu && !playable) setTechniqueMenu(null);
-  if (techniqueMenu === 'card') {
-    technique.cancel.hidden = !card;
-    CARDS.forEach(({ id }, i) => { technique.options.children[i].disabled = Boolean(card) || full || (match.practice && id === 'hit'); });
-  } else if (techniqueMenu === 'special') {
-    technique.cancel.hidden = true;
-    SPECIALS.forEach(({ id }, i) => { technique.options.children[i].disabled = !full || (id !== 'impact' && !player.grounded); });
+
+  let message = '';
+  if (active) message = `${active.name}　${specialPhaseText[active.phase]}`;
+  else if (selected) {
+    const prompt = ready ? (touchMode ? '発動可能' : 'Spaceで発動')
+      : match.fighters[0].phase === 'ready' ? '着地後に発動' : '復帰後に発動';
+    message = `${selected.name}　${prompt}`;
   }
-  const resultText = { success: '成功 ＋1', failed: '失敗', cancelled: 'キャンセル' };
-  let message = full ? '発動可能' : '';
-  if (result) message = `${result.name}　${resultText[result.type]}`;
-  if (card) message = `${card.name}　残り ${Math.ceil(card.deadline - match.time)} 秒`;
-  if (active) message = `${SPECIALS.find(move => move.id === active.id).name}　${specialPhaseText[active.phase]}`;
   if (technique.status.textContent !== message) technique.status.textContent = message;
-  technique.status.toggleAttribute('data-active', Boolean(card || active));
 }
 
 function updateHud() {
@@ -440,11 +378,8 @@ function updateHud() {
 }
 
 function updateMatch() {
-  const touchJump = touchMode && touch.consumeJump();
-  const input = { ...readControls(keys, buttons, look.yaw, look.pitch), jump: jumpQueued || touchJump,
-    card: cardQueued, special: specialQueued };
-  jumpQueued = false;
-  cardQueued = specialQueued = undefined;
+  const input = { ...readControls(keys, buttons, look.yaw, look.pitch), special: specialQueued };
+  specialQueued = false;
   if (touchMode) {
     const touched = touch.held();
     input.held = input.held.map((held, index) => held || touched[index]);
@@ -482,7 +417,7 @@ function render(now) {
   if (screen === 'play' && !rotationBlocked) {
     if (touchMode) {
       const delta = touch.consumeLook();
-      if (canPlay() && !techniqueMenu && !match.fighters[0].special) turn(delta.x, delta.y, 0.006, 0.005);
+      if (canPlay() && !match.fighters[0].special) turn(delta.x, delta.y, 0.006, 0.005);
     }
     timeBank += dt;
     while (timeBank >= STEP && screen === 'play') {
@@ -499,7 +434,7 @@ function render(now) {
     if (roundIntro <= 0 && callUntil <= match.time) callout.textContent = '';
     updateHud();
     renderTechniques();
-    if (touchMode && screen === 'play') touchPad.render(!canPlay() || Boolean(techniqueMenu), match.fighters[0].arms.map(arm => arm.planted));
+    if (touchMode && screen === 'play') touchPad.render(!canPlay(), match.fighters[0].arms.map(arm => arm.planted));
   }
   if (screen !== 'pause') {
     shake *= Math.exp(-dt * 11);

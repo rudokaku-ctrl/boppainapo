@@ -24,22 +24,13 @@
       </div>
     </header>
     <p id="practice-indicator" hidden>テストプレイ</p>
-    <section id="techniques" hidden aria-label="カードとスペシャル技">
+    <section id="techniques" hidden aria-label="スペシャル技">
       <div class="technique-gauge">
         <span>スペシャル技</span>
         <div id="special-meter" role="meter" aria-label="スペシャル技ゲージ" aria-valuemin="0" aria-valuemax="3" aria-valuenow="0"></div>
         <output id="special-count">0 / 3</output>
       </div>
-      <div class="technique-actions">
-        <button id="card-menu" type="button" aria-expanded="false" aria-controls="technique-panel">カード <kbd class="desktop-guide">C</kbd></button>
-        <button id="special-menu" type="button" aria-expanded="false" aria-controls="technique-panel" disabled>発動 <kbd class="desktop-guide">E</kbd></button>
-      </div>
       <p id="technique-status" role="status"></p>
-    </section>
-    <section id="technique-panel" hidden aria-labelledby="technique-title">
-      <header><h2 id="technique-title"></h2><button id="technique-close" type="button" aria-label="選択を閉じる">×</button></header>
-      <div id="technique-options"></div>
-      <button id="card-cancel" type="button" hidden>カードをキャンセル <kbd class="desktop-guide">X</kbd></button>
     </section>
     <div id="reticle" hidden></div>
     <div id="callout" aria-live="polite"></div>
@@ -54,8 +45,10 @@
       <button class="touch-key arm-key" data-touch-role="right" type="button" aria-label="右腕を伸ばす" aria-pressed="false" tabindex="-1">
         <span class="glove-icon" aria-hidden="true"></span><span>右腕</span>
       </button>
-      <button class="touch-key jump-key" data-touch-role="jump" type="button" tabindex="-1"><span aria-hidden="true">↑</span>ジャンプ</button>
     </div>
+    <button id="touch-special" class="touch-key special-key" type="button" hidden disabled>
+      <span id="special-icon" aria-hidden="true">✦</span>スペシャル
+    </button>
     <button id="touch-pause" class="touch-key" type="button" aria-label="ポーズ" hidden><span aria-hidden="true"></span></button>
     <section id="overlay" data-screen="title">
       <div class="shade"></div>
@@ -73,20 +66,19 @@
         <p id="status" role="status"></p>
         <dl id="controls" class="desktop-guide">
           <div><dt>床を狙って腕を伸ばす</dt><dd>接地した拳で身体を引く</dd></div>
-          <div><dt>Space</dt><dd>ジャンプ</dd></div>
+          <div><dt>Space</dt><dd>満タン時にスペシャル技を発動</dd></div>
           <div><dt>A / 左クリック長押し</dt><dd>左腕を伸ばす</dd></div>
           <div><dt>D / 右クリック長押し</dt><dd>右腕を伸ばす</dd></div>
           <div><dt>腕を伸ばしてマウス移動</dt><dd>正面に突き、横に振り、下へ叩く</dd></div>
-          <div><dt>キーやクリックを離す</dt><dd>腕を縮めてガード</dd></div>
-          <div><dt>C / E</dt><dd>カード / スペシャル技を開く。1〜3で選ぶ</dd></div>
+          <div><dt>キーやクリックを離す</dt><dd>短い腕でシールド。成功でゲージが溜まる</dd></div>
         </dl>
         <dl id="touch-guide" class="touch-guide">
           <div><dt>左右の腕ボタンを長押し</dt><dd>対応する腕を伸ばす</dd></div>
           <div><dt>腕ボタンからスワイプ</dt><dd>横へ振る・下へ叩く</dd></div>
           <div><dt>ボタン以外をスワイプ</dt><dd>視点だけを動かす</dd></div>
           <div><dt>床を狙って腕を伸ばす</dt><dd>接地した拳で身体を引く</dd></div>
-          <div><dt>ジャンプ</dt><dd>接地中に下中央のボタンをタップ</dd></div>
-          <div><dt>カード・発動</dt><dd>画面上のボタンから選ぶ</dd></div>
+          <div><dt>シールド</dt><dd>短い腕で拳を受け止めるとゲージが溜まる</dd></div>
+          <div><dt>スペシャル技</dt><dd>満タン時に下中央のボタンで発動</dd></div>
         </dl>
         <p class="footnote desktop-guide">キーボード＋マウス <span>／</span> Esc でポーズ</p>
         <p id="landscape-hint" class="footnote touch-guide">横画面にしてプレイしてください。</p>

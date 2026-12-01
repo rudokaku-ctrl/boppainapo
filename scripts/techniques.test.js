@@ -19,97 +19,91 @@ function slide(fighter, x, z) {
 
 function fillGauge(match) {
   stepFor(match, 0.50);
-  for (let charge = 0; charge < GAUGE_MAX; charge++) {
-    assert.equal(match.fighters[0].grounded, true);
-    match.step({ ...idle, card: 'land' }, false);
-    assert.equal(match.techniques.charge, charge, 'starting a card does not add charge');
-    match.step({ ...idle, jump: true }, false);
-    assert.equal(match.techniques.charge, charge, 'takeoff does not add charge');
-    stepFor(match, 1.20);
-    assert.equal(match.techniques.charge, charge + 1);
-  }
+  for (let i = 0; i < GAUGE_MAX; i++) match.techniques.chargeShield();
 }
 
-test('only a matching, timely success charges the gauge once', () => {
-  const gauge = createTechniqueGauge({ practice: false });
-  assert.equal(gauge.spend(), false);
-  assert.equal(gauge.start('land', 0), true);
-  assert.equal(gauge.start('hit', 0.1), false);
-  gauge.record('hit', 0.2);
-  gauge.cancel(0.3);
-  gauge.record('land', 0.4);
-  assert.equal(gauge.charge, 0);
-  assert.equal(gauge.result.type, 'cancelled');
-  gauge.start('hit', 1);
-  gauge.tick(11);
-  gauge.record('hit', 11);
-  assert.equal(gauge.charge, 0);
-  assert.equal(gauge.result.type, 'failed');
-  for (let i = 0; i < GAUGE_MAX; i++) {
-    const time = 12 + i;
-    gauge.start('land', time);
-    gauge.record('land', time + 0.02, time - 0.05);
-    assert.equal(gauge.charge, i);
-    gauge.record('land', time + 0.03, time + 0.01);
-    gauge.record('land', time + 0.04);
-    assert.equal(gauge.charge, i + 1);
+test('each full gauge rolls once and holds the selected move until it is spent', () => {
+  const rolls = [0, 0.48, 0.99];
+  let calls = 0;
+  const gauge = createTechniqueGauge(() => rolls[calls++]);
+  for (const [cycle, id] of ['ultra', 'impact', 'tackle'].entries()) {
+    assert.equal(gauge.charge, 0);
+    assert.equal(gauge.spend(), null);
+    for (let i = 1; i < GAUGE_MAX; i++) {
+      gauge.chargeShield();
+      assert.equal(gauge.charge, i);
+      assert.equal(gauge.selected, null);
+      assert.equal(calls, cycle);
+    }
+    gauge.chargeShield();
+    const selected = gauge.selected;
+    assert.equal(selected.id, id);
+    for (let i = 0; i < 5; i++) gauge.chargeShield();
+    assert.equal(gauge.charge, GAUGE_MAX);
+    assert.equal(gauge.selected, selected);
+    assert.equal(calls, cycle + 1);
+    assert.equal(gauge.spend(), selected);
+    assert.equal(gauge.selected, null);
   }
-  assert.equal(gauge.start('grip', 20), false);
-  assert.equal(gauge.charge, GAUGE_MAX);
-  assert.equal(gauge.spend(), true);
-  assert.equal(gauge.charge, 0);
-  assert.equal(gauge.spend(), false);
-  assert.equal(createTechniqueGauge({ practice: true }).start('hit', 0), false);
 });
 
-test('a floor card credits a real grip, not the arm press', () => {
-  const match = newMatch(() => 0.5, { practice: true });
+test('actual shields against the CPU fill the gauge and Space spends the selected move', () => {
+  const match = newMatch(() => 0.22);
   try {
-    const input = { ...idle, pitch: -0.66, held: [true, false] };
-    match.step({ ...input, card: 'grip' }, false);
+    stepFor(match, 0.60);
+    assert.equal(match.techniques.charge, 0, 'short arms alone do not charge');
+    let shieldContacts = 0;
+    for (let frame = 0; frame < 1200 && !match.techniques.selected; frame++) {
+      const reports = match.step(idle);
+      shieldContacts += reports.filter(report => report.type === 'guard' && report.defender === 0).length;
+    }
+    assert.ok(shieldContacts > 0);
+    assert.equal(match.techniques.charge, GAUGE_MAX);
+    assert.equal(match.techniques.selected.id, 'ultra');
+    for (let frame = 0; frame < 120 && !match.canActivateSpecial; frame++) match.step(idle);
+    assert.equal(match.canActivateSpecial, true);
+    const reports = match.step({ ...idle, special: true });
+    assert.ok(reports.some(report => report.type === 'special' && report.attack === 'ultra' && report.phase === 'rise'));
     assert.equal(match.techniques.charge, 0);
-    stepFor(match, 0.55, input);
-    assert.equal(match.techniques.charge, 1);
-    stepFor(match, 0.55, input);
-    assert.equal(match.techniques.charge, 1);
+    assert.equal(match.techniques.selected, null);
   } finally { match.free(); }
 });
 
-test('ultra jump spends full charge, rises higher and lands normally with little sideways drift', () => {
-  const match = newMatch(() => 0.5, { practice: true });
+test('ultra jump needs charge, spends it on takeoff, and lands with little sideways drift', () => {
+  const match = newMatch(() => 0.16, { practice: true });
   const [player] = match.fighters;
   try {
-    match.step({ ...idle, special: 'ultra' }, false);
-    assert.equal(player.special, null);
-    stepFor(match, 0.45);
+    stepFor(match, 0.50);
     const ground = fighterPosition(player).y;
-    match.step({ ...idle, jump: true }, false);
-    let normalHeight = ground;
-    for (let frame = 0; frame < 140; frame++) {
-      match.step(idle, false);
-      normalHeight = Math.max(normalHeight, fighterPosition(player).y);
-    }
+    stepFor(match, 0.30, { ...idle, special: true });
+    assert.equal(player.special, null);
+    assert.ok(Math.abs(fighterPosition(player).y - ground) < 0.1);
+
     fillGauge(match);
-    match.step({ ...idle, jump: true }, false);
-    match.step({ ...idle, special: 'ultra' }, false);
-    assert.equal(match.techniques.charge, GAUGE_MAX, 'airborne request does not spend charge');
-    stepFor(match, 1.20);
+    const bodies = [player.body, ...player.arms.flatMap(arm => arm.links.map(part => part.link))];
+    for (const body of bodies) body.setTranslation(position(body.translation()).add(new Vector3(0, 0.6, 0)), true);
+    match.step(idle, false);
+    assert.equal(match.canActivateSpecial, false);
+    match.step({ ...idle, special: true }, false);
+    assert.equal(match.techniques.charge, GAUGE_MAX);
+    assert.equal(match.techniques.selected.id, 'ultra');
+    stepFor(match, 1);
     const origin = fighterPosition(player);
     let height = origin.y;
-    const phases = new Set();
+    const phases = [];
     for (let frame = 0; frame < 260; frame++) {
-      const reports = match.step({ ...idle, special: frame === 0 ? 'ultra' : undefined, jump: frame < 150 }, false);
-      for (const report of reports) if (report.type === 'special') phases.add(report.phase);
+      const reports = match.step({ ...idle, special: true }, false);
+      assert.equal(match.techniques.charge, 0);
+      for (const report of reports) if (report.type === 'special') phases.push(report.phase);
       const point = fighterPosition(player);
       height = Math.max(height, point.y);
       assert.ok(Math.hypot(point.x - origin.x, point.z - origin.z) < 0.6);
       if (frame > 0 && !player.special) break;
     }
-    assert.deepEqual([...phases], ['rise', 'land']);
-    assert.ok(height - origin.y > (normalHeight - ground) * 1.55);
+    assert.deepEqual(phases, ['rise', 'land']);
+    assert.ok(height - origin.y > 1.5);
     assert.equal(player.special, null);
     assert.equal(player.grounded, true);
-    assert.equal(match.techniques.charge, 0);
   } finally { match.free(); }
 });
 
@@ -119,7 +113,6 @@ test('big impact tucks, lands only on the right, and restores the right glove be
     const [player, cpu] = match.fighters;
     try {
       slide(player, 0, -2.15);
-      // Earn the gauge with normal jumps before placing a stationary target beside the player.
       fillGauge(match);
       const start = fighterPosition(player);
       const opposite = fighterPosition(cpu);
@@ -131,7 +124,7 @@ test('big impact tucks, lands only on the right, and restores the right glove be
       let tuck = Infinity;
       let size = 1;
       for (let frame = 0; frame < 270; frame++) {
-        const reports = match.step({ ...idle, special: frame === 0 ? 'impact' : undefined, held: [false, true], jump: true }, false);
+        const reports = match.step({ ...idle, special: true, held: [false, true] }, false);
         assert.ok(Math.abs(glove.collider.radius() - glove.radius * arm.fistScale) < 0.001);
         const phase = player.special?.phase;
         if (phase) phases.add(phase);
@@ -154,20 +147,26 @@ test('big impact tucks, lands only on the right, and restores the right glove be
 });
 
 test('a tackle charges, hits a guarding arm once, and resumes normal movement', () => {
-  const match = newMatch(() => 0.5);
+  const match = newMatch(() => 0.92);
   const [player, cpu] = match.fighters;
   try {
     slide(player, 0, -2.15);
     fillGauge(match);
     const at = fighterPosition(player);
     const opponent = fighterPosition(cpu);
-    slide(cpu, at.x - opponent.x, at.z - 2.45 - opponent.z);
+    slide(cpu, at.x - opponent.x, at.z - 2.72 - opponent.z);
     const phases = new Set();
     const hits = [];
+    let forward = 0;
     for (let frame = 0; frame < 180; frame++) {
-      const reports = match.step({ ...idle, special: frame === 0 ? 'tackle' : undefined,
-        yaw: frame === 0 ? 0 : Math.PI / 2, jump: true, held: [true, true] }, false);
+      const reports = match.step({ ...idle, special: true,
+        yaw: frame === 0 ? 0 : Math.PI / 2, held: [true, true] }, false);
       for (const report of reports) if (report.type === 'special') phases.add(report.phase);
+      if (player.special?.phase === 'dash') {
+        assert.equal(player.special.direction.x, 0);
+        assert.equal(player.special.direction.z, -1);
+        forward = Math.max(forward, -player.body.linvel().z);
+      }
       hits.push(...reports.filter(report => report.type === 'hit' && report.attack === 'tackle'));
       if (frame > 0 && !player.special) break;
     }
@@ -177,7 +176,8 @@ test('a tackle charges, hits a guarding arm once, and resumes normal movement', 
     assert.equal(cpu.hp, 100 - hits[0].damage);
     assert.equal(match.techniques.charge, 0);
     assert.equal(player.special, null);
-    assert.ok(fighterPosition(player).z < at.z - 0.3 && Math.abs(fighterPosition(player).x - at.x) < 0.34);
+    const delta = fighterPosition(player).sub(at);
+    assert.ok(forward > 6 && delta.z < 0 && Math.abs(delta.x) < 0.34, `speed ${forward}; delta ${delta.toArray()}`);
     assert.equal(player.grounded, true);
   } finally { match.free(); }
 });
@@ -192,7 +192,7 @@ test('big impact cannot keep the right arm locked against a corner', () => {
     const before = fighterPosition(player);
     slide(player, RING - 0.62 - before.x, -RING + 0.62 - before.z);
     stepFor(match, 0.34, { ...input, held: idle.held });
-    const result = match.step({ ...input, special: 'impact' }, false);
+    const result = match.step({ ...input, special: true }, false);
     assert.ok(result.some(report => report.type === 'special' && report.phase === 'charge'));
     for (let frame = 0; frame < 300 && player.special; frame++) match.step(input, false);
     assert.equal(player.special, null);

@@ -7,7 +7,7 @@ import { fighterPosition, newMatch, preparePhysics, RING, STEP } from '../src/ph
 
 await preparePhysics();
 
-test('W/S are unbound, Space can jump, and keyboard or mouse can hold each arm open', () => {
+test('W/S are unbound, Space is reserved for special activation, and keyboard or mouse can hold each arm open', () => {
   const keys = new Set(['KeyW', 'Space', 'KeyA', 'KeyD']);
   const buttons = [true, true];
   const read = () => readControls(keys, buttons, 0, 0);

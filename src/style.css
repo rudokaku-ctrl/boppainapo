@@ -107,7 +107,6 @@ dd { margin: 0; font-size: .9rem; font-weight: 700; }
   -webkit-touch-callout: none;
   -webkit-tap-highlight-color: transparent;
   --arm-size: clamp(72px, min(25dvh, 18vw), 124px);
-  --jump-size: clamp(60px, min(19dvh, 13vw), 91px);
 }
 #touch-controls[data-locked] { opacity: .34; }
 .touch-key {
@@ -176,15 +175,21 @@ dd { margin: 0; font-size: .9rem; font-weight: 700; }
   border-color: #fff2a8;
   box-shadow: 0 0 0 2px #211634d9, inset 0 0 12px #ffe14c45;
 }
-.jump-key {
-  width: var(--jump-size);
-  height: var(--jump-size);
+.special-key {
+  z-index: 2;
+  width: clamp(60px, min(19dvh, 13vw), 91px);
+  aspect-ratio: 1;
   left: 50%;
   bottom: var(--safe-bottom);
   translate: -50% 0;
   color: #ffe784;
 }
-.jump-key span { line-height: .86; font-size: clamp(20px, 6dvh, 35px); }
+.special-key span { line-height: .86; font-size: clamp(20px, 6dvh, 35px); }
+.special-key:disabled { opacity: .48; }
+.special-key:enabled, .special-key:enabled:hover {
+  color: var(--ink); background: var(--yellow); border-color: #fff4a5;
+  box-shadow: 0 0 15px #ffe14cb0, 0 3px 9px #1810214d; text-shadow: none;
+}
 #touch-pause {
   z-index: 2;
   top: calc(var(--safe-top) + clamp(45px, 11dvh, 83px));
@@ -246,34 +251,12 @@ dd { margin: 0; font-size: .9rem; font-weight: 700; }
 #special-meter { display: flex; gap: 3px; }
 #special-meter i { width: clamp(12px, 2vw, 22px); height: 9px; border-radius: 2px; background: #fff5de38; }
 #special-meter i[data-filled] { background: var(--yellow); box-shadow: 0 0 7px #ffe14c6b; }
-.technique-actions { display: flex; gap: 5px; }
-#techniques button, #technique-panel button {
-  pointer-events: auto; touch-action: manipulation; cursor: pointer; font: inherit; color: inherit;
-  background: #38244efa; border: 1px solid #fff8e571; border-radius: 6px; padding: 4px 8px;
-}
-#techniques button:disabled, #technique-panel button:disabled { cursor: default; opacity: .46; }
-#techniques[data-ready] #special-menu { background: var(--yellow); color: var(--ink); border-color: #fff4a5; }
+#techniques[data-ready] .technique-gauge { box-shadow: 0 0 12px #ffe14c9c, 0 3px 0 #231633; }
 #technique-status { margin: 0; min-height: 1.2em; text-align: center; text-shadow: 0 2px 3px #231633, 0 1px 4px #231633; }
-#technique-status[data-active] { color: var(--mint); }
-#technique-panel {
-  position: absolute; z-index: 3; left: 50%; top: 50%; translate: -50% -50%;
-  width: min(420px, 82vw); max-height: 84dvh; overflow: auto;
-  padding: 12px; border: 2px solid #ffe14c; border-radius: 12px; background: #241735f5;
-  box-shadow: 0 5px 0 #1a1026, 0 10px 30px #130e2990;
-  font-size: .9rem; font-weight: 850;
-}
-#technique-panel header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
-#technique-panel h2 { color: var(--yellow); font-size: 1.08rem; margin: 0; }
-#technique-options { display: grid; gap: 5px; }
-#technique-options button { text-align: left; padding: 7px 10px; }
-#technique-options small { display: block; font-weight: 600; color: #f1e2c8; line-height: 1.2; margin-top: 2px; }
-#card-cancel { margin-top: 8px; }
-#techniques kbd, #technique-panel kbd { font-size: .78em; color: inherit; opacity: .78; margin-inline: 2px; }
+#techniques[data-ready] #technique-status { color: var(--yellow); }
 .is-touch #techniques { top: calc(var(--safe-top) + 42px); font-size: .72rem; }
-.is-touch .technique-actions button { min-height: 30px; }
 #game[data-special=impact] :is([data-touch-role=right],.grip:last-child),
-#game:is([data-special=ultra],[data-special=tackle]) :is(.arm-key,.grip),
-#game[data-special] .jump-key { opacity: .42; }
+#game:is([data-special=ultra],[data-special=tackle]) :is(.arm-key,.grip) { opacity: .42; }
 #overlay #actions { max-width: min(680px, 100%); }
 @media (max-height: 380px) {
   #game.is-touch #actions { gap: 7px; }

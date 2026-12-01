@@ -2,6 +2,7 @@ import { newMatch, preparePhysics, STEP } from './physics.js';
 import { createView } from './visuals.js';
 import { GAME_KEYS, readControls } from './input.js';
 import { bindTouchPad, createTouchInput, isTouchPointer } from './touch.js';
+import { createDisplay } from './display.js';
 
 const select = id => document.getElementById(id);
 const game = select('game');
@@ -11,6 +12,13 @@ const touchPause = select('touch-pause');
 const overlay = select('overlay');
 const primary = select('primary');
 const secondary = select('secondary');
+const restart = select('restart');
+const displayMode = select('display-mode');
+const rotatePrompt = select('rotate-prompt');
+const landscape = window.matchMedia('(orientation: landscape)');
+const display = createDisplay(game);
+let wasFullscreen = display.active();
+let rotationBlocked = false;
 const headline = select('headline');
 const subtitle = select('subtitle');
 const status = select('status');
@@ -39,19 +47,55 @@ function syncControlVisibility() {
   game.classList.toggle('is-touch', touchMode);
   const playing = screen === 'play';
   controls.grips.hidden = !playing || touchMode;
-  touchSurface.hidden = touchPause.hidden = !playing || !touchMode;
+  touchSurface.hidden = touchPause.hidden = !playing || !touchMode || rotationBlocked;
 }
 
 function setTouchMode(value) {
   if (touchMode === value) return;
   touchMode = value;
   touchPad.clear();
-  syncControlVisibility();
+  syncOrientation();
   if (touchMode && document.pointerLockElement === canvas) document.exitPointerLock();
 }
 
 function canPlay() {
-  return screen === 'play' && match.winner === null && match.fighters[0].phase === 'ready';
+  return screen === 'play' && !rotationBlocked && match.winner === null && match.fighters[0].phase === 'ready';
+}
+
+function syncOrientation() {
+  const blocked = touchMode && screen === 'play' && !landscape.matches;
+  if (rotationBlocked !== blocked) {
+    rotationBlocked = blocked;
+    clearInput();
+    timeBank = 0;
+    touch.setLocked(!canPlay());
+  }
+  rotatePrompt.hidden = !blocked;
+  game.toggleAttribute('data-portrait-blocked', blocked);
+  syncControlVisibility();
+}
+
+function syncDisplayLabel() {
+  displayMode.textContent = display.active() || (screen === 'title' && display.preferred)
+    ? 'ウィンドウ表示を使う' : 'フルスクリーンにする';
+}
+
+async function changeDisplay() {
+  displayMode.disabled = true;
+  const windowed = display.active() || (screen === 'title' && display.preferred);
+  display.prefer(!windowed);
+  const changed = windowed ? await display.exit() : await display.enter(touchMode);
+  if (!changed) status.textContent = 'このブラウザでは通常表示でプレイできます。';
+  syncDisplayLabel();
+  displayMode.disabled = false;
+}
+
+function handleFullscreenChange() {
+  const full = display.active();
+  if (wasFullscreen && !full && !touchMode && screen === 'play' && !starting) show('pause');
+  if (full && touchMode && !document.fullscreenElement) void display.lockLandscape();
+  wasFullscreen = full;
+  syncDisplayLabel();
 }
 
 function turn(dx, dy, yawRate, pitchRate) {
@@ -92,7 +136,7 @@ function newRound() {
   flashElement.style.opacity = '0';
   callout.textContent = '';
   clearInput();
-  roundIntro = 0.8;
+  roundIntro = 2.7;
 }
 
 function show(next) {
@@ -101,8 +145,11 @@ function show(next) {
   overlay.dataset.screen = next;
   controls.hud.hidden = next === 'title';
   controls.reticle.hidden = next !== 'play';
-  syncControlVisibility();
+  syncOrientation();
   touch.setLocked(!canPlay());
+  syncDisplayLabel();
+  displayMode.hidden = next === 'result';
+  restart.hidden = next !== 'pause';
   if (next === 'play') {
     primary.blur();
     return;
@@ -121,7 +168,7 @@ function show(next) {
       return span;
     }));
     subtitle.textContent = '伸ばして、振って、パインを飛ばせ。';
-    primary.textContent = '対戦スタート';
+    primary.textContent = 'ゲームスタート';
   } else if (next === 'pause') {
     headline.textContent = 'ポーズ';
     subtitle.textContent = 'リングに戻る準備はいい？';
@@ -134,7 +181,7 @@ function show(next) {
   }
 }
 
-async function startFromClick() {
+async function startFromClick(reset = false) {
   if (starting || !match) return;
   starting = true;
   primary.disabled = true;
@@ -150,22 +197,14 @@ async function startFromClick() {
   }
 
   fallback = false;
-  if (!touchMode) {
-    try {
-      if (!canvas.requestPointerLock) throw new Error('Pointer lock unavailable');
-      await lockPointer();
-    } catch {
-      fallback = true;
-    }
-  }
-  if (screen !== 'pause') newRound();
+  const fresh = reset || screen !== 'pause';
+  // Start both browser requests in this click, before fullscreen consumes activation.
+  const capture = touchMode ? null : lockPointer().catch(() => { fallback = true; });
+  if (fresh && display.preferred) void display.enter(touchMode);
+  else if (touchMode) void display.lockLandscape();
+  if (fresh) newRound();
   show('play');
-  if (fallback) {
-    callout.textContent = 'Esc でポーズ';
-    callout.classList.add('small');
-    callUntil = match.time + 2.0;
-    roundIntro = 0;
-  }
+  await capture;
   primary.disabled = false;
   starting = false;
 }
@@ -201,24 +240,36 @@ game.addEventListener('pointerdown', event => {
 primaryPointer.addEventListener('change', event => {
   if (screen !== 'play') setTouchMode(event.matches);
 });
-window.matchMedia('(orientation: landscape)').addEventListener('change', () => touchPad.clear());
+landscape.addEventListener('change', () => {
+  if (touchMode) touchPad.clear();
+  syncOrientation();
+});
+document.addEventListener('fullscreenchange', handleFullscreenChange);
+document.addEventListener('webkitfullscreenchange', handleFullscreenChange);
+displayMode.addEventListener('click', changeDisplay);
 touchPause.addEventListener('click', () => { if (screen === 'play') show('pause'); });
-primary.addEventListener('click', startFromClick);
-secondary.addEventListener('click', () => {
+primary.addEventListener('click', () => { void startFromClick(); });
+restart.addEventListener('click', () => { void startFromClick(true); });
+function quitMatch() {
   newRound();
   for (let n = 0; n < 48; n++) match.step(readControls(keys, buttons, false, look.yaw, look.pitch), false);
   show('title');
-});
+  void display.exit().then(syncDisplayLabel);
+}
+secondary.addEventListener('click', quitMatch);
+select('rotate-exit').addEventListener('click', quitMatch);
 document.addEventListener('pointerlockchange', () => {
   if (document.pointerLockElement === canvas) fallback = false;
   else if (screen === 'play' && !touchMode && !fallback && !starting) show('pause');
 });
-window.addEventListener('blur', () => { if (screen === 'play') show('pause'); });
+window.addEventListener('blur', () => {
+  if (screen === 'play' && !rotationBlocked && !starting) show('pause');
+});
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden && screen === 'play') show('pause');
+  if (document.hidden && screen === 'play' && !rotationBlocked && !starting) show('pause');
 });
 document.addEventListener('keydown', event => {
-  if (event.code === 'Escape' && screen === 'play') {
+  if (event.code === 'Escape' && screen === 'play' && !rotationBlocked) {
     event.preventDefault();
     show('pause');
   }
@@ -254,7 +305,10 @@ function updateHud() {
     controls.bars[fighter.id].style.width = fighter.hp + '%';
     controls.hp[fighter.id].textContent = Math.ceil(fighter.hp);
   }
-  match.fighters[0].arms.forEach((arm, i) => { controls.reach[i].style.width = arm.extension * 100 + '%'; });
+  match.fighters[0].arms.forEach((arm, i) => {
+    controls.reach[i].style.width = arm.extension * 100 + '%';
+    controls.reach[i].closest('.grip').toggleAttribute('data-planted', arm.planted);
+  });
 }
 
 function updateMatch() {
@@ -263,7 +317,6 @@ function updateMatch() {
   jumpQueued = false;
   if (touchMode) {
     const mobile = touch.state();
-    input.z = Math.max(-1, Math.min(1, input.z + mobile.z));
     input.held = input.held.map((held, index) => held || mobile.held[index]);
   }
   for (const report of match.step(input)) {
@@ -287,7 +340,7 @@ function updateMatch() {
 function render(now) {
   const dt = Math.min((now - (previousFrame || now)) / 1000, 0.057);
   previousFrame = now;
-  if (screen === 'play') {
+  if (screen === 'play' && !rotationBlocked) {
     if (touchMode) {
       const delta = touch.consumeLook();
       if (canPlay()) turn(delta.x, delta.y, 0.006, 0.005);
@@ -300,21 +353,21 @@ function render(now) {
     if (roundIntro > 0 && screen === 'play') {
       roundIntro -= dt;
       if (roundIntro > 0 && callUntil <= match.time) {
-        callout.classList.remove('small');
-        callout.textContent = 'BOP!';
+        callout.classList.add('small');
+        callout.textContent = '下を向いて、拳で床を押そう';
       }
     }
     if (roundIntro <= 0 && callUntil <= match.time) callout.textContent = '';
     updateHud();
-    if (touchMode && screen === 'play') touchPad.render(!canPlay());
+    if (touchMode && screen === 'play') touchPad.render(!canPlay(), match.fighters[0].arms.map(arm => arm.planted));
   }
   if (screen !== 'pause') {
     shake *= Math.exp(-dt * 11);
     flash *= Math.exp(-dt * 7);
     flashElement.style.opacity = String(screen === 'play' ? flash : 0);
   }
-  const cameraBlend = view.render(match, screen, look, screen === 'pause' ? 0 : dt, shake);
-  controls.reticle.hidden = screen !== 'play' || cameraBlend > 0.06 || match.winner !== null;
+  const cameraBlend = view.render(match, screen, look, screen === 'pause' || rotationBlocked ? 0 : dt, shake);
+  controls.reticle.hidden = screen !== 'play' || rotationBlocked || cameraBlend > 0.06 || match.winner !== null;
   requestAnimationFrame(render);
 }
 

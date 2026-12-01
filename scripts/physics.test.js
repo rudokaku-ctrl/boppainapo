@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { Vector3, Quaternion } from 'three';
+import { Vector3 } from 'three';
 import { armTip, fighterPosition, newMatch, preparePhysics, RING, shoulderPosition, STEP } from '../src/physics.js';
 
 await preparePhysics();
 
-const input = () => ({ z: 0, yaw: 0, pitch: 0, held: [false, false], jump: false });
+const input = () => ({ yaw: 0, pitch: 0, held: [false, false], jump: false });
 const pos = body => {
   const { x, y, z } = body.translation();
   return new Vector3(x, y, z);
@@ -53,18 +53,20 @@ test('extended arms meet the ring wall while links stay attached during quick tu
     const state = input();
     const player = match.fighters[0];
     state.yaw = Math.PI / 2;
-    state.z = 1;
+    const offset = new Vector3(-RING + 1.15, 0, -0.7);
+    player.body.setTranslation(pos(player.body).add(offset), true);
+    for (const arm of player.arms) {
+      for (const part of arm.links) part.link.setTranslation(pos(part.link).add(offset), true);
+    }
     state.held.fill(true);
     stepFor(match, state, 3.6);
-    assert.ok(fighterPosition(player).x < -RING + 1.7);
     const fist = armTip(player.arms[0]);
     assert.ok(pos(fist.link).x > -RING + 0.10);
     for (let frame = 0; frame < 360; frame++) {
       state.yaw = Math.PI / 2 + 1.3 * Math.sin(frame * 0.14);
       match.step(state, false);
-      const q = new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), player.bodyYaw);
       for (const arm of player.arms) {
-        let previous = arm.anchor.clone().applyQuaternion(q).add(fighterPosition(player));
+        let previous = shoulderPosition(player, arm);
         for (const part of arm.links) {
           const at = pos(part.link);
           assert.ok(at.distanceTo(previous) < 0.82, 'rope constraint stays within its transient tolerance');
@@ -116,10 +118,10 @@ test('a light player hit stays in first person and a hard hit can rebound off th
       const phases = new Set();
       let rebounded = false;
       for (let frame = 0; frame < 300; frame++) {
-        match.step({ ...state, jump: true, z: 1, held: [true, true] }, false);
+        match.step({ ...state, jump: true, held: [true, true] }, false);
         phases.add(player.phase);
         if (player.phase !== 'ready') {
-          assert.equal(player.arms[0].extension, 0);
+          if (player.phase === 'launch') assert.equal(player.arms[0].extension, 0);
           assert.ok(player.immuneUntil > 0.9);
           rebounded ||= player.body.linvel().z < -0.4;
         } else if (phases.has('recover')) break;
@@ -134,54 +136,126 @@ test('a light player hit stays in first person and a hard hit can rebound off th
   }
 });
 
-test('1v1 contact produces guards, damage, both KO outcomes and fresh HP', () => {
-  for (const playerFights of [false, true]) {
-    const match = newMatch(seeded());
+test('floor contact turns extension into a push and retraction into a pull', () => {
+  const match = newMatch(seeded());
+  try {
+    const player = match.fighters[0];
     const state = input();
-    const reports = new Set();
-    const launches = new Set();
-    const recovered = new Set();
-    try {
-      for (let frame = 0; frame < 120 * 35 && match.winner === null; frame++) {
-        if (playerFights) {
-          const [player, cpu] = match.fighters;
-          const diff = fighterPosition(cpu).sub(fighterPosition(player));
-          const range = diff.length();
-          const time = frame / 120;
-          const cycle = time % 0.85;
-          const side = Math.floor(time / 0.85) % 2;
-          state.z = range > 1.65 ? 1 : range < 1.15 ? -0.65 : 0;
-          state.yaw = Math.atan2(-diff.x, -diff.z) + (side ? 1 : -1) * 0.42 * Math.cos(cycle * 7.4);
-          state.held = [cycle < 0.60 && side === 0, cycle < 0.60 && side === 1];
-        }
-        match.step(state).forEach(report => {
-          reports.add(report.type);
-          if (!report.launched) return;
-          const fighter = match.fighters[report.defender];
-          launches.add(fighter.id);
-          assert.equal(fighter.phase, 'launch');
-          assert.ok(fighter.body.linvel().y > 2, 'launch applies an upward impulse');
-          const { x, y, z } = fighter.body.angvel();
-          assert.ok(Math.hypot(x, y, z) > 1, 'off-center impact spins the body');
-          assert.equal(fighter.grounded, false);
-        });
-        for (const fighter of match.fighters) {
-          if (launches.has(fighter.id) && fighter.phase === 'ready') recovered.add(fighter.id);
-          const at = fighterPosition(fighter);
-          assert.ok(Math.abs(at.x) <= RING + 0.12 && Math.abs(at.z) <= RING + 0.12 && at.y > 0.1);
-        }
-      }
-      assert.equal(match.winner, playerFights ? 0 : 1);
-      assert.equal(match.fighters[1 - match.winner].hp, 0);
-      assert.ok(reports.has('guard') && reports.has('hit'));
-      if (playerFights) {
-        assert.ok(launches.has(1));
-        assert.ok(recovered.has(1));
-      }
-    } finally {
-      match.free();
-    }
+    stepFor(match, state, 0.5);
+    const start = fighterPosition(player);
+    state.held[1] = true;
+    stepFor(match, state, 0.7);
+    state.held[1] = false;
+    stepFor(match, state, 0.6);
+    assert.ok(fighterPosition(player).distanceTo(start) < 0.20);
+    assert.ok(player.arms.every(arm => !arm.planted));
+
+    state.pitch = -0.95;
+    stepFor(match, state, 0.55);
+    assert.equal(player.arms[1].planted, true);
+    const beforePush = fighterPosition(player).z;
+    state.held[1] = true;
+    stepFor(match, state, 0.7);
+    const afterPush = fighterPosition(player).z;
+    assert.ok(afterPush > beforePush + 0.34, 'pushes backwards off a forward glove');
+    state.held[1] = false;
+    stepFor(match, state, 0.65);
+    assert.ok(fighterPosition(player).z < afterPush - 0.16, 'pulls towards a forward glove');
+  } finally {
+    match.free();
   }
+});
+
+test('alternating forward floor pulls crawl, and both arms can lift the player without jump input', () => {
+  const match = newMatch(seeded());
+  try {
+    const player = match.fighters[0];
+    const state = input();
+    stepFor(match, state, 0.5);
+    const before = fighterPosition(player);
+    for (const side of [0, 1, 0]) {
+      state.pitch = -0.03;
+      state.held[side] = true;
+      stepFor(match, state, 0.28);
+      state.pitch = -1.05;
+      stepFor(match, state, 0.24);
+      assert.ok(player.arms[side].planted);
+      state.held[side] = false;
+      stepFor(match, state, 0.30);
+      state.pitch = 0;
+      stepFor(match, state, 0.18);
+    }
+    assert.ok(fighterPosition(player).z < before.z - 0.38);
+    state.pitch = -1.08;
+    state.held.fill(true);
+    let apex = 0;
+    let doublePlant = false;
+    for (let i = 0; i < 120; i++) {
+      match.step(state, false);
+      doublePlant ||= player.arms.every(arm => arm.planted);
+      apex = Math.max(apex, fighterPosition(player).y);
+    }
+    assert.ok(doublePlant);
+    assert.ok(apex > before.y + 0.43);
+  } finally {
+    match.free();
+  }
+});
+
+test('CPU approaches on planted fists and can start a fight', () => {
+  const match = newMatch(seeded());
+  try {
+    const [player, cpu] = match.fighters;
+    const start = fighterPosition(cpu);
+    const initialDistance = start.distanceTo(fighterPosition(player));
+    let plantedBeforeAdvance = false;
+    let contactAttack = false;
+    for (let frame = 0; frame < 120 * 14; frame++) {
+      const reports = match.step(input());
+      if (cpu.arms.some(arm => arm.planted) && fighterPosition(cpu).distanceTo(start) < 0.5) plantedBeforeAdvance = true;
+      contactAttack ||= reports.some(report => report.type === 'hit' && report.defender === 0);
+      if (contactAttack) break;
+    }
+    assert.ok(plantedBeforeAdvance);
+    assert.ok(fighterPosition(cpu).distanceTo(fighterPosition(player)) < initialDistance - 0.9);
+    assert.ok(contactAttack);
+  } finally {
+    match.free();
+  }
+});
+
+test('a real glove contact can end a round and a fresh round restores both fighters', () => {
+  const match = newMatch(seeded());
+  try {
+    const [player, cpu] = match.fighters;
+    player.body.setTranslation({ x: 0, y: 0.86, z: -3 }, true);
+    cpu.body.setTranslation({ x: 0, y: 0.86, z: -5 }, true);
+    for (const fighter of match.fighters) {
+      for (const arm of fighter.arms) {
+        const shoulder = shoulderPosition(fighter, arm);
+        for (const [i, part] of arm.links.entries()) {
+          const t = i + 1;
+          part.link.setTranslation(shoulder.clone().add(
+            new Vector3(arm.side * t * 0.09, -0.11, (fighter.id === 0 ? -1 : 1) * t * 0.17)), true);
+        }
+      }
+    }
+    const arm = player.arms[0];
+    const shoulder = shoulderPosition(player, arm);
+    const target = new Vector3(0, 1.50, -4.30);
+    for (const [i, part] of arm.links.entries()) {
+      part.link.setTranslation(shoulder.clone().lerp(target, (i + 1) / arm.links.length), true);
+    }
+    armTip(arm).link.setLinvel({ x: 0, y: 0, z: -14 }, true);
+    cpu.hp = 10;
+    const reports = match.step(input(), false);
+    assert.ok(reports.some(report => report.type === 'hit' && report.defender === 1));
+    assert.equal(match.winner, 0);
+    assert.equal(cpu.hp, 0);
+  } finally {
+    match.free();
+  }
+
   const rematch = newMatch(seeded());
   try {
     assert.deepEqual(rematch.fighters.map(fighter => fighter.hp), [100, 100]);

@@ -337,6 +337,8 @@ export function createView(canvas) {
     camera.aspect = canvas.clientWidth / Math.max(1, canvas.clientHeight);
     camera.updateProjectionMatrix();
   }
+  const resizeObserver = new ResizeObserver(fit);
+  resizeObserver.observe(canvas);
   window.addEventListener('resize', fit);
   fit();
 
@@ -378,7 +380,7 @@ export function createView(canvas) {
       crown.rotation.x = leafSway.x - pulse * 0.28;
       for (const [i, leg] of legs.entries()) {
         leg.rotation.x = fighter.grounded && fighter.phase === 'ready'
-          ? Math.sin(fighter.gait + i * Math.PI) * 0.35
+          ? (fighter.arms[i].planted ? -0.13 : 0) + fighter.landing * 0.9
           : 0.22 + Math.sin(i * Math.PI + match.time * 8) * (fighter.phase === 'ready' ? 0.14 : 0.28);
       }
       fighter.arms.forEach((physical, i) => {

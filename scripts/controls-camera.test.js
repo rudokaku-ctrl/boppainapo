@@ -1,32 +1,32 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Euler, PerspectiveCamera, Quaternion, Vector3 } from 'three';
-import { readControls } from '../src/input.js';
+import { GAME_KEYS, readControls } from '../src/input.js';
 import { createCombatCamera } from '../src/camera.js';
 import { armTip, fighterPosition, newMatch, preparePhysics, RING, STEP } from '../src/physics.js';
 
 await preparePhysics();
 
-test('W/S drive only fore and aft and either input can hold each arm open', () => {
+test('W/S are unbound and either remaining input can hold each arm open', () => {
   const keys = new Set(['KeyW', 'KeyA', 'KeyD']);
   const buttons = [true, true];
   const read = () => readControls(keys, buttons, false, 0, 0);
-  assert.deepEqual(read(), { z: 1, held: [true, true], jump: false, yaw: 0, pitch: 0 });
+  assert.deepEqual(read(), { held: [true, true], jump: false, yaw: 0, pitch: 0 });
   keys.delete('KeyA');
   buttons[1] = false;
   assert.deepEqual(read().held, [true, true]);
   buttons[0] = false;
   keys.delete('KeyD');
   assert.deepEqual(read().held, [false, false]);
+  assert.equal(GAME_KEYS.has('KeyW'), false);
+  assert.equal(GAME_KEYS.has('KeyS'), false);
   keys.add('KeyS');
-  assert.equal(read().z, 0);
-  keys.delete('KeyW');
-  assert.equal(read().z, -1);
+  assert.deepEqual(read(), { held: [false, false], jump: false, yaw: 0, pitch: 0 });
 });
 
 test('jump consumes a ground contact, keeps the arms active and sways the leaves on landing', () => {
   const match = newMatch();
-  const press = { z: 0, yaw: 0, pitch: 0, held: [true, false], jump: false };
+  const press = { yaw: 0, pitch: 0, held: [true, false], jump: false };
   const player = match.fighters[0];
   try {
     for (let i = 0; i < 48; i++) match.step({ ...press, held: [false, false] }, false);
@@ -45,7 +45,7 @@ test('jump consumes a ground contact, keeps the arms active and sways the leaves
       match.step(press, false);
       apex = Math.max(apex, fighterPosition(player).y);
     }
-    assert.ok(apex > startHeight + 0.65 && apex < startHeight + 1.2);
+    assert.ok(apex > startHeight + 0.58 && apex < startHeight + 1.2);
     assert.equal(player.grounded, true);
     assert.ok(fist.translation().z < startFist.z - 1);
     assert.ok(player.leafVelocity.length() > 0.25);

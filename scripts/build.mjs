@@ -3,7 +3,7 @@ import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 
 const root = new URL('../', import.meta.url);
 const resolve = name => new URL(name, root);
-const gameFiles = ['main.js', 'input.js', 'touch.js', 'camera.js', 'physics.js', 'visuals.js', 'style.css'];
+const gameFiles = ['main.js', 'input.js', 'touch.js', 'display.js', 'camera.js', 'physics.js', 'visuals.js', 'style.css'];
 const fingerprint = createHash('sha256');
 for (const name of ['package-lock.json', ...gameFiles.map(file => 'src/' + file)]) {
   fingerprint.update(name).update(await readFile(resolve(name)));

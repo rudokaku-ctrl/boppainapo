@@ -40,11 +40,6 @@
           <span class="glove-icon" aria-hidden="true"></span><span>右腕</span>
         </button>
       </div>
-      <div class="touch-key touch-stick" data-touch-role="move" role="img" aria-label="上下スティックで前後移動">
-        <span class="stick-arrow up" aria-hidden="true"></span>
-        <span class="stick-thumb" aria-hidden="true"></span>
-        <span class="stick-arrow down" aria-hidden="true"></span>
-      </div>
       <button class="touch-key jump-key" data-touch-role="jump" type="button" tabindex="-1"><span aria-hidden="true">↑</span>ジャンプ</button>
     </div>
     <button id="touch-pause" class="touch-key" data-touch-role="system" type="button" aria-label="ポーズ" hidden><span aria-hidden="true"></span></button>
@@ -56,11 +51,13 @@
         <p id="subtitle">伸ばして、振って、パインを飛ばせ。</p>
         <div id="actions">
           <button id="primary" type="button" disabled>読み込み中…</button>
-          <button id="secondary" type="button" hidden>タイトルへ</button>
+          <button id="display-mode" class="menu-alt" type="button">ウィンドウ表示を使う</button>
+          <button id="restart" class="menu-alt" type="button" hidden>リスタート</button>
+          <button id="secondary" class="menu-alt" type="button" hidden>終了</button>
         </div>
         <p id="status" role="status"></p>
         <dl id="controls" class="desktop-guide">
-          <div><dt>W / S</dt><dd>前進 / 後進</dd></div>
+          <div><dt>床に拳を置く</dt><dd>伸ばして押す・縮めて引く</dd></div>
           <div><dt>Space</dt><dd>ジャンプ</dd></div>
           <div><dt>A / 左クリック長押し</dt><dd>左腕を伸ばす</dd></div>
           <div><dt>D / 右クリック長押し</dt><dd>右腕を伸ばす</dd></div>
@@ -70,12 +67,18 @@
         <dl id="touch-guide" class="touch-guide">
           <div><dt>左右を長押し</dt><dd>対応する腕を伸ばす</dd></div>
           <div><dt>画面をスワイプ</dt><dd>腕を伸ばしながら視点を振る</dd></div>
-          <div><dt>スティックを上下</dt><dd>前進 / 後進</dd></div>
+          <div><dt>下を向いて床に拳を置く</dt><dd>伸ばして押す・縮めて引く</dd></div>
           <div><dt>ジャンプ</dt><dd>接地中にタップ</dd></div>
         </dl>
         <p class="footnote desktop-guide">キーボード＋マウス <span>／</span> Esc でポーズ</p>
-        <p id="landscape-hint" class="footnote touch-guide">画面を横にすると操作しやすくなります。</p>
+        <p id="landscape-hint" class="footnote touch-guide">横画面にしてプレイしてください。</p>
       </div>
+    </section>
+    <section id="rotate-prompt" role="status" hidden>
+      <span class="rotate-icon" aria-hidden="true"></span>
+      <h2>横画面にしてプレイ</h2>
+      <p>端末を横向きにすると自動で再開します。</p>
+      <button id="rotate-exit" class="menu-alt" type="button">タイトルへ</button>
     </section>
   </main>
   <script type="module" src="/src/main.js"></script>

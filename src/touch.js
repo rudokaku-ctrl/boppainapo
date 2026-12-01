@@ -1,21 +1,15 @@
 const lookRoles = new Set(['look', 'left', 'right']);
-const roles = new Set([...lookRoles, 'move', 'jump']);
-const deadZone = 0.12;
+const roles = new Set([...lookRoles, 'jump']);
 
 export function createTouchInput() {
   const contacts = new Map();
   const pendingLook = new Map();
   const pendingJumps = new Set();
-  let movementId = null;
   let locked = false;
 
-  function begin(id, role, x, y, stick = null) {
+  function begin(id, role, x, y) {
     if (locked || contacts.has(id) || !roles.has(role)) return false;
-    if (role === 'move') {
-      if (movementId !== null || !stick || stick.radius <= 0) return false;
-      movementId = id;
-    }
-    contacts.set(id, { role, x, y, stick });
+    contacts.set(id, { role, x, y });
     if (role === 'jump') pendingJumps.add(id);
     return true;
   }
@@ -39,7 +33,6 @@ export function createTouchInput() {
 
   function end(id, cancelled = false) {
     contacts.delete(id);
-    if (movementId === id) movementId = null;
     if (cancelled) {
       pendingLook.delete(id);
       pendingJumps.delete(id);
@@ -65,21 +58,14 @@ export function createTouchInput() {
     let left = false;
     let right = false;
     let jumping = false;
-    let z = 0;
     if (!locked) {
       for (const { role } of contacts.values()) {
         left ||= role === 'left';
         right ||= role === 'right';
         jumping ||= role === 'jump';
       }
-      const stickContact = contacts.get(movementId);
-      if (stickContact) {
-        const { y, stick: { center, radius } } = stickContact;
-        const raw = Math.max(-1, Math.min(1, (center - y) / radius));
-        if (Math.abs(raw) > deadZone) z = Math.sign(raw) * (Math.abs(raw) - deadZone) / (1 - deadZone);
-      }
     }
-    return { held: [left, right], z, jumping, usingStick: !locked && movementId !== null };
+    return { held: [left, right], jumping };
   }
 
   function discardTransientInput() {
@@ -101,7 +87,6 @@ export function createTouchInput() {
     },
     clear() {
       contacts.clear();
-      movementId = null;
       discardTransientInput();
     },
   };
@@ -111,7 +96,6 @@ export const isTouchPointer = event => event.pointerType === 'touch' || event.po
 
 export function bindTouchPad(game, surface, input, isPlaying) {
   const captured = new Set();
-  const stick = surface.querySelector('[data-touch-role="move"]');
   const [left, right, jump] = ['left', 'right', 'jump']
     .map(role => surface.querySelector('button[data-touch-role="' + role + '"]'));
 
@@ -119,10 +103,8 @@ export function bindTouchPad(game, surface, input, isPlaying) {
     if (!isTouchPointer(event) || !isPlaying()) return;
     const role = event.target.closest('[data-touch-role]')?.dataset.touchRole ?? 'look';
     if (role === 'system') return;
-    const rect = role === 'move' ? stick.getBoundingClientRect() : null;
-    const geometry = rect && { center: rect.top + rect.height / 2, radius: rect.height * 0.38 };
     event.preventDefault();
-    if (!input.begin(event.pointerId, role, event.clientX, event.clientY, geometry)) return;
+    if (!input.begin(event.pointerId, role, event.clientX, event.clientY)) return;
     captured.add(event.pointerId);
     surface.setPointerCapture?.(event.pointerId);
   }, { passive: false });
@@ -153,10 +135,9 @@ export function bindTouchPad(game, surface, input, isPlaying) {
       }
       captured.clear();
     },
-    render(locked) {
-      const { z, held, jumping, usingStick } = input.state();
-      const position = Math.round(z * 100);
-      const state = [locked, position, ...held, jumping, usingStick].join(',');
+    render(locked, grounded) {
+      const { held, jumping } = input.state();
+      const state = [locked, ...held, ...grounded, jumping].join(',');
       if (lastState === state) return;
       lastState = state;
 
@@ -164,11 +145,10 @@ export function bindTouchPad(game, surface, input, isPlaying) {
       surface.setAttribute('aria-disabled', String(locked));
       [left, right].forEach((button, index) => {
         button.toggleAttribute('data-active', held[index]);
+        button.toggleAttribute('data-planted', !locked && grounded[index]);
         button.setAttribute('aria-pressed', String(held[index]));
       });
       jump.toggleAttribute('data-active', jumping);
-      stick.toggleAttribute('data-active', usingStick);
-      stick.style.setProperty('--stick-offset', (-0.26 * position) + '%');
     },
   };
 }

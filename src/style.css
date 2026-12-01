@@ -13,7 +13,9 @@
 body { margin: 0; overflow: hidden; }
 [hidden] { display: none !important; }
 #game, #arena, .vignette, #flash, #overlay { position: absolute; inset: 0; }
-#game { isolation: isolate; overflow: hidden; }
+#game { position: fixed; isolation: isolate; overflow: hidden; height: 100%; height: 100dvh; }
+#game:fullscreen { width: 100%; height: 100%; }
+#game:-webkit-full-screen { width: 100%; height: 100%; }
 #arena { display: block; width: 100%; height: 100%; outline: none; }
 .vignette { pointer-events: none; box-shadow: inset 0 0 10vw #21163475; }
 #flash { pointer-events: none; opacity: 0; background: radial-gradient(ellipse, transparent 38%, #ff5c83a0); }
@@ -52,8 +54,8 @@ button:hover { background: #fff18a; }
 button:active { transform: translateY(3px); }
 button:focus-visible { outline: 3px solid var(--mint); outline-offset: 5px; }
 button:disabled { cursor: wait; opacity: .76; }
-#secondary { background: #3b2a56; color: #fff7df; border-color: #b9a8d5; box-shadow: 0 5px 0 #20152e; }
-#secondary:hover { background: #594477; }
+.menu-alt { background: #3b2a56; color: #fff7df; border-color: #b9a8d5; box-shadow: 0 5px 0 #20152e; }
+.menu-alt:hover { background: #594477; }
 #status { min-height: 1em; margin: 15px 0 4px; color: #ffd0c7; font-size: .95rem; }
 #status:empty { margin: 0; min-height: 0; }
 #controls, #touch-guide { display: grid; grid-template-columns: repeat(2, minmax(130px, 1fr)); gap: 8px 26px; margin: 27px 0 12px; width: fit-content; }
@@ -106,7 +108,6 @@ dd { margin: 0; font-size: .9rem; font-weight: 700; }
   -webkit-tap-highlight-color: transparent;
   --lane-size: min(26%, 305px);
   --arm-size: clamp(72px, min(25dvh, 18vw), 124px);
-  --stick-size: clamp(62px, min(21dvh, 15vw), 104px);
   --jump-size: clamp(60px, min(19dvh, 13vw), 91px);
 }
 #touch-controls[data-locked] { opacity: .34; }
@@ -175,28 +176,10 @@ dd { margin: 0; font-size: .9rem; font-weight: 700; }
   border-top: 2px solid #291d40;
 }
 .touch-lane.right .glove-icon { transform: scaleX(-1) rotate(-16deg); translate: -3px 0; }
-.touch-stick {
-  z-index: 1;
-  left: max(33%, calc(var(--lane-size) + var(--stick-size) / 2 + 6px),
-    calc(var(--safe-left) + var(--arm-size) + var(--stick-size) / 2 + 8px));
-  bottom: var(--safe-bottom);
-  translate: -50% 0;
-  width: var(--stick-size);
-  height: var(--stick-size);
-  border-color: #dfd0f0bf;
+.grip[data-planted], .touch-key[data-planted] {
+  border-color: #fff2a8;
+  box-shadow: 0 0 0 2px #211634d9, inset 0 0 12px #ffe14c45;
 }
-.stick-thumb {
-  position: absolute; left: 50%; top: calc(50% + var(--stick-offset, 0%));
-  translate: -50% -50%;
-  width: 46%; aspect-ratio: 1;
-  border: 1px solid #fff9e6cc;
-  border-radius: 50%;
-  background: #c6a9ede0;
-  box-shadow: 0 2px 4px #27193480;
-}
-.stick-arrow { position: absolute; left: 50%; translate: -50% 0; width: 0; height: 0; border: 5px solid transparent; }
-.stick-arrow.up { top: 3px; border-top: 0; border-bottom-color: #fff5e5bd; }
-.stick-arrow.down { bottom: 3px; border-bottom: 0; border-top-color: #fff5e5bd; }
 .jump-key {
   z-index: 2;
   width: var(--jump-size); height: var(--jump-size);
@@ -212,10 +195,38 @@ dd { margin: 0; font-size: .9rem; font-weight: 700; }
   border-color: #f8e9f798;
 }
 #touch-pause span { width: 13px; height: 15px; border-inline: 4px solid currentColor; }
+#rotate-prompt {
+  position: absolute;
+  z-index: 4;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
+  text-align: center;
+  background: #211634f5;
+}
+#rotate-prompt h2 { margin: 15px 0 0; color: var(--yellow); font-size: clamp(22px, 6vw, 34px); }
+#rotate-prompt p { margin: 9px 0 23px; }
+.rotate-icon {
+  display: block;
+  width: 53px;
+  height: 34px;
+  border: 3px solid var(--mint);
+  border-left-width: 7px;
+  border-radius: 7px;
+  transform: rotate(-13deg);
+}
+#game[data-portrait-blocked] #hud { visibility: hidden; }
+#overlay { z-index: 3; }
+#overlay #actions { max-width: min(680px, 100%); }
+@media (max-height: 380px) {
+  #game.is-touch #actions { gap: 7px; }
+  #game.is-touch #actions button { font-size: .82rem; padding: 7px 12px; }
+}
 
 @media (orientation: portrait) {
   #game.is-touch #landscape-hint { display: block; }
-  .touch-stick { left: 37%; bottom: calc(var(--safe-bottom) + var(--jump-size) + 8px); }
 }
 @media (orientation: landscape) and (max-height: 480px) {
   #game.is-touch #overlay h1 { font-size: clamp(31px, 10dvh, 48px); }

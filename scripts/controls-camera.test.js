@@ -1,11 +1,48 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { Euler, PerspectiveCamera, Quaternion, Vector3 } from 'three';
+import { Euler, PerspectiveCamera, Quaternion, Raycaster, Vector3 } from 'three';
 import { clampViewPitch, GAME_KEYS, readControls } from '../src/input.js';
 import { createCombatCamera } from '../src/camera.js';
 import { fighterPosition, newMatch, preparePhysics, RING, STEP } from '../src/physics.js';
+import { centerAimDirection } from '../src/aim.js';
+import { createTouchInput } from '../src/touch.js';
 
 await preparePhysics();
+
+test('screen-center aiming matches the camera at desktop and phone sizes', () => {
+  const camera = new PerspectiveCamera();
+  const ray = new Raycaster();
+  const yaw = -0.81, pitch = 0.26;
+  camera.rotation.set(pitch, yaw, 0, 'YXZ');
+  camera.updateMatrixWorld(true);
+  for (const [fov, aspect] of [[74, 16 / 9], [55, 20 / 9], [88, 4 / 3]]) {
+    camera.fov = fov;
+    camera.aspect = aspect;
+    camera.updateProjectionMatrix();
+    ray.setFromCamera({ x: 0, y: 0 }, camera);
+    assert.ok(ray.ray.direction.distanceTo(centerAimDirection(yaw, pitch)) < 1e-9);
+  }
+});
+
+test('the same aim and arm feed produce the same shot for a swipe and keyboard controls', () => {
+  const touch = createTouchInput();
+  touch.begin(1, 'look', 240, 120);
+  touch.move(1, 305, 94);
+  const swipe = touch.consumeLook();
+  touch.begin(2, 'right', 590, 250);
+  const yaw = -swipe.x * 0.006;
+  const pitch = clampViewPitch(-swipe.y * 0.005);
+  const directions = [];
+  for (const controls of [{ yaw, pitch, held: touch.held() }, readControls(new Set(['KeyD']), [false, false], yaw, pitch)]) {
+    const match = newMatch(Math.random, { practice: true });
+    try {
+      for (let i = 0; i < 54; i++) match.step({ yaw, pitch, held: [false, false] }, false);
+      match.step(controls, false);
+      directions.push(match.fighters[0].arms[1].strikeDirection);
+    } finally { match.free(); }
+  }
+  assert.ok(directions[0].distanceTo(directions[1]) < 1e-9);
+});
 
 test('W/S are unbound, Space is reserved for special activation, and keyboard or mouse can hold each arm open', () => {
   const keys = new Set(['KeyW', 'Space', 'KeyA', 'KeyD']);

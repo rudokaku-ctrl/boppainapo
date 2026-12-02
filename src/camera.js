@@ -1,6 +1,7 @@
 import { Euler, Matrix4, Quaternion, Vector3 } from 'three';
 import { fighterPosition, RING } from './physics.js';
 import { clampViewPitch } from './input.js';
+import { firstPersonPosition } from './aim.js';
 
 const UP = new Vector3(0, 1, 0);
 const VIEW_EDGE = RING - 0.32;
@@ -74,9 +75,9 @@ export function createCombatCamera() {
     const blend = progress * progress * (3 - 2 * progress);
     updateViewFov(camera, 1 - blend);
     const bump = knockback?.large === false ? 0 : shake * (1 - blend) * 0.043;
-    camera.position.copy(playerPosition);
+    firstPersonPosition(playerPosition, player.stats?.size[1] ?? 1, RING, camera.position);
     camera.position.x += Math.sin(time * 88) * bump;
-    camera.position.y += 1.045 * (player.stats?.size[1] ?? 1) + Math.cos(time * 71) * bump;
+    camera.position.y += Math.cos(time * 71) * bump;
     keepInside(camera.position);
     const pitch = clampViewPitch(input.pitch + Math.sin(time * 63) * bump);
     firstRotation.setFromEuler(new Euler(pitch, input.yaw,

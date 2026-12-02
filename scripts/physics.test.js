@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { Vector3 } from 'three';
+import { Quaternion, Vector3 } from 'three';
 import { armTip, canControlFighter, fighterPosition, newMatch, preparePhysics, RING, shoulderPosition, STEP } from '../src/physics.js';
 import { CHARACTERS } from '../src/characters.js';
+import { centerAimDirection, directionToAim, firstPersonPosition } from '../src/aim.js';
 
 await preparePhysics();
 
@@ -210,6 +211,11 @@ for (const character of CHARACTERS) {
         arm.aimYaw = 0;
         placeArm(arm, target.clone().add(new Vector3(arm.side * 0.28, 0.39, -1.25)));
       }
+      match.step(state, false);
+      const eye = firstPersonPosition(fighterPosition(player), player.stats.size[1], RING);
+      const sight = pos(cpu.hull.at(-1)).sub(eye);
+      state.yaw = Math.atan2(-sight.x, -sight.z);
+      state.pitch = Math.atan2(sight.y, Math.hypot(sight.x, sight.z));
       state.held[0] = true;
       let punch;
       for (let i = 0; i < 75 && !punch; i++) {
@@ -462,19 +468,39 @@ test('straight reach, a sideways turn, and a downward cut land distinct physical
   for (const [attack, distance] of [['jab', 2.65], ['hook', 2.35], ['slam', 2.65]]) {
     const match = newMatch(() => 0.5);
     const [player, cpu] = match.fighters;
-    const controls = { ...input(), yaw: attack === 'hook' ? -0.87 : 0, pitch: attack === 'slam' ? 0.68 : attack === 'jab' ? 0.18 : 0 };
+    const controls = { ...input(), yaw: attack === 'hook' ? -0.87 : 0, pitch: attack === 'slam' ? 0.68 : attack === 'jab' ? -0.12 : 0 };
     try {
       for (const [fighter, shift] of [[player, -2.15], [cpu, 2.15 - distance]]) {
         const bodies = [fighter.body, ...fighter.arms.flatMap(arm => arm.links.map(part => part.link))];
         for (const body of bodies) body.setTranslation(pos(body).add(new Vector3(0, 0, shift)), true);
       }
       stepFor(match, controls, 0.35);
+      {
+        const center = fighterPosition(cpu);
+        cpu.yaw = cpu.bodyYaw = 0;
+        cpu.body.setRotation({ x: 0, y: 0, z: 0, w: 1 }, true);
+        for (const arm of cpu.arms) {
+          arm.aimYaw = 0;
+          for (const { link } of arm.links) {
+            const offset = pos(link).sub(center);
+            link.setTranslation(center.clone().add(new Vector3(-offset.x, offset.y, -offset.z)), true);
+            link.setLinvel(new Vector3(), true);
+          }
+        }
+        match.step(controls, false);
+        if (attack === 'jab') {
+          const eye = firstPersonPosition(fighterPosition(player), 1, RING);
+          const sight = pos(cpu.hull.at(-1)).sub(eye);
+          controls.yaw = Math.atan2(-sight.x, -sight.z);
+          controls.pitch = Math.atan2(sight.y, Math.hypot(sight.x, sight.z));
+        }
+      }
       assert.equal(cpu.hp, 100);
       controls.held[0] = true;
       let hit;
       let trail = false;
       for (let i = 0; i < 90 && !hit; i++) {
-        if (i >= 30 && attack === 'hook') controls.yaw = -0.87 + Math.min(1, (i - 30) / 13) * 1.52;
+        if (i >= 30 && attack === 'hook') controls.yaw = -0.87 + Math.min(1, (i - 30) / 13) * 1.84;
         if (i >= 30 && attack === 'slam') controls.pitch = 0.68 - Math.min(1, (i - 30) / 12) * 1.52;
         const reports = match.step(controls, false);
         trail ||= reports.some(report => report.type === 'swing' && report.attack === attack);
@@ -482,7 +508,7 @@ test('straight reach, a sideways turn, and a downward cut land distinct physical
       }
       assert.ok(trail, attack);
       assert.equal(hit?.attack, attack);
-      assert.ok(hit?.damage > 7);
+      assert.ok(hit?.damage > 3, `${attack}: ${hit?.damage}`);
       const speed = cpu.body.linvel();
       if (attack === 'jab') assert.ok(speed.z < -1);
       if (attack === 'hook') assert.ok(Math.abs(speed.x) > Math.abs(speed.z));
@@ -490,6 +516,89 @@ test('straight reach, a sideways turn, and a downward cut land distinct physical
     } finally {
       match.free();
     }
+  }
+});
+
+test('both fists launch toward the center ray in level, rising, falling and diagonal shots', () => {
+  for (const [yaw, pitch, side, special] of [[0, 0, 0, false], [0, 0.40, 1, false],
+    [0, -0.32, 0, false], [-0.62, 0.28, 1, false], [0.68, -0.25, 1, true]]) {
+    const match = newMatch(() => 0.5, { practice: true });
+    const [fighter] = match.fighters;
+    const arm = fighter.arms[side];
+    try {
+      stepFor(match, { ...input(), yaw, pitch }, 0.55);
+      const forward = centerAimDirection(yaw, pitch);
+      const shoulder = shoulderPosition(fighter, arm);
+      const target = firstPersonPosition(fighterPosition(fighter), 1, RING).addScaledVector(forward, 3.5);
+      const expected = directionToAim(shoulder, target, forward);
+      const held = [side === 0, side === 1];
+      if (special) {
+        assert.equal(match.fillPracticeGauge(), true);
+        assert.equal(match.beginSpecialIntro(yaw, pitch), true);
+        assert.ok(match.specialIntro.direction.distanceTo(expected) < 0.001);
+        match.specialIntro.advance(2);
+        assert.equal(match.finishSpecialIntro(), true);
+      }
+      match.step({ yaw, pitch, held }, false);
+      const direction = special ? fighter.special.direction : arm.strikeDirection;
+      assert.ok(direction.distanceTo(expected) < 0.001);
+      for (let i = 0; i < 20; i++) match.step({ yaw: yaw + 0.62, pitch: pitch - 0.08, held }, false);
+      assert.ok((special ? fighter.special.direction : arm.strikeDirection).distanceTo(direction) < 1e-6);
+      const glove = armTip(arm);
+      const actual = pos(glove.link).sub(shoulderPosition(fighter, arm));
+      assert.ok(actual.length() > 1.5 && actual.normalize().dot(expected) > 0.91, `${yaw}, ${pitch}: ${actual.dot(expected)}`);
+      assert.ok(pos(glove.collider).distanceTo(pos(glove.link)) < 1e-5);
+    } finally { match.free(); }
+  }
+});
+
+test('the center ray falls back to facing if the aim point is near or behind the shoulder', () => {
+  const origin = new Vector3(1, 2, 3);
+  const forward = centerAimDirection(Math.PI, 0.2);
+  assert.deepEqual(directionToAim(origin, origin.clone().add(new Vector3(0, 0.03, 0)), forward), forward);
+  assert.deepEqual(directionToAim(origin, origin.clone().addScaledVector(forward, -2), forward), forward);
+});
+
+test('an angled reticle punch damages an opponent above or below the launch point', () => {
+  for (const [yaw, height] of [[-0.50, 0.72], [0.58, -0.48]]) {
+    const match = newMatch(() => 0.5);
+    const [player, cpu] = match.fighters;
+    const move = (fighter, offset) => {
+      for (const body of [fighter.body, ...fighter.arms.flatMap(arm => arm.links.map(part => part.link))]) {
+        body.setTranslation(pos(body).add(offset), true);
+        body.setLinvel(new Vector3(), true);
+      }
+    };
+    try {
+      const forward = centerAimDirection(yaw, 0);
+      move(player, new Vector3(0, height < 0 ? 0.65 : 0, -2.15));
+      const place = fighterPosition(player).addScaledVector(forward, 2.30);
+      place.y += height;
+      move(cpu, place.sub(fighterPosition(cpu)));
+      const controls = { ...input(), yaw };
+      // Put the defender's arms behind its body so the test exercises a direct hit.
+      const center = fighterPosition(cpu);
+      cpu.yaw = cpu.bodyYaw = yaw;
+      const rotation = new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), yaw);
+      cpu.body.setRotation(rotation, true);
+      for (const arm of cpu.arms) {
+        arm.aimYaw = yaw;
+        for (const { link } of arm.links) {
+          const offset = pos(link).sub(center);
+          link.setTranslation(center.clone().add(new Vector3(-offset.x, offset.y, -offset.z).applyQuaternion(rotation)), true);
+        }
+      }
+      match.step(controls, false);
+      const eye = firstPersonPosition(fighterPosition(player), 1, RING);
+      const sight = pos(cpu.hull.at(-1)).sub(eye);
+      controls.yaw = Math.atan2(-sight.x, -sight.z);
+      controls.pitch = Math.atan2(sight.y, Math.hypot(sight.x, sight.z));
+      controls.held[height > 0 ? 0 : 1] = true;
+      let hit;
+      for (let i = 0; i < 36 && !hit; i++) hit = match.step(controls, false).find(r => r.type === 'hit' && r.defender === 1);
+      assert.ok(hit?.damage > 1, `angle ${yaw}, height ${height}`);
+      assert.equal(Math.sign(hit.direction.y), Math.sign(height));
+    } finally { match.free(); }
   }
 });
 

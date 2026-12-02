@@ -449,7 +449,7 @@ function useSpecialControl() {
     renderTechniques();
     return;
   }
-  if (!match.beginSpecialIntro(look.yaw)) return;
+  if (!match.beginSpecialIntro(look.yaw, look.pitch)) return;
   clearInput();
   touch.setLocked(true);
   timeBank = 0;

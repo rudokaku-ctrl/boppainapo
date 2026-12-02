@@ -33,11 +33,12 @@ const headline = select('headline');
 const subtitle = select('subtitle');
 const status = select('status');
 const flashElement = select('flash');
+const specialVeil = select('special-veil');
+const specialTitle = select('special-title');
 const callout = select('callout');
 const keys = new Set();
 const buttons = [false, false];
 const look = { yaw: 0, pitch: 0 };
-let specialQueued = false;
 let match, view, audio, screen = 'title', starting = false, leaving = false, fallback = false;
 let timeBank = 0, previousFrame = 0, shake = 0, flash = 0, callUntil = 0, roundIntro = 0;
 let resultAt = Infinity;
@@ -64,15 +65,19 @@ const technique = {
 const segments = Array.from({ length: GAUGE_MAX }, () => document.createElement('i'));
 technique.meter.setAttribute('aria-valuemax', GAUGE_MAX);
 technique.meter.append(...segments);
-const specialPhaseText = { charge: '溜め', strike: '攻撃', return: '拳を戻す', reset: '右腕を戻す', rise: 'ジャンプ',
+const specialPhaseText = { strike: '攻撃', return: '拳を戻す', reset: '右腕を戻す', rise: 'ジャンプ',
   land: '着地', dash: '突進', recover: '復帰', warp: '転移', spin: '回転攻撃' };
 
 function syncControlVisibility() {
   game.classList.toggle('is-touch', touchMode);
   const playing = screen === 'play';
-  controls.grips.hidden = !playing || touchMode;
-  touchSurface.hidden = touchPause.hidden = touchSpecial.hidden = !playing || !touchMode || rotationBlocked;
-  technique.hud.hidden = !playing || rotationBlocked;
+  const regular = playing && !match?.specialIntro;
+  controls.hud.hidden = screen === 'title' || screen === 'select' || !match || match.practice || Boolean(match.specialIntro);
+  practiceIndicator.hidden = !regular || !match?.practice;
+  controls.grips.hidden = !regular || touchMode;
+  touchSurface.hidden = touchPause.hidden = touchSpecial.hidden = !regular || !touchMode || rotationBlocked;
+  technique.hud.hidden = !regular || rotationBlocked;
+  if (!regular) controls.reticle.hidden = true;
 }
 
 function setTouchMode(value) {
@@ -84,7 +89,8 @@ function setTouchMode(value) {
 }
 
 function canPlay() {
-  return screen === 'play' && !rotationBlocked && match.winner === null && canControlFighter(match.fighters[0]);
+  return screen === 'play' && !rotationBlocked && match.winner === null && !match.specialIntro
+    && canControlFighter(match.fighters[0]);
 }
 
 function syncOrientation() {
@@ -144,16 +150,39 @@ function sound(type, strength) {
   osc.stop(start + 0.18);
 }
 
+function introSound({ style }, strong = false) {
+  if (!audio || audio.state !== 'running') return;
+  for (const [i, frequency] of style.notes.entries()) {
+    const start = audio.currentTime + i * (strong ? 0.03 : 0.065);
+    const oscillator = audio.createOscillator();
+    const volume = audio.createGain();
+    oscillator.type = style.wave;
+    oscillator.frequency.setValueAtTime(frequency * (strong ? 1.12 : 0.85), start);
+    oscillator.frequency.exponentialRampToValueAtTime(frequency * (strong ? 0.74 : 1.22), start + 0.19);
+    volume.gain.setValueAtTime(0.001, start);
+    volume.gain.exponentialRampToValueAtTime(strong ? 0.068 : 0.044, start + 0.035);
+    volume.gain.exponentialRampToValueAtTime(0.001, start + 0.23);
+    oscillator.connect(volume).connect(audio.destination);
+    oscillator.start(start);
+    oscillator.stop(start + 0.24);
+  }
+}
+
+function hideSpecialIntro() {
+  game.removeAttribute('data-intro');
+  specialVeil.hidden = specialTitle.hidden = true;
+}
+
 function clearInput() {
   keys.clear();
   buttons.fill(false);
-  specialQueued = false;
   touchPad.clear();
 }
 
 function newRound(practice = false, character = DEFAULT_CHARACTER) {
   match?.free();
   match = newMatch(Math.random, { practice, character });
+  hideSpecialIntro();
   select('player-name').textContent = character.name;
   view.reset();
   look.yaw = look.pitch = 0;
@@ -171,8 +200,6 @@ function show(next) {
   overlay.dataset.screen = next;
   selection.hidden = next !== 'select';
   game.toggleAttribute('data-selecting', next === 'select');
-  controls.hud.hidden = next === 'title' || next === 'select' || match.practice;
-  practiceIndicator.hidden = next !== 'play' || !match.practice;
   practiceStart.hidden = next !== 'title';
   controls.reticle.hidden = next !== 'play';
   syncOrientation();
@@ -366,7 +393,7 @@ async function quitMatch() {
 }
 secondary.addEventListener('click', quitMatch);
 select('rotate-exit').addEventListener('click', quitMatch);
-touchSpecial.addEventListener('click', queueSpecial);
+touchSpecial.addEventListener('click', activateSpecial);
 document.addEventListener('pointerlockchange', () => {
   if (document.pointerLockElement === canvas) fallback = false;
   else if (screen === 'play' && !touchMode && !fallback && !starting) show('pause');
@@ -388,8 +415,9 @@ document.addEventListener('keydown', event => {
   }
   if (screen !== 'play' || !GAME_KEYS.has(event.code) || event.ctrlKey || event.metaKey) return;
   event.preventDefault();
+  if (match.specialIntro) return;
   if (event.code === 'Space') {
-    if (!event.repeat && canPlay() && !match.fillPracticeGauge()) queueSpecial();
+    if (!event.repeat && canPlay() && !match.fillPracticeGauge()) activateSpecial();
     return;
   }
   keys.add(event.code);
@@ -398,7 +426,7 @@ document.addEventListener('keyup', event => keys.delete(event.code));
 const buttonIndex = button => button === 0 ? 0 : button === 2 ? 1 : -1;
 canvas.addEventListener('mousedown', event => {
   const index = buttonIndex(event.button);
-  if (!touchMode && !event.sourceCapabilities?.firesTouchEvents && screen === 'play' && index >= 0) {
+  if (!touchMode && !event.sourceCapabilities?.firesTouchEvents && screen === 'play' && !match.specialIntro && index >= 0) {
     event.preventDefault();
     buttons[index] = true;
   }
@@ -414,8 +442,16 @@ document.addEventListener('mousemove', event => {
 });
 canvas.addEventListener('contextmenu', event => event.preventDefault());
 
-function queueSpecial() {
-  if (canPlay() && match.canActivateSpecial) specialQueued = true;
+function activateSpecial() {
+  if (!canPlay() || !match.beginSpecialIntro(look.yaw)) return;
+  clearInput();
+  touch.setLocked(true);
+  timeBank = 0;
+  const intro = match.specialIntro;
+  game.dataset.intro = intro.technique.id;
+  specialTitle.textContent = intro.technique.name;
+  syncControlVisibility();
+  renderTechniques();
 }
 
 function renderTechniques() {
@@ -460,8 +496,7 @@ function updateHud() {
 }
 
 function updateMatch() {
-  const input = { ...readControls(keys, buttons, look.yaw, look.pitch), special: specialQueued };
-  specialQueued = false;
+  const input = readControls(keys, buttons, look.yaw, look.pitch);
   if (touchMode) {
     const touched = touch.held();
     input.held = input.held.map((held, index) => held || touched[index]);
@@ -513,6 +548,27 @@ function render(now) {
     const motion = selectedCharacter && !reducedMotion.matches;
     const angle = Math.PI - 0.30 + (motion ? 0.70 * previewAge : 0);
     view.renderSelection(character, characterStage, angle);
+    requestAnimationFrame(render);
+    return;
+  }
+  const intro = match.specialIntro;
+  if (intro) {
+    const playing = screen === 'play' && !rotationBlocked;
+    const previous = intro.frame();
+    const frame = intro.advance(playing ? dt : 0);
+    if (previous.phase === 'enter' && frame.phase === 'show') introSound(intro);
+    if (previous.pose < 0.75 && frame.pose >= 0.75) introSound(intro, true);
+    specialTitle.hidden = !playing || frame.title < 0.01;
+    specialTitle.style.opacity = frame.title;
+    specialTitle.style.transform = reducedMotion.matches ? '' : `scale(${0.92 + frame.title * 0.08})`;
+    specialVeil.hidden = frame.veil < 0.01;
+    specialVeil.style.opacity = frame.veil * 0.97;
+    view.renderSpecial(match.fighters[0], intro, frame, reducedMotion.matches);
+    if (frame.complete && match.finishSpecialIntro()) {
+      hideSpecialIntro();
+      syncControlVisibility();
+      clearInput();
+    }
     requestAnimationFrame(render);
     return;
   }

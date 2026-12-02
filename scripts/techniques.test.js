@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { Vector3 } from 'three';
+import { Quaternion, Vector3 } from 'three';
 import { armTip, canAimFighter, fighterPosition, newMatch, preparePhysics, RING, shoulderPosition, STEP } from '../src/physics.js';
 import { createTechniqueGauge, GAUGE_MAX } from '../src/techniques.js';
 import { CHARACTERS } from '../src/characters.js';
@@ -21,6 +21,16 @@ function slide(fighter, x, z) {
 function fillGauge(match) {
   stepFor(match, 0.50);
   for (let i = 0; i < GAUGE_MAX; i++) match.techniques.chargeShield();
+}
+
+function finishIntro(match) {
+  match.specialIntro.advance(2);
+  assert.equal(match.finishSpecialIntro(), true);
+}
+
+function prepareSpecial(match, yaw = 0) {
+  assert.equal(match.beginSpecialIntro(yaw), true);
+  finishIntro(match);
 }
 
 test('every fighter charges only its own special and keeps it until spent', () => {
@@ -63,10 +73,12 @@ test('actual shields against the CPU fill the gauge and Space spends the selecte
     assert.equal(match.techniques.selected.id, 'impact');
     for (let frame = 0; frame < 120 && !match.canActivateSpecial; frame++) match.step(idle);
     assert.equal(match.canActivateSpecial, true);
-    const reports = match.step({ ...idle, special: true });
-    assert.ok(reports.some(report => report.type === 'special' && report.attack === 'impact' && report.phase === 'charge'));
+    assert.deepEqual(match.step({ ...idle, special: true }), []);
+    assert.equal(match.specialIntro.technique.id, 'impact');
     assert.equal(match.techniques.charge, 0);
     assert.equal(match.techniques.selected, null);
+    finishIntro(match);
+    assert.ok(match.step(idle).some(report => report.type === 'special' && report.attack === 'impact' && report.phase === 'strike'));
   } finally { match.free(); }
 });
 
@@ -129,13 +141,58 @@ test('practice-only fill enables the selected special and a new round resets it'
     assert.equal(practice.canActivateSpecial, true);
     assert.equal(practice.fighters[0].special, null);
     assert.equal(practice.fillPracticeGauge(), false);
-    const reports = practice.step({ ...idle, special: true }, false);
+    prepareSpecial(practice);
+    const reports = practice.step(idle, false);
     assert.ok(reports.some(report => report.type === 'special' && report.attack === 'teleport'));
     assert.equal(practice.techniques.charge, 0);
     assert.equal(fresh.techniques.charge, 0);
     assert.equal(fresh.techniques.selected, null);
   } finally { regular.free(); practice.free(); fresh.free(); }
 });
+
+for (const [character, action] of CHARACTERS.map((character, i) => [character, ['strike', 'rise', 'dash', 'warp', 'spin'][i]])) {
+  test(`${character.special.id} freezes both fighters through the camera return and starts on the next tick`, () => {
+    const match = newMatch(() => 0.25, { character });
+    try {
+      fillGauge(match);
+      const start = match.time;
+      const snapshot = () => match.fighters.map(fighter => ({
+        hp: fighter.hp, yaw: fighter.yaw, pose: fighter.body.rotation(), position: fighter.body.translation(),
+        fists: fighter.arms.map(arm => [arm.extension, armTip(arm).link.translation(), armTip(arm).collider.radius()]),
+      }));
+      const before = snapshot();
+      assert.equal(match.beginSpecialIntro(0), true);
+      const intro = match.specialIntro;
+      assert.equal(intro.technique, character.special);
+      assert.equal(match.techniques.charge, 0);
+      assert.equal(match.canActivateSpecial, false);
+      assert.equal(match.beginSpecialIntro(2), false);
+      assert.deepEqual([intro.frame().phase, intro.frame().mix, intro.frame().title], ['enter', 0, 0]);
+      const phases = new Set();
+      let named = false;
+      let returning = false;
+      for (let i = 0; i < 110 && !intro.frame().complete; i++) {
+        assert.equal(match.finishSpecialIntro(), false);
+        const frame = intro.advance(1 / 60);
+        phases.add(frame.phase);
+        named ||= frame.phase === 'show' && frame.title === 1 && frame.isolated;
+        returning ||= frame.phase === 'return' && frame.mix > 0 && frame.mix < 1;
+        assert.deepEqual(match.step({ ...idle, yaw: 2, pitch: -1, special: true, held: [true, true] }), []);
+        assert.equal(match.time, start);
+        assert.deepEqual(snapshot(), before);
+        assert.equal(match.fighters[0].special, null);
+      }
+      assert.deepEqual([...phases], ['enter', 'show', 'return']);
+      assert.ok(named && returning);
+      assert.equal(intro.frame().mix, 0);
+      assert.equal(match.finishSpecialIntro(), true);
+      assert.equal(match.time, start);
+      const reports = match.step(idle, false);
+      assert.equal(match.time, start + STEP);
+      assert.ok(reports.some(report => report.type === 'special' && report.phase === action && report.attack === character.special.id));
+    } finally { match.free(); }
+  });
+}
 
 test('ultra jump needs charge, spends it on takeoff, and lands with little sideways drift', () => {
   const match = newMatch(() => 0.16, { practice: true, character: CHARACTERS[1] });
@@ -157,10 +214,11 @@ test('ultra jump needs charge, spends it on takeoff, and lands with little sidew
     assert.equal(match.techniques.selected.id, 'ultra');
     stepFor(match, 1);
     const origin = fighterPosition(player);
+    prepareSpecial(match);
     let height = origin.y;
     const phases = [];
     for (let frame = 0; frame < 260; frame++) {
-      const reports = match.step({ ...idle, special: true }, false);
+      const reports = match.step(idle, false);
       assert.equal(match.techniques.charge, 0);
       for (const report of reports) if (report.type === 'special') phases.push(report.phase);
       const point = fighterPosition(player);
@@ -182,33 +240,45 @@ test('big impact tucks, strikes straight ahead, respects guarding and restores t
     try {
       slide(player, 0, -2.15);
       fillGauge(match);
+      if (target === 'open') {
+        const center = fighterPosition(cpu);
+        cpu.yaw = cpu.bodyYaw = 0;
+        cpu.body.setRotation(new Quaternion(), true);
+        for (const arm of cpu.arms) {
+          arm.aimYaw = 0;
+          for (const { link } of arm.links) {
+            const at = position(link.translation()).sub(center);
+            link.setTranslation(center.clone().add(new Vector3(-at.x, at.y, -at.z)), true);
+            link.setLinvel(new Vector3(), true);
+          }
+        }
+      }
       const start = fighterPosition(player);
       const opposite = fighterPosition(cpu);
       slide(cpu, start.x + (target === 'miss' ? 3.0 : 0.48) - opposite.x, start.z - 2.73 - opposite.z);
       const arm = player.arms[1];
       const glove = armTip(arm);
+      prepareSpecial(match);
       const phases = new Set();
       const hits = [];
       let guarded = false;
       let tuck = Infinity;
       let size = 1;
       for (let frame = 0; frame < 270; frame++) {
-        // The open target faces away, keeping its guarding arms behind its torso.
-        cpu.yaw = target === 'open' ? 0 : Math.PI;
-        const reports = match.step({ ...idle, special: true, held: [false, true] }, false);
+        const reports = match.step({ ...idle, held: [false, true] }, false);
         assert.ok(Math.abs(glove.collider.radius() - glove.radius * arm.fistScale) < 0.001);
         const phase = player.special?.phase;
         if (phase) phases.add(phase);
-        if (phase === 'charge') tuck = Math.min(tuck, position(glove.link.translation()).distanceTo(shoulderPosition(player, arm)));
-        if (phase === 'charge' || phase === 'reset') assert.equal(arm.extension, 0);
+        if (frame === 0) tuck = position(glove.link.translation()).distanceTo(shoulderPosition(player, arm));
+        if (phase === 'reset') assert.equal(arm.extension, 0);
         size = Math.max(size, arm.fistScale);
         hits.push(...reports.filter(report => report.type === 'hit' && report.attack === 'impact'));
         guarded ||= reports.some(report => report.type === 'guard' && report.defender === 1);
         if (frame > 0 && !phase) break;
       }
-      assert.deepEqual([...phases], ['charge', 'strike', 'return', 'reset']);
-      assert.ok(tuck < 0.63 && size > 2.1, `${target}: tuck ${tuck}; size ${size}`);
-      assert.equal(hits.length, target === 'open' ? 1 : 0, target);
+      assert.deepEqual([...phases], ['strike', 'return', 'reset']);
+      assert.ok(tuck < 0.65 && size > 1.7, `${target}: tuck ${tuck}; size ${size}`);
+      assert.equal(hits.length, target === 'open' ? 1 : 0, `${target}: guarded=${guarded}, hp=${cpu.hp}`);
       if (target === 'guard') assert.ok(guarded);
       assert.equal(player.special, null);
       assert.equal(arm.fistScale, 1);
@@ -228,11 +298,12 @@ test('a tackle charges, hits a guarding arm once, and resumes normal movement', 
     const at = fighterPosition(player);
     const opponent = fighterPosition(cpu);
     slide(cpu, at.x - opponent.x, at.z - 2.72 - opponent.z);
+    prepareSpecial(match);
     const phases = new Set();
     const hits = [];
     let forward = 0;
     for (let frame = 0; frame < 180; frame++) {
-      const reports = match.step({ ...idle, special: true,
+      const reports = match.step({ ...idle,
         yaw: frame === 0 ? 0 : Math.PI / 2, held: [true, true] }, false);
       for (const report of reports) if (report.type === 'special') phases.add(report.phase);
       if (player.special?.phase === 'dash') {
@@ -245,7 +316,7 @@ test('a tackle charges, hits a guarding arm once, and resumes normal movement', 
       hits.push(...reports.filter(report => report.type === 'hit' && report.attack === 'tackle'));
       if (frame > 0 && !player.special) break;
     }
-    assert.deepEqual([...phases], ['charge', 'dash', 'recover']);
+    assert.deepEqual([...phases], ['dash', 'recover']);
     assert.equal(hits.length, 1);
     assert.ok(hits[0].guardContact && hits[0].piercesGuard);
     assert.equal(cpu.hp, 100 - hits[0].damage);
@@ -267,8 +338,9 @@ test('big impact cannot keep the right arm locked against a corner', () => {
     const before = fighterPosition(player);
     slide(player, RING - 0.62 - before.x, -RING + 0.62 - before.z);
     stepFor(match, 0.34, { ...input, held: idle.held });
-    const result = match.step({ ...input, special: true }, false);
-    assert.ok(result.some(report => report.type === 'special' && report.phase === 'charge'));
+    prepareSpecial(match, input.yaw);
+    const result = match.step(input, false);
+    assert.ok(result.some(report => report.type === 'special' && report.phase === 'strike'));
     for (let frame = 0; frame < 300 && player.special; frame++) match.step(input, false);
     assert.equal(player.special, null);
     const fist = armTip(player.arms[1]).link.translation();
@@ -283,7 +355,8 @@ test('high jump responds to airborne input at a limited speed and lands', () => 
   const [player] = match.fighters;
   try {
     fillGauge(match);
-    match.step({ ...idle, special: true }, false);
+    prepareSpecial(match);
+    match.step(idle, false);
     let topSpeed = 0;
     const origin = fighterPosition(player);
     for (let frame = 0; frame < 240 && player.special; frame++) {
@@ -305,11 +378,12 @@ test('teleport avoids a blocked wall landing, turns inward and restores arm cont
     fillGauge(match);
     const targetWall = -(RING - 0.82);
     slide(cpu, 0, targetWall - fighterPosition(cpu).z);
+    prepareSpecial(match);
     const reports = [];
     for (let frame = 0; frame < 70; frame++) {
-      reports.push(...match.step({ ...idle, special: frame === 0 }, false));
+      reports.push(...match.step(idle, false));
     }
-    assert.deepEqual(reports.filter(r => r.type === 'special').map(r => r.phase), ['charge', 'warp']);
+    assert.deepEqual(reports.filter(r => r.type === 'special').map(r => r.phase), ['warp']);
     const facing = reports.find(r => r.type === 'reorient');
     assert.ok(Math.abs(facing.yaw) > 3.13);
     const landing = reports.find(r => r.phase === 'warp').point;
@@ -330,18 +404,19 @@ test('neo kururin makes one turn and hits a guarding opponent through the real g
     const origin = fighterPosition(player);
     const opponent = fighterPosition(cpu);
     slide(cpu, origin.x - opponent.x, origin.z - 2.00 - opponent.z);
+    prepareSpecial(match);
     const turn = [];
     const reports = [];
     const eligibility = [];
     for (let frame = 0; frame < 155; frame++) {
-      reports.push(...match.step({ ...idle, special: frame === 0, yaw: frame ? 1 : 0, held: [true, true] }, false));
+      reports.push(...match.step({ ...idle, yaw: frame ? 1 : 0, held: [true, true] }, false));
       if (player.special?.phase === 'spin') {
         turn.push(player.body.rotation().w);
         eligibility.push(canAimFighter(player));
       }
       if (frame > 0 && !player.special) break;
     }
-    assert.deepEqual(reports.filter(r => r.type === 'special').map(r => r.phase), ['charge', 'spin', 'recover']);
+    assert.deepEqual(reports.filter(r => r.type === 'special').map(r => r.phase), ['spin', 'recover']);
     assert.ok(Math.abs(turn[0] - 1) < 0.08 && Math.abs(turn.at(-1) + 1) < 0.08);
     assert.ok(eligibility.length > 20 && eligibility.every(allowed => !allowed));
     const hits = reports.filter(r => r.attack === 'spin' && r.type === 'hit');

@@ -205,6 +205,8 @@ export function pineapple(scene, id) {
   scene.add(root);
   mesh(fruit, rindShapes[id], rind, [0, 0, 0], [1, 1, 1]);
 
+  const eyes = [];
+  const brows = [];
   for (const side of [-1, 1]) {
     const eye = faceSocket(fruit, side * 0.181, 1.535, -side * 0.27);
     if (id === 3) {
@@ -214,12 +216,14 @@ export function pineapple(scene, id) {
       mesh(frame, glint, shadesGlint, [-0.024, 0.02, -0.068], [1, 1, 1]).rotation.z = 0.46;
       continue;
     }
+    eyes.push(eye);
     ball(eye, line, [0, 0, 0.002], [0.140, 0.183, 0.087]);
     ball(eye, white, [0, 0.003, -0.043], [0.117, 0.153, 0.075]);
     ball(eye, line, [-side * 0.006, -0.010, -0.107], [0.059, 0.092, 0.036]);
     ball(eye, white, [-0.022 - side * 0.006, 0.018, -0.135], [0.021, 0.027, 0.011]);
     ball(eye, white, [0.018 - side * 0.006, -0.031, -0.137], [0.008, 0.010, 0.006]);
     const brow = faceSocket(fruit, side * 0.187, 1.734, -side * 0.27);
+    brows.push(brow);
     ball(brow, line, [0, 0, -0.037], [0.130, 0.038, 0.065]).rotation.z = side * 0.22;
     const cheek = faceSocket(fruit, side * 0.28, 1.32, -side * 0.40);
     ball(cheek, palette.cuff, [0, 0, -0.005], [0.070, 0.027, 0.022]);
@@ -246,7 +250,7 @@ export function pineapple(scene, id) {
     poseLeg(leg, fruit, 0);
     return leg;
   });
-  return { root, fruit, crown, legs, aura: makeAura(fruit, id) };
+  return { root, fruit, crown, legs, eyes, brows, aura: makeAura(fruit, id) };
 }
 
 const TUBE_ROWS = 27;

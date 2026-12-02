@@ -2,6 +2,7 @@ import R from '@dimforge/rapier3d-compat';
 import { Euler, Quaternion, Vector3 } from 'three';
 import { createTechniqueGauge } from './techniques.js';
 import { CPU_CHARACTER, DEFAULT_CHARACTER } from './characters.js';
+import { createSpecialIntro } from './special-intro.js';
 
 export const STEP = 1 / 120;
 export const RING = 5.7;
@@ -470,6 +471,8 @@ export function newMatch(random = Math.random, { practice = false, character = D
   const ai = { start: 0, attack: 0, recover: 0.55, guard: 0, side: 0, error: 0, height: 0, move: 0, stroke: null, walkingSide: 0 };
   let time = 0;
   let winner = null;
+  let specialIntro = null;
+  let preparedSpecial = null;
   let nextAttackId = 0;
   const hitPairs = [];
   const reports = [];
@@ -494,14 +497,12 @@ export function newMatch(random = Math.random, { practice = false, character = D
 
   function canActivateSpecial(fighter) {
     const selected = techniques.selected;
-    return winner === null && fighter.phase === 'ready' && !fighter.special && Boolean(selected)
+    return winner === null && fighter.phase === 'ready' && !fighter.special && !specialIntro && !preparedSpecial && Boolean(selected)
       && (!selected.grounded || fighter.grounded);
   }
 
-  function startSpecial(fighter) {
-    if (!canActivateSpecial(fighter)) return;
-    const { id, name } = techniques.spend();
-    const yaw = fighter.yaw;
+  function startSpecial(fighter, technique, yaw) {
+    const { id, name } = technique;
     const direction = v(0, 0, -1).applyQuaternion(yawRotation(yaw));
     fighter.special = { id, name, yaw, direction, nextTrail: 0, hit: false, attackId: ++nextAttackId };
     for (const arm of fighter.arms) {
@@ -511,12 +512,20 @@ export function newMatch(random = Math.random, { practice = false, character = D
     if (id === 'ultra') {
       launchUltra(fighter, time);
       specialPhase(fighter, 'rise');
+    } else if (id === 'impact') {
+      const arm = fighter.arms[1];
+      armTip(arm).collider.setCollisionGroups(arm.fistGroup & ~BODY_BIT[fighter.id]);
+      // Hand the prepared pose off to the spring-driven strike after the camera returns.
+      const shoulder = shoulderPosition(fighter, arm);
+      const hand = v(0.08, -0.37, 0.08).applyQuaternion(yawRotation(yaw));
+      arm.links.forEach(({ link, radius }, i) => {
+        link.setTranslation(insideRing(shoulder.clone().addScaledVector(hand, (i + 1) / SEGMENTS), radius), true);
+        link.setLinvel(fighter.body.linvel(), true);
+      });
+      specialPhase(fighter, 'strike');
     } else {
-      if (id === 'impact') {
-        const arm = fighter.arms[1];
-        armTip(arm).collider.setCollisionGroups(arm.fistGroup & ~BODY_BIT[fighter.id]);
-      }
-      specialPhase(fighter, 'charge');
+      if (id === 'teleport') teleport(fighter, fighter.special, fighters[1]);
+      else specialPhase(fighter, id === 'tackle' ? 'dash' : 'spin');
     }
   }
 
@@ -525,8 +534,7 @@ export function newMatch(random = Math.random, { practice = false, character = D
     const hand = v(0.08, -0.37, 0.08);
     const ready = fighter.phase === 'ready';
     const age = time - move.since;
-    if (move.phase === 'charge' && age >= 0.29) specialPhase(fighter, 'strike');
-    else if (move.phase === 'strike' && age >= 0.30) specialPhase(fighter, 'return');
+    if (move.phase === 'strike' && age >= 0.30) specialPhase(fighter, 'return');
     else if (move.phase === 'return' && age >= 0.23) {
       const shoulder = shoulderPosition(fighter, arm);
       const tucked = hand.clone().applyQuaternion(yawRotation(move.yaw)).add(shoulder);
@@ -565,7 +573,7 @@ export function newMatch(random = Math.random, { practice = false, character = D
     if (phase === 'return') {
       scaleFist(arm, 1 + (move.returnScale - 1) * (1 - clamp(progress / 0.20, 0, 1)));
     } else {
-      scaleFist(arm, strike ? 2.38 : 1 + 1.38 * clamp((progress - 0.15) / 0.14, 0, 1));
+      scaleFist(arm, 2.38);
       move.returnScale = arm.fistScale;
     }
     steerArm(fighter, arm, strike && ready, { yaw: move.yaw, loose: !ready,
@@ -622,12 +630,12 @@ export function newMatch(random = Math.random, { practice = false, character = D
     reports.push({ type: 'reorient', yaw });
   }
 
-  function driveSpecial(fighter, input, cpu) {
+  function driveSpecial(fighter, input) {
     const move = fighter.special;
     if (!move) return;
     if (fighter.phase !== 'ready' || winner !== null) {
       if (move.id === 'impact') {
-        if (move.phase === 'charge' || move.phase === 'strike') specialPhase(fighter, 'return');
+        if (move.phase === 'strike') specialPhase(fighter, 'return');
         driveImpact(fighter, move);
       } else {
         if (move.id === 'tackle' && move.phase === 'dash' && fighter.phase === 'ready') brakeTackle(fighter, move.direction, 0.8);
@@ -647,10 +655,8 @@ export function newMatch(random = Math.random, { practice = false, character = D
         fighter.body.applyImpulse(correction.multiplyScalar(fighter.body.mass()), true);
       }
     } else if (move.id === 'teleport') {
-      if (move.phase === 'charge' && age >= 0.16) teleport(fighter, move, cpu);
-      else if (move.phase === 'warp' && age >= 0.22) fighter.special = null;
+      if (age >= 0.22) fighter.special = null;
     } else if (move.id === 'spin') {
-      if (move.phase === 'charge' && age >= 0.17) specialPhase(fighter, 'spin');
       if (move.phase === 'spin') {
         const progress = clamp((time - move.since) / 0.56, 0, 1);
         const yaw = move.yaw + progress * Math.PI * 2;
@@ -664,11 +670,7 @@ export function newMatch(random = Math.random, { practice = false, character = D
         if (progress === 1) specialPhase(fighter, 'recover');
       } else if (move.phase === 'recover' && age >= 0.30) fighter.special = null;
     } else if (move.id === 'tackle') {
-      if (move.phase === 'charge') {
-        const planar = from(fighter.body.linvel()).setY(0);
-        fighter.body.applyImpulse(planar.multiplyScalar(-STEP * 20 * fighter.body.mass()), true);
-        if (age >= 0.28) specialPhase(fighter, 'dash');
-      } else if (move.phase === 'dash' && age >= 0.33) {
+      if (move.phase === 'dash' && age >= 0.33) {
         brakeTackle(fighter, move.direction, 0.78);
         specialPhase(fighter, 'recover');
       } else if (move.phase === 'recover' && age >= 0.24) {
@@ -876,11 +878,23 @@ export function newMatch(random = Math.random, { practice = false, character = D
     }
   }
 
+  function beginSpecialIntro(yaw) {
+    if (!canActivateSpecial(fighters[0])) return false;
+    specialIntro = createSpecialIntro(techniques.spend(), yaw);
+    return true;
+  }
+
   function step(input, cpuActive = true) {
+    if (specialIntro || (!preparedSpecial && input.special && beginSpecialIntro(input.yaw))) return [];
     time += STEP;
     hitPairs.length = 0;
     reports.length = 0;
     const [player, cpu] = fighters;
+    if (preparedSpecial) {
+      const { technique, yaw } = preparedSpecial;
+      preparedSpecial = null;
+      startSpecial(player, technique, yaw);
+    }
     for (const fighter of fighters) {
       if (fighter.phase !== 'ready') {
         driveRecoveringBody(fighter, time);
@@ -904,7 +918,6 @@ export function newMatch(random = Math.random, { practice = false, character = D
           player.pitch = input.pitch;
         }
         if (player.phase === 'ready') {
-          if (input.special) startSpecial(player);
           if (player.special?.phase !== 'spin') stance(player, player.special?.yaw ?? player.yaw);
         }
       }
@@ -916,7 +929,7 @@ export function newMatch(random = Math.random, { practice = false, character = D
           time, free && player.phase === 'ready');
       });
     }
-    driveSpecial(player, input, cpu);
+    driveSpecial(player, input);
     if (cpu) {
       if (cpu.phase !== 'ready') {
         ai.attack = 0;
@@ -1061,6 +1074,14 @@ export function newMatch(random = Math.random, { practice = false, character = D
 
   return {
     practice, fighters, step, techniques, get canActivateSpecial() { return canActivateSpecial(fighters[0]); },
+    get specialIntro() { return specialIntro; },
+    beginSpecialIntro,
+    finishSpecialIntro() {
+      if (!specialIntro?.frame().complete) return false;
+      preparedSpecial = specialIntro;
+      specialIntro = null;
+      return true;
+    },
     fillPracticeGauge() { return practice && winner === null && techniques.fill(); },
     get winner() { return winner; }, get time() { return time; },
     free() { events.free(); world.free(); },

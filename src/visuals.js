@@ -4,6 +4,7 @@ import { BODY_Y, fighterPosition, fighterRotation, RING } from './physics.js';
 import { createCombatCamera, SCENE_FOV, updateViewFov } from './camera.js';
 import { CPU_CHARACTER, DEFAULT_CHARACTER } from './characters.js';
 import { armMesh, pineapple, poseLeg, updateAura, updateTube } from './fighter-model.js';
+import { createSpecialView } from './special-view.js';
 
 const color = (value, options = {}) => new T.MeshStandardMaterial({ color: value, roughness: 0.78, ...options });
 const vec = (x = 0, y = 0, z = 0) => new T.Vector3(x, y, z);
@@ -169,6 +170,7 @@ export function createView(canvas) {
   stadium(scene);
   const camera = new T.PerspectiveCamera(SCENE_FOV, 1, 0.045, 65);
   const combatCamera = createCombatCamera();
+  const specialView = createSpecialView();
   const makeModel = ({ palette, stats }) => {
     const model = pineapple(scene, palette);
     if (model.aura) scene.add(model.aura.root);
@@ -309,9 +311,7 @@ export function createView(canvas) {
       if (weakKo) fruit.rotation.z += fighter.id === 0 ? -0.68 : 0.68;
       fruit.position.y = -BODY_Y * height - (weakKo ? 0.12 : 0);
       const leafSway = fighter.leaves;
-      if (fighter.special?.id === 'tackle') {
-        fruit.rotation.x += fighter.special.phase === 'dash' ? -0.32 : fighter.special.phase === 'charge' ? 0.10 : 0;
-      }
+      if (fighter.special?.phase === 'dash') fruit.rotation.x -= 0.32;
       crown.rotation.z = leafSway.z + pulse * 0.31 + Math.sin(match.time * 2.3) * 0.025;
       crown.rotation.x = leafSway.x - pulse * 0.28;
       if (aura) {
@@ -358,8 +358,10 @@ export function createView(canvas) {
     return blend;
   }
   return {
+    renderSpecial(fighter, intro, frame, reduced) { specialView.draw(renderer, camera, scene, fighter, intro, frame, reduced); },
     render, renderSelection, portrait, burst: effects.burst, reset() {
       combatCamera.reset();
+      specialView.reset();
       effects.reset();
       for (const model of [...playerModels.values(), models[1]]) {
         for (const arm of model.arms) arm.wristReady = false;

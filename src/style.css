@@ -20,6 +20,33 @@ body { margin: 0; overflow: hidden; }
 .vignette { pointer-events: none; box-shadow: inset 0 0 10vw #21163475; }
 #flash { pointer-events: none; opacity: 0; background: radial-gradient(ellipse, transparent 38%, #ff5c83a0); }
 #game[data-special=teleport] #flash { background: radial-gradient(ellipse, #8a48b255, #1e0e35f2 90%); }
+#game[data-intro] :is(.vignette,#flash,#callout) { visibility: hidden; }
+#game[data-intro=impact] { --intro-bright: #ffcf69; --intro-edge: #57233a; --intro-rule: skewX(-12deg); }
+#game[data-intro=ultra] { --intro-bright: #aaffed; --intro-edge: #164867; --intro-rule: scaleY(.6); }
+#game[data-intro=tackle] { --intro-bright: #ffc0a7; --intro-edge: #702a28; --intro-rule: skewX(-24deg); }
+#game[data-intro=teleport] { --intro-bright: #dcbdff; --intro-edge: #392357; --intro-rule: scaleY(.35); }
+#game[data-intro=spin] { --intro-bright: #fff0b0; --intro-edge: #59447a; --intro-rule: scaleY(.65); }
+#special-veil {
+  position: absolute; inset: 0; z-index: 1; pointer-events: none;
+  background: var(--intro-edge, #231633);
+}
+#special-title {
+  position: absolute; z-index: 2; inset: max(11px, env(safe-area-inset-top))
+    max(11px, env(safe-area-inset-right)) auto max(11px, env(safe-area-inset-left));
+  margin: 0; display: grid; justify-items: center; gap: .12em;
+  color: var(--intro-bright); font-size: clamp(19px, min(8.1vw, 10.2dvh), 96px);
+  font-weight: 950; letter-spacing: .055em; line-height: 1.17; text-align: center;
+  paint-order: stroke fill; -webkit-text-stroke: .095em var(--intro-edge);
+  text-shadow: 0 .06em 0 var(--intro-edge), 0 .14em .24em #180e29b0;
+  pointer-events: none;
+}
+#special-title::after {
+  content: ''; width: min(46vw, 7em); height: .10em; background: var(--intro-bright);
+  transform: var(--intro-rule); box-shadow: 0 .05em var(--intro-edge);
+}
+#game[data-intro=impact] #special-title { font-style: italic; }
+#game[data-intro=teleport] #special-title { letter-spacing: .16em; }
+#game[data-intro=spin] #special-title { font-family: 'Yu Mincho', 'Hiragino Mincho ProN', serif; }
 #hud {
   position: absolute; inset: clamp(14px, 3vh, 32px) clamp(18px, 5vw, 88px) auto;
   display: grid; grid-template-columns: 1fr auto 1fr; align-items: start;

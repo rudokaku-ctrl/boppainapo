@@ -63,16 +63,17 @@ export function createCombatCamera() {
   function update(camera, player, cpu, input, dt, time, shake) {
     const playerPosition = fighterPosition(player);
     const cpuPosition = cpu ? fighterPosition(cpu) : playerPosition;
-    const down = player.phase !== 'ready';
-    if (down && !offset) {
+    const knockback = player.knockback;
+    const chasing = player.phase === 'launch' && knockback?.large;
+    if (chasing && !offset) {
       offset = pickOffset(playerPosition, cpuPosition, input.yaw);
       chase.copy(keepInside(playerPosition.clone().add(offset)));
       focus.copy(chaseTarget(playerPosition, cpuPosition));
     }
-    progress = down ? Math.min(1, progress + dt / 0.22) : Math.max(0, progress - dt / 0.36);
+    progress = chasing ? Math.min(1, progress + dt / 0.22) : Math.max(0, progress - dt / 0.36);
     const blend = progress * progress * (3 - 2 * progress);
     updateViewFov(camera, 1 - blend);
-    const bump = shake * (1 - blend) * 0.043;
+    const bump = knockback?.large === false ? 0 : shake * (1 - blend) * 0.043;
     camera.position.copy(playerPosition);
     camera.position.x += Math.sin(time * 88) * bump;
     camera.position.y += 1.045 + Math.cos(time * 71) * bump;
@@ -82,7 +83,13 @@ export function createCombatCamera() {
       Math.sin(time * 91) * bump, 'YXZ'));
     camera.quaternion.copy(firstRotation);
     if (blend > 0) {
-      const desired = keepInside(playerPosition.clone().add(offset));
+      const desired = playerPosition.clone().add(offset);
+      if (knockback) {
+        const travel = playerPosition.distanceTo(knockback.origin);
+        const margin = Math.min(0.9, travel * 0.27);
+        desired.addScaledVector(offset, margin / 4.1);
+      }
+      keepInside(desired);
       // Keep some camera distance after a wall rebound, even if the chase reaches the boundary.
       if (Math.hypot(desired.x - playerPosition.x, desired.z - playerPosition.z) < 1.45) {
         desired.x += Math.sign(-playerPosition.x || 1) * 1.65;
@@ -94,7 +101,7 @@ export function createCombatCamera() {
       chaseRotation.setFromRotationMatrix(aim.lookAt(chase, focus, UP));
       camera.position.lerp(chase, blend);
       camera.quaternion.slerp(chaseRotation, blend);
-    } else if (!down) {
+    } else if (!chasing) {
       offset = undefined;
     }
     return blend;

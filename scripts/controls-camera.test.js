@@ -59,6 +59,7 @@ test('a corner knockback tracks without spinning and blends back to the original
   assert.equal(camera.fov, 74);
   assert.ok(camera.projectionMatrix.elements[5] < sceneProjection);
   player.phase = 'launch';
+  player.knockback = { origin: fighterPosition(player), large: true };
   const firstBlend = frame();
   assert.ok(firstBlend > 0 && firstBlend < 0.07);
   assert.ok(camera.fov > 63 && camera.fov < 74);
@@ -72,7 +73,7 @@ test('a corner knockback tracks without spinning and blends back to the original
     assert.ok(Math.abs(center.x) < 1 && Math.abs(center.y) < 1 && center.z < 1);
   }
   player.phase = 'recover';
-  assert.equal(frame(), 1);
+  assert.ok(frame() < 1);
   player.phase = 'ready';
   assert.ok(frame() < 1);
   for (let i = 0; i < 48; i++) frame();
@@ -83,15 +84,25 @@ test('a corner knockback tracks without spinning and blends back to the original
   assert.ok(camera.quaternion.angleTo(firstPerson) < 0.001);
 });
 
-test('the camera returns from a fall in a ring without an opponent', () => {
+test('a small knockback or an ordinary fall keeps the first-person framing until the threshold is crossed', () => {
   const playCamera = createCombatCamera();
   const camera = new PerspectiveCamera(63, 1.5, 0.045, 65);
-  const player = { phase: 'recover', body: { translation: () => ({ x: 0, y: 0.8, z: 0 }) } };
-  const frame = () => playCamera.update(camera, player, undefined, { yaw: 0, pitch: 0 }, STEP, 0, 0);
+  const position = new Vector3(0, 0.8, 0);
+  const player = { phase: 'recover', body: { translation: () => position } };
+  const frame = (shake = 0) => playCamera.update(camera, player, undefined, { yaw: 0, pitch: 0 }, STEP, 0, shake);
+  assert.equal(frame(), 0);
+  player.phase = 'launch';
+  player.knockback = { origin: position.clone(), large: false };
+  position.set(0.25, 1.1, 0.3);
+  assert.equal(frame(1), 0);
+  assert.equal(camera.fov, 74);
+  assert.ok(camera.position.distanceTo(new Vector3(0.25, 2.145, 0.3)) < 0.001);
+  player.knockback.large = true;
+  assert.ok(frame() > 0);
   for (let i = 0; i < 35; i++) frame();
   assert.equal(frame(), 1);
-  assert.ok(camera.position.y > 2 && camera.position.toArray().every(Number.isFinite));
-  player.phase = 'ready';
+  player.phase = 'recover';
+  position.set(0, 0.8, 0);
   for (let i = 0; i < 48; i++) frame();
   assert.equal(frame(), 0);
   assert.ok(camera.position.distanceTo(new Vector3(0, 1.845, 0)) < 0.001);

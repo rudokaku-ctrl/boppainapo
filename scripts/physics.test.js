@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Vector3 } from 'three';
-import { armTip, fighterPosition, newMatch, preparePhysics, RING, shoulderPosition, STEP } from '../src/physics.js';
+import { armTip, canControlFighter, fighterPosition, newMatch, preparePhysics, RING, shoulderPosition, STEP } from '../src/physics.js';
 
 await preparePhysics();
 
@@ -84,7 +84,7 @@ test('extended arms meet the ring wall while links stay attached during quick tu
 });
 
 test('a light player hit stays in first person and a hard hit can rebound off the wall', () => {
-  for (const [speed, guarded] of [[4, false], [14, true], [14, false]]) {
+  for (const [speed, guarded] of [[4, false], [14, true], [8, false], [14, false]]) {
     const match = newMatch(seeded());
     const [player, cpu] = match.fighters;
     const state = input();
@@ -115,12 +115,26 @@ test('a light player hit stays in first person and a hard hit can rebound off th
       assert.equal(Boolean(hit.blocked), guarded);
       assert.equal(match.techniques.charge, guarded ? 1 : 0);
       assert.equal(hit.launched, speed > 4 && !guarded);
+      assert.equal(hit.largeKnockback, speed === 14 && !guarded);
+      assert.equal(canControlFighter(player), !hit.largeKnockback);
       if (!hit.launched) {
         assert.equal(player.phase, 'ready');
         assert.ok(player.body.linvel().z > 0);
         continue;
       }
       assert.ok(player.body.linvel().z > 5 && player.body.linvel().y > 2);
+      if (!hit.largeKnockback) {
+        match.step({ ...state, yaw: 0.3, held: [true, false] }, false);
+        assert.equal(player.phase, 'launch');
+        assert.equal(player.yaw, 0.3);
+        assert.ok(player.arms[0].extension > 0);
+        for (let i = 0; i < 75 && player.phase !== 'ready'; i++) {
+          match.step(state, false);
+          assert.equal(canControlFighter(player), true);
+        }
+        assert.equal(player.phase, 'ready');
+        continue;
+      }
       const phases = new Set();
       let rebounded = false;
       let wallImpact;
@@ -143,6 +157,34 @@ test('a light player hit stays in first person and a hard hit can rebound off th
       assert.ok(flight);
       assert.ok(player.wallHits <= 3);
       assert.deepEqual([...phases], ['launch', 'recover', 'ready']);
+    } finally {
+      match.free();
+    }
+  }
+});
+
+test('slower knockback can cross the camera threshold by travel or height during flight', () => {
+  for (const [short, long] of [
+    [new Vector3(1.9, 0, 0), new Vector3(2.1, 0, 0)],
+    [new Vector3(0, 0.8, 0), new Vector3(0, 1.03, 0)],
+  ]) {
+    const match = newMatch(seeded(), { practice: true });
+    const [player] = match.fighters;
+    const origin = fighterPosition(player);
+    const bodies = [player.body, ...player.arms.flatMap(arm => arm.links.map(part => part.link))];
+    const positions = bodies.map(pos);
+    try {
+      player.phase = 'launch';
+      player.knockback = { origin, large: false };
+      for (const [offset, large] of [[short, false], [long, true], [short, true]]) {
+        bodies.forEach((body, i) => {
+          body.setTranslation(positions[i].clone().add(offset), true);
+          body.setLinvel({ x: 0, y: 0, z: 0 }, true);
+        });
+        match.step(input(), false);
+        assert.equal(player.knockback.large, large);
+        assert.equal(canControlFighter(player), !large);
+      }
     } finally {
       match.free();
     }

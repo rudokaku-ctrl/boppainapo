@@ -1,4 +1,4 @@
-import { newMatch, preparePhysics, STEP } from './physics.js';
+import { canControlFighter, newMatch, preparePhysics, STEP } from './physics.js';
 import { createView } from './visuals.js';
 import { clampViewPitch, GAME_KEYS, readControls } from './input.js';
 import { bindTouchPad, createTouchInput, isTouchPointer } from './touch.js';
@@ -84,7 +84,7 @@ function setTouchMode(value) {
 }
 
 function canPlay() {
-  return screen === 'play' && !rotationBlocked && match.winner === null && match.fighters[0].phase === 'ready';
+  return screen === 'play' && !rotationBlocked && match.winner === null && canControlFighter(match.fighters[0]);
 }
 
 function syncOrientation() {
@@ -464,11 +464,14 @@ function updateMatch() {
     }
     if (report.type === 'wall') {
       sound('hit', report.strength);
-      shake = Math.max(shake, report.strength * 0.64);
+      if (report.largeKnockback) shake = Math.max(shake, report.strength * 0.64);
     }
     if (report.type !== 'hit' && report.type !== 'guard') continue;
     sound(report.type, report.strength);
-    shake = Math.max(shake, report.strength * (report.defender === 0 ? 1 : 0.48));
+    if (report.defender === 0 && report.type === 'hit' && !report.largeKnockback) shake = 0;
+    else if (report.type === 'guard' || report.largeKnockback) {
+      shake = Math.max(shake, report.strength * (report.defender === 0 ? 1 : 0.48));
+    }
     if (report.type === 'hit' && report.defender === 0) flash = Math.max(flash, 0.37 + report.strength * 0.42);
     const guard = report.type === 'guard' || report.blocked;
     callout.classList.toggle('small', guard);

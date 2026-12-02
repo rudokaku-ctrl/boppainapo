@@ -2,6 +2,7 @@ import { createEffects } from './effects.js';
 import * as T from 'three';
 import { BODY_Y, fighterPosition, fighterRotation, RING, shoulderPosition } from './physics.js';
 import { createCombatCamera, SCENE_FOV, updateViewFov } from './camera.js';
+import { DEFAULT_CHARACTER } from './characters.js';
 
 const color = (value, options = {}) => new T.MeshStandardMaterial({ color: value, roughness: 0.78, ...options });
 const vec = (x = 0, y = 0, z = 0) => new T.Vector3(x, y, z);
@@ -85,9 +86,7 @@ function bannerTexture() {
   return tex;
 }
 
-function stadium(scene) {
-  scene.background = new T.Color(0xb9a3d4);
-  scene.fog = new T.Fog(0xa991c7, 12, 40);
+function lightFighters(scene) {
   scene.add(new T.HemisphereLight(0xfff4da, 0x7d5bb3, 2.28));
   const key = new T.DirectionalLight(0xfff1c7, 2.1);
   key.position.set(-4, 7, 4);
@@ -95,6 +94,12 @@ function stadium(scene) {
   const rim = new T.DirectionalLight(0xc4d4ff, 1.45);
   rim.position.set(4, 5, -5);
   scene.add(rim);
+}
+
+function stadium(scene) {
+  scene.background = new T.Color(0xb9a3d4);
+  scene.fog = new T.Fog(0xa991c7, 12, 40);
+  lightFighters(scene);
 
   const plaid = color(0xffffff, { map: paintedFloor() });
   const dark = color(0x35224c);
@@ -312,7 +317,7 @@ function shadowMesh(scene) {
 }
 
 export function createView(canvas) {
-  const renderer = new T.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+  const renderer = new T.WebGLRenderer({ canvas, alpha: true, antialias: true, powerPreference: 'high-performance' });
   const mobileDisplay = window.matchMedia('(pointer: coarse)');
   renderer.outputColorSpace = T.SRGBColorSpace;
   renderer.toneMapping = T.ACESFilmicToneMapping;
@@ -320,9 +325,24 @@ export function createView(canvas) {
   stadium(scene);
   const camera = new T.PerspectiveCamera(SCENE_FOV, 1, 0.045, 65);
   const combatCamera = createCombatCamera();
-  const models = [0, 1].map(id => ({
-    ...pineapple(scene, id), arms: [armMesh(scene, id), armMesh(scene, id)], shadow: shadowMesh(scene),
-  }));
+  const makeModel = palette => ({
+    ...pineapple(scene, palette), arms: [armMesh(scene, palette), armMesh(scene, palette)], shadow: shadowMesh(scene),
+  });
+  const playerModels = new Map();
+  function getPlayerModel(character) {
+    if (!playerModels.has(character.id)) playerModels.set(character.id, makeModel(character.palette));
+    return playerModels.get(character.id);
+  }
+  const models = [getPlayerModel(DEFAULT_CHARACTER), makeModel(1)];
+  const previewScene = new T.Scene();
+  lightFighters(previewScene);
+  const previewCamera = new T.OrthographicCamera(-1, 1, 1, -1, 0.1, 40);
+  const pedestal = mesh(previewScene, new T.CylinderGeometry(1.13, 1.24, 0.14, 48),
+    color(0xd79629), [0, -0.07, 0], [1, 1, 1]);
+  const pedestalRim = mesh(previewScene, new T.CylinderGeometry(1.09, 1.12, 0.024, 48),
+    color(0xffda5c), [0, 0.002, 0], [1, 1, 1]);
+  const previewShadow = shadowMesh(previewScene);
+  const previews = new Map();
   const effects = createEffects(scene);
 
   function fit() {
@@ -336,10 +356,79 @@ export function createView(canvas) {
   window.addEventListener('resize', fit);
   fit();
 
+  function previewFor(character) {
+    if (previews.has(character.id)) return previews.get(character.id);
+    const turntable = new T.Group();
+    pineapple(turntable, character.palette);
+    for (const side of [-1, 1]) {
+      const arm = armMesh(turntable, character.palette);
+      for (const [i, point] of arm.points.entries()) {
+        const t = i / 6;
+        point.set(side * (0.50 - 0.19 * t), BODY_Y + 0.64 - 0.23 * Math.sin(t * 2.1), -0.20 - 0.185 * i);
+      }
+      updateTube(arm);
+    }
+    const bounds = new T.Box3().setFromObject(turntable);
+    const aimHeight = (bounds.min.y + bounds.max.y) / 2;
+    // Use a rotation-invariant bound so the preview never changes scale during a turn.
+    const turnRadius = Math.hypot(
+      Math.max(Math.abs(bounds.min.x), Math.abs(bounds.max.x)), Math.max(Math.abs(bounds.min.z), Math.abs(bounds.max.z)));
+    turntable.visible = false;
+    previewScene.add(turntable);
+    const preview = { turntable, aimHeight, turnRadius, halfHeight: bounds.max.y - aimHeight };
+    previews.set(character.id, preview);
+    return preview;
+  }
+
+  function drawPreview(preview, angle, aspect, halfHeight, aimHeight, showPedestal) {
+    const halfWidth = halfHeight * aspect;
+    previewCamera.left = -halfWidth;
+    previewCamera.right = halfWidth;
+    previewCamera.top = halfHeight;
+    previewCamera.bottom = -halfHeight;
+    previewCamera.position.set(0, aimHeight + (showPedestal ? 0.68 : 0.14), 7);
+    previewCamera.lookAt(0, aimHeight, 0);
+    pedestal.visible = pedestalRim.visible = previewShadow.visible = showPedestal;
+    preview.turntable.visible = true;
+    preview.turntable.rotation.y = angle;
+    previewCamera.updateProjectionMatrix();
+    renderer.render(previewScene, previewCamera);
+    preview.turntable.visible = false;
+  }
+
+  function renderSelection(character, stage, angle) {
+    const area = stage.getBoundingClientRect();
+    const surface = canvas.getBoundingClientRect();
+    if (area.width < 1 || area.height < 1) return;
+    const preview = previewFor(character);
+    const aspect = area.width / area.height;
+    const halfHeight = Math.max(preview.halfHeight * 1.22 + 0.12, (preview.turnRadius + 0.13) / aspect);
+    renderer.setViewport(area.left - surface.left, surface.bottom - area.bottom, area.width, area.height);
+    drawPreview(preview, angle, aspect, halfHeight, preview.aimHeight - 0.06, true);
+    renderer.setViewport(0, 0, canvas.clientWidth, canvas.clientHeight);
+  }
+
+  function portrait(character) {
+    const preview = previewFor(character);
+    renderer.setPixelRatio(1);
+    renderer.setSize(128, 128, false);
+    drawPreview(preview, Math.PI - 0.25, 1, preview.halfHeight * 0.60, preview.aimHeight + preview.halfHeight * 0.46, false);
+    const image = canvas.toDataURL('image/png');
+    fit();
+    return image;
+  }
+
   function render(match, screen, input, dt, shake) {
     const title = screen === 'title';
     const end = screen === 'result';
     const [player, cpu] = match.fighters;
+    const playerModel = getPlayerModel(player.character);
+    if (models[0] !== playerModel) {
+      const previous = models[0];
+      previous.root.visible = previous.shadow.visible = false;
+      for (const { tube, fist } of previous.arms) tube.visible = fist.visible = false;
+      models[0] = playerModel;
+    }
     if (!cpu) {
       const rival = models[1];
       rival.root.visible = rival.shadow.visible = false;
@@ -402,7 +491,7 @@ export function createView(canvas) {
     return blend;
   }
   return {
-    render, burst: effects.burst, reset() {
+    render, renderSelection, portrait, burst: effects.burst, reset() {
       combatCamera.reset();
       effects.reset();
     },

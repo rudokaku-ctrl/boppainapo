@@ -14,7 +14,7 @@
     <div id="flash"></div>
     <header id="hud" hidden aria-label="対戦状況">
       <div class="fighter you">
-        <div class="fighter-label"><span>YOU</span><b id="hp-you">100</b></div>
+        <div class="fighter-label"><span id="player-name">YOU</span><b id="hp-you">100</b></div>
         <div class="track"><div id="bar-you"></div></div>
       </div>
       <div class="round"><b>VS</b><span>ROUND 1</span></div>
@@ -50,6 +50,18 @@
       <span id="special-icon" aria-hidden="true">✦</span>スペシャル
     </button>
     <button id="touch-pause" class="touch-key" type="button" aria-label="ポーズ" hidden><span aria-hidden="true"></span></button>
+    <section id="character-select" aria-labelledby="character-title" hidden>
+      <header class="select-header">
+        <button id="select-back" class="select-back" type="button">‹ 戻る</button>
+        <h1 id="character-title">キャラクター選択</h1>
+        <span id="select-mode"></span>
+      </header>
+      <div id="character-stage" aria-hidden="true"></div>
+      <footer class="select-footer">
+        <div id="character-roster" role="group" aria-label="キャラクター一覧"></div>
+        <button id="select-start" type="button" disabled></button>
+      </footer>
+    </section>
     <section id="overlay" data-screen="title">
       <div class="shade"></div>
       <div class="sheet">

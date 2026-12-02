@@ -4,6 +4,7 @@ import { clampViewPitch, GAME_KEYS, readControls } from './input.js';
 import { bindTouchPad, createTouchInput, isTouchPointer } from './touch.js';
 import { createDisplay } from './display.js';
 import { GAUGE_MAX } from './techniques.js';
+import { CHARACTERS, DEFAULT_CHARACTER } from './characters.js';
 
 const select = id => document.getElementById(id);
 const game = select('game');
@@ -16,6 +17,10 @@ const overlay = select('overlay');
 const primary = select('primary');
 const practiceStart = select('practice-start');
 const practiceIndicator = select('practice-indicator');
+const selection = select('character-select');
+const roster = select('character-roster');
+const characterStage = select('character-stage');
+const selectStart = select('select-start');
 const secondary = select('secondary');
 const restart = select('restart');
 const displayMode = select('display-mode');
@@ -36,10 +41,14 @@ let specialQueued = false;
 let match, view, audio, screen = 'title', starting = false, leaving = false, fallback = false;
 let timeBank = 0, previousFrame = 0, shake = 0, flash = 0, callUntil = 0, roundIntro = 0;
 let resultAt = Infinity;
+let selectedCharacter = null;
+let selectingPractice = false;
+let previewAge = 0;
 const primaryPointer = window.matchMedia('(pointer: coarse)');
 let touchMode = primaryPointer.matches;
 const touch = createTouchInput();
 const touchPad = bindTouchPad(touchSurface, touch, () => touchMode && canPlay());
+const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
 const controls = {
   hud: select('hud'), reticle: select('reticle'), grips: select('grips'),
@@ -142,9 +151,10 @@ function clearInput() {
   touchPad.clear();
 }
 
-function newRound(practice = false) {
+function newRound(practice = false, character = DEFAULT_CHARACTER) {
   match?.free();
-  match = newMatch(Math.random, { practice });
+  match = newMatch(Math.random, { practice, character });
+  select('player-name').textContent = character.name;
   view.reset();
   look.yaw = look.pitch = 0;
   resultAt = Infinity;
@@ -157,9 +167,11 @@ function newRound(practice = false) {
 
 function show(next) {
   screen = next;
-  overlay.hidden = next === 'play';
+  overlay.hidden = next === 'play' || next === 'select';
   overlay.dataset.screen = next;
-  controls.hud.hidden = next === 'title' || match.practice;
+  selection.hidden = next !== 'select';
+  game.toggleAttribute('data-selecting', next === 'select');
+  controls.hud.hidden = next === 'title' || next === 'select' || match.practice;
   practiceIndicator.hidden = next !== 'play' || !match.practice;
   practiceStart.hidden = next !== 'title';
   controls.reticle.hidden = next !== 'play';
@@ -178,6 +190,7 @@ function show(next) {
   if (document.pointerLockElement === canvas) document.exitPointerLock();
   callout.textContent = '';
   status.textContent = '';
+  if (next === 'select') return;
   secondary.hidden = next === 'title';
   select('controls').hidden = select('touch-guide').hidden = next === 'result';
   select('landscape-hint').hidden = next === 'result';
@@ -203,9 +216,47 @@ function show(next) {
 
 function syncStartButtons() {
   primary.disabled = practiceStart.disabled = restart.disabled = starting || leaving;
+  selectStart.disabled = !selectedCharacter || starting || leaving;
 }
 
-async function startFromClick({ reset = false, practice = match?.practice ?? false } = {}) {
+function openSelection(practice) {
+  if (starting || leaving || !match) return;
+  selectedCharacter = null;
+  selectingPractice = practice;
+  previewAge = 0;
+  select('select-mode').textContent = practice ? 'テストプレイ' : '対戦';
+  selectStart.textContent = practice ? 'テストプレイ開始' : '対戦開始';
+  for (const slot of roster.children) slot.setAttribute('aria-pressed', 'false');
+  show('select');
+  syncStartButtons();
+  roster.firstElementChild?.focus({ preventScroll: true });
+}
+
+function populateRoster() {
+  roster.replaceChildren(...CHARACTERS.map(character => {
+    const slot = document.createElement('button');
+    slot.type = 'button';
+    slot.className = 'character-slot';
+    slot.setAttribute('aria-pressed', 'false');
+    const image = document.createElement('img');
+    image.src = view.portrait(character);
+    image.alt = '';
+    const name = document.createElement('span');
+    name.textContent = character.name;
+    slot.append(image, name);
+    slot.addEventListener('click', () => {
+      if (starting) return;
+      selectedCharacter = character;
+      previewAge = 0;
+      for (const other of roster.children) other.setAttribute('aria-pressed', String(other === slot));
+      syncStartButtons();
+    });
+    return slot;
+  }));
+}
+
+async function startFromClick({ reset = false, practice = match?.practice ?? false,
+  character = match?.fighters[0].character ?? DEFAULT_CHARACTER } = {}) {
   if (starting || leaving || !match) return;
   starting = true;
   syncStartButtons();
@@ -226,7 +277,7 @@ async function startFromClick({ reset = false, practice = match?.practice ?? fal
   const capture = touchMode ? null : lockPointer().catch(() => { fallback = true; });
   if (fresh && display.preferred) void display.enter(touchMode);
   else if (touchMode) void display.lockLandscape();
-  if (fresh) newRound(practice);
+  if (fresh) newRound(practice, character);
   show('play');
   await capture;
   starting = false;
@@ -272,8 +323,25 @@ document.addEventListener('fullscreenchange', handleFullscreenChange);
 document.addEventListener('webkitfullscreenchange', handleFullscreenChange);
 displayMode.addEventListener('click', changeDisplay);
 touchPause.addEventListener('click', () => { if (screen === 'play') show('pause'); });
-primary.addEventListener('click', () => { void startFromClick(); });
-practiceStart.addEventListener('click', () => { void startFromClick({ practice: true }); });
+primary.addEventListener('click', () => {
+  if (screen === 'title') openSelection(false);
+  else void startFromClick();
+});
+practiceStart.addEventListener('click', () => openSelection(true));
+select('select-back').addEventListener('click', () => {
+  if (starting) return;
+  show('title');
+  (selectingPractice ? practiceStart : primary).focus({ preventScroll: true });
+});
+selectStart.addEventListener('click', () => {
+  if (!selectedCharacter || starting || screen !== 'select') return;
+  if (!reducedMotion.matches) {
+    game.classList.add('selection-confirmed');
+    game.addEventListener('animationend', () => game.classList.remove('selection-confirmed'), { once: true });
+  }
+  selectStart.blur();
+  void startFromClick({ practice: selectingPractice, character: selectedCharacter });
+});
 restart.addEventListener('click', () => { void startFromClick({ reset: true }); });
 async function quitMatch() {
   leaving = true;
@@ -300,6 +368,10 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden && screen === 'play' && !rotationBlocked && !starting) show('pause');
 });
 document.addEventListener('keydown', event => {
+  if (event.code === 'Escape' && screen === 'select') {
+    event.preventDefault();
+    select('select-back').click();
+  }
   if (event.code === 'Escape' && screen === 'play' && !rotationBlocked) {
     event.preventDefault();
     show('pause');
@@ -414,6 +486,15 @@ function updateMatch() {
 function render(now) {
   const dt = Math.min((now - (previousFrame || now)) / 1000, 0.057);
   previousFrame = now;
+  if (screen === 'select') {
+    const character = selectedCharacter ?? DEFAULT_CHARACTER;
+    previewAge += dt;
+    const motion = selectedCharacter && !reducedMotion.matches;
+    const angle = Math.PI - 0.30 + (motion ? 0.82 * previewAge + 5.5 * (1 - Math.exp(-2.9 * previewAge)) : 0);
+    view.renderSelection(character, characterStage, angle);
+    requestAnimationFrame(render);
+    return;
+  }
   if (screen === 'play' && !rotationBlocked) {
     if (touchMode) {
       const delta = touch.consumeLook();
@@ -450,6 +531,7 @@ syncControlVisibility();
 try {
   await preparePhysics();
   view = createView(canvas);
+  populateRoster();
   newRound();
   for (let n = 0; n < 48; n++) match.step(readControls(keys, buttons, look.yaw, look.pitch), false);
   show('title');

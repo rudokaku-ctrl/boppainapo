@@ -1,6 +1,7 @@
 import R from '@dimforge/rapier3d-compat';
 import { Euler, Quaternion, Vector3 } from 'three';
 import { createTechniqueGauge } from './techniques.js';
+import { DEFAULT_CHARACTER } from './characters.js';
 
 export const STEP = 1 / 120;
 export const RING = 5.7;
@@ -411,7 +412,7 @@ export async function preparePhysics() {
   await R.init();
 }
 
-export function newMatch(random = Math.random, { practice = false } = {}) {
+export function newMatch(random = Math.random, { practice = false, character = DEFAULT_CHARACTER } = {}) {
   const world = new R.World({ x: 0, y: -9.81, z: 0 });
   world.timestep = STEP;
   world.numSolverIterations = 12;
@@ -435,6 +436,7 @@ export function newMatch(random = Math.random, { practice = false } = {}) {
     inward: v(Math.sign(-x), 0, Math.sign(-z)),
   }));
   const fighters = [makeFighter(world, contacts, 0, practice ? 0 : 2.15, 0)];
+  fighters[0].character = character;
   if (!practice) fighters.push(makeFighter(world, contacts, 1, -2.15, Math.PI));
   const ai = { start: 0, attack: 0, recover: 0.55, guard: 0, side: 0, error: 0, height: 0, move: 0, stroke: null, walkingSide: 0 };
   let time = 0;

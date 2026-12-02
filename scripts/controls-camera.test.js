@@ -105,3 +105,18 @@ test('the first person camera can face straight down without flipping past the f
   view.update(camera, player, undefined, controls, STEP, 0, 0);
   assert.ok(camera.getWorldDirection(new Vector3()).y > -1);
 });
+
+test('the first person camera caps upward tilt at 30 degrees even when shaken', () => {
+  const view = createCombatCamera();
+  const camera = new PerspectiveCamera();
+  const player = { phase: 'ready', body: { translation: () => ({ x: 0, y: 0.86, z: 0 }) } };
+  assert.equal(clampViewPitch(6), Math.PI / 6);
+  assert.equal(clampViewPitch(0.25), 0.25);
+
+  for (const yaw of [0, Math.PI / 2]) {
+    view.update(camera, player, undefined, { yaw, pitch: clampViewPitch(6) }, STEP, Math.PI / 126, 1);
+    const direction = camera.getWorldDirection(new Vector3());
+    assert.ok(Math.abs(direction.y - 0.5) < 1e-9);
+    assert.ok(Math.abs(Math.atan2(-direction.x, -direction.z) - yaw) < 1e-9);
+  }
+});

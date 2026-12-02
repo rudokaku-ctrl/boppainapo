@@ -1,5 +1,6 @@
 export const GAME_KEYS = new Set(['KeyA', 'KeyD', 'Space']);
-export const clampViewPitch = pitch => Math.max(-Math.PI / 2, Math.min(1.10, pitch));
+const MAX_UPWARD_PITCH = Math.PI / 6;
+export const clampViewPitch = pitch => Math.max(-Math.PI / 2, Math.min(MAX_UPWARD_PITCH, pitch));
 
 export function readControls(keys, buttons, yaw, pitch) {
   return {

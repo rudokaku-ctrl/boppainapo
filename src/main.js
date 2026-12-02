@@ -13,6 +13,7 @@ const touchSurface = select('touch-controls');
 const touchPause = select('touch-pause');
 const touchSpecial = select('touch-special');
 const specialIcon = select('special-icon');
+const specialButtonText = select('special-button-text');
 const overlay = select('overlay');
 const primary = select('primary');
 const practiceStart = select('practice-start');
@@ -393,7 +394,7 @@ async function quitMatch() {
 }
 secondary.addEventListener('click', quitMatch);
 select('rotate-exit').addEventListener('click', quitMatch);
-touchSpecial.addEventListener('click', activateSpecial);
+touchSpecial.addEventListener('click', useSpecialControl);
 document.addEventListener('pointerlockchange', () => {
   if (document.pointerLockElement === canvas) fallback = false;
   else if (screen === 'play' && !touchMode && !fallback && !starting) show('pause');
@@ -417,7 +418,7 @@ document.addEventListener('keydown', event => {
   event.preventDefault();
   if (match.specialIntro) return;
   if (event.code === 'Space') {
-    if (!event.repeat && canPlay() && !match.fillPracticeGauge()) activateSpecial();
+    if (!event.repeat) useSpecialControl();
     return;
   }
   keys.add(event.code);
@@ -442,8 +443,13 @@ document.addEventListener('mousemove', event => {
 });
 canvas.addEventListener('contextmenu', event => event.preventDefault());
 
-function activateSpecial() {
-  if (!canPlay() || !match.beginSpecialIntro(look.yaw)) return;
+function useSpecialControl() {
+  if (!canPlay()) return;
+  if (match.fillPracticeGauge()) {
+    renderTechniques();
+    return;
+  }
+  if (!match.beginSpecialIntro(look.yaw)) return;
   clearInput();
   touch.setLocked(true);
   timeBank = 0;
@@ -464,12 +470,17 @@ function renderTechniques() {
     segments.forEach((segment, i) => segment.toggleAttribute('data-filled', i < charge));
   }
 
-  const ready = canPlay() && match.canActivateSpecial;
+  const playable = canPlay();
+  const ready = playable && match.canActivateSpecial;
+  const chargeable = playable && match.practice && charge < GAUGE_MAX;
   technique.hud.toggleAttribute('data-ready', ready);
-  touchSpecial.disabled = !ready;
+  touchSpecial.disabled = !ready && !chargeable;
+  touchSpecial.toggleAttribute('data-charge', chargeable);
   const icon = match.fighters[0].character.special.icon;
   if (specialIcon.textContent !== icon) specialIcon.textContent = icon;
-  const label = selected ? `スペシャル技、${selected.name}` : 'スペシャル技';
+  const buttonText = chargeable ? 'チャージ' : 'スペシャル';
+  if (specialButtonText.textContent !== buttonText) specialButtonText.textContent = buttonText;
+  const label = chargeable ? 'スペシャル技ゲージをチャージ' : selected ? `スペシャル技、${selected.name}` : 'スペシャル技';
   if (touchSpecial.getAttribute('aria-label') !== label) touchSpecial.setAttribute('aria-label', label);
   if (active) game.dataset.special = active.id;
   else if (game.hasAttribute('data-special')) delete game.dataset.special;
@@ -480,7 +491,7 @@ function renderTechniques() {
     const prompt = ready ? (touchMode ? '発動可能' : 'Spaceで発動')
       : match.fighters[0].phase === 'ready' ? '着地後に発動' : '復帰後に発動';
     message = `${selected.name}　${prompt}`;
-  } else if (match.practice && !touchMode) message = 'Spaceでゲージを充填';
+  } else if (chargeable) message = touchMode ? '中央ボタンでゲージを充填' : 'Spaceでゲージを充填';
   if (technique.status.textContent !== message) technique.status.textContent = message;
 }
 

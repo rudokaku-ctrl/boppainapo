@@ -389,7 +389,7 @@ document.addEventListener('keydown', event => {
   if (screen !== 'play' || !GAME_KEYS.has(event.code) || event.ctrlKey || event.metaKey) return;
   event.preventDefault();
   if (event.code === 'Space') {
-    if (!event.repeat) queueSpecial();
+    if (!event.repeat && canPlay() && !match.fillPracticeGauge()) queueSpecial();
     return;
   }
   keys.add(event.code);
@@ -444,7 +444,7 @@ function renderTechniques() {
     const prompt = ready ? (touchMode ? '発動可能' : 'Spaceで発動')
       : match.fighters[0].phase === 'ready' ? '着地後に発動' : '復帰後に発動';
     message = `${selected.name}　${prompt}`;
-  }
+  } else if (match.practice && !touchMode) message = 'Spaceでゲージを充填';
   if (technique.status.textContent !== message) technique.status.textContent = message;
 }
 
@@ -490,7 +490,8 @@ function updateMatch() {
       shake = Math.max(shake, report.strength * (report.defender === 0 ? 1 : 0.48));
     }
     if (report.type === 'hit' && report.defender === 0) flash = Math.max(flash, 0.37 + report.strength * 0.42);
-    const guard = report.type === 'guard' || report.blocked;
+    if (report.type === 'hit' && report.blocked) continue;
+    const guard = report.type === 'guard';
     callout.classList.toggle('small', guard);
     callout.textContent = report.piercesGuard ? 'ガード貫通!' : guard ? 'GUARD' : report.launched ? 'BOP!' : 'HIT!';
     callUntil = match.time + 0.27;

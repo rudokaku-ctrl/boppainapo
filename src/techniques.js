@@ -2,21 +2,21 @@ export const GAUGE_MAX = 3;
 
 export function createTechniqueGauge(technique) {
   let charge = 0;
-  let selected = null;
   return {
     get charge() { return charge; },
-    get selected() { return selected; },
+    get selected() { return charge === GAUGE_MAX ? technique : null; },
     chargeShield() {
-      if (charge === GAUGE_MAX) return;
-      charge++;
-      if (charge === GAUGE_MAX) selected = technique;
+      charge = Math.min(GAUGE_MAX, charge + 1);
+    },
+    fill() {
+      if (charge === GAUGE_MAX) return false;
+      charge = GAUGE_MAX;
+      return true;
     },
     spend() {
-      if (!selected) return null;
-      const move = selected;
+      if (charge !== GAUGE_MAX) return null;
       charge = 0;
-      selected = null;
-      return move;
+      return technique;
     },
   };
 }

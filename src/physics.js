@@ -8,6 +8,8 @@ export const RING = 5.7;
 const KNOCKBACK_CAMERA = { speed: 8.2, distance: 2.0, height: 0.92 };
 const SEGMENTS = 6;
 const LIMIT = 0.62;
+const ATTACK_EXTENSION = 0.24;
+const RETRACTED_EXTENSION = 0.12;
 const FIST_GRIP = 2.18;
 const FIST_SLIDE = 1.10;
 const FIST_BOUNCE_SPEED = 8.4;
@@ -80,7 +82,7 @@ function makeFighter(world, contacts, id, z, yaw, character) {
   hurtbox(R.ColliderDesc.ball(0.42 * girth), 0.64, 'head');
 
   for (const side of [-1, 1]) {
-    const arm = { side, extension: 0, planted: false, links: [], shieldUntil: 0,
+    const arm = { side, extension: 0, planted: false, links: [], attackAttempt: null, guardContacts: new Set(),
       aimPitch: 0, aimYaw: yaw, attack: 'jab', attackTime: 0, extensionRate: 0, fistScale: 1, fistGroup,
       grip: null, wantsGrip: false, usedGrip: false, nextGrip: 0, nextTrail: 0, nextDust: 0,
       bounceAt: -Infinity, anchor: v(side * 0.50 * width, 0.64 * height, -0.20 * depth) };
@@ -468,9 +470,17 @@ export function newMatch(random = Math.random, { practice = false, character = D
   const ai = { start: 0, attack: 0, recover: 0.55, guard: 0, side: 0, error: 0, height: 0, move: 0, stroke: null, walkingSide: 0 };
   let time = 0;
   let winner = null;
+  let nextAttackId = 0;
   const hitPairs = [];
   const reports = [];
   const techniques = createTechniqueGauge(character.special);
+
+  function reportGuard(attacker, defender, attempt, point, strength) {
+    if (attempt.guarded) return;
+    attempt.guarded = true;
+    reports.push({ type: 'guard', attackId: attempt.attackId, attacker: attacker.id, defender: defender.id, point, strength });
+    if (defender.id === 0) techniques.chargeShield();
+  }
 
   function specialPhase(fighter, phase) {
     const move = fighter.special;
@@ -493,7 +503,7 @@ export function newMatch(random = Math.random, { practice = false, character = D
     const { id, name } = techniques.spend();
     const yaw = fighter.yaw;
     const direction = v(0, 0, -1).applyQuaternion(yawRotation(yaw));
-    fighter.special = { id, name, yaw, direction, nextTrail: 0, hit: false };
+    fighter.special = { id, name, yaw, direction, nextTrail: 0, hit: false, attackId: ++nextAttackId };
     for (const arm of fighter.arms) {
       arm.grip = null;
       arm.wantsGrip = false;
@@ -712,7 +722,7 @@ export function newMatch(random = Math.random, { practice = false, character = D
         const guardContact = specialContact(source, guards, spin ? null : direction);
         if (impact && guardContact) {
           move.hit = true;
-          reports.push({ type: 'guard', defender: cpu.id, point: guardContact, strength: 0.95 });
+          reportGuard(player, cpu, move, guardContact, 0.95);
           const fist = armTip(player.arms[1]);
           fist.link.applyImpulse(direction.clone().multiplyScalar(-fist.mass * 2), true);
           specialPhase(player, 'return');
@@ -771,39 +781,41 @@ export function newMatch(random = Math.random, { practice = false, character = D
     }
   }
 
-  function processContacts(player) {
-    for (const [attacker, target] of hitPairs) {
-      if (!target.arm || attacker.arm.extension < 0.24 || attacker.arm.grip) continue;
-      if (attacker.fighter.special && !(attacker.fighter.special.id === 'impact' && attacker.arm.side < 0)) continue;
-      if (target.fighter.special?.id === 'impact' && target.arm.side > 0) continue;
-      if (['tackle', 'spin', 'teleport'].includes(target.fighter.special?.id)) continue;
-      const short = target.arm.extension < 0.52;
-      const speed = attacker.velocity.clone().sub(target.velocity).length();
-      if (!short || speed < 2.45) continue;
-      if (target.fighter === player && player.phase === 'ready' && attacker.fighter.phase === 'ready'
-        && time >= (attacker.arm.nextShieldCharge ?? 0)) {
-        const towardsPlayer = from(player.torso.translation()).sub(from(attacker.collider.translation())).normalize();
-        const towardsArm = from(target.collider.translation()).sub(from(attacker.collider.translation())).normalize();
-        const incoming = Math.max(attacker.velocity.dot(towardsPlayer), attacker.velocity.dot(towardsArm));
-        // One incoming fist can collide with several arm segments in the same block.
-        if (incoming >= 2.35) {
-          attacker.arm.nextShieldCharge = time + 0.27;
-          techniques.chargeShield();
+  function normalAttack(arm, fighter) {
+    return arm.extension >= ATTACK_EXTENSION && !arm.grip && fighter.phase === 'ready'
+      && (!fighter.special || (fighter.special.id === 'impact' && arm.side < 0));
+  }
+
+  function processGuards() {
+    for (const fighter of fighters) {
+      for (const arm of fighter.arms) {
+        if (!arm.guardContacts.size || !normalAttack(arm, fighter)) continue;
+        const fist = armTip(arm);
+        const point = from(fist.link.translation());
+        for (const target of arm.guardContacts) {
+          const defender = target.fighter;
+          if (!canControlFighter(defender) || target.arm.extension >= 0.52) continue;
+          const move = defender.special?.id;
+          if ((move === 'impact' && target.arm.side > 0) || move === 'tackle' || move === 'spin' || move === 'teleport') continue;
+          const speed = fist.velocity.clone().sub(target.velocity).length();
+          if (speed < 2.45) continue;
+          const towardsBody = from(defender.torso.translation()).sub(point).normalize();
+          const towardsArm = from(target.collider.translation()).sub(point).normalize();
+          if (Math.max(fist.velocity.dot(towardsBody), fist.velocity.dot(towardsArm)) < 1.2) continue;
+          arm.guardContacts.delete(target);
+          arm.attackAttempt.shieldUntil = time + 0.12;
+          reportGuard(fighter, defender, arm.attackAttempt, point, Math.min(speed / 13, 1));
         }
       }
-      attacker.arm.shieldUntil = time + 0.12;
-      if (time > (target.arm.guardSoundUntil ?? 0)) {
-        reports.push({ type: 'guard', defender: target.fighter.id,
-          point: from(attacker.link.translation()), strength: Math.min(speed / 13, 1) });
-        target.arm.guardSoundUntil = time + 0.17;
-      }
     }
+  }
 
+  function processContacts() {
+    processGuards();
     for (const [attacker, target] of hitPairs) {
       const arm = attacker.arm;
-      if (arm.extension < 0.24 || arm.grip || attacker.fighter.phase !== 'ready'
+      if (!normalAttack(arm, attacker.fighter)
         || target.arm || target.fighter.immuneUntil > time || target.fighter.phase !== 'ready') continue;
-      if (attacker.fighter.special && !(attacker.fighter.special.id === 'impact' && arm.side < 0)) continue;
       const defender = target.fighter;
       const targetCenter = from(target.collider.translation());
       const point = from(attacker.link.translation());
@@ -822,7 +834,7 @@ export function newMatch(random = Math.random, { practice = false, character = D
       const incoming = attacker.velocity.dot(direction);
       const impact = Math.min(normalSpeed, incoming + 1.1);
       if (impact < 2.35 || incoming < 1.2) continue;
-      const blocked = attacker.arm.shieldUntil >= time;
+      const blocked = arm.attackAttempt.shieldUntil >= time;
       const attack = arm.attack;
       const bonus = attack === 'jab' ? arm.extensionRate * 0.061 : attack === 'slam' ? Math.max(0, -relative.y) * 0.037 : 0.09;
       const damage = clamp((impact - 2.15) * attacker.mass * 3.0 * (1 + bonus), 1, 35) * attacker.fighter.stats.power
@@ -854,7 +866,8 @@ export function newMatch(random = Math.random, { practice = false, character = D
       defender.wobble = Math.min(1.2, 0.28 + damage * 0.037);
       const bounce = direction.clone().multiplyScalar(-Math.min(impact * 0.18, 2.5) * attacker.mass);
       attacker.link.applyImpulse(bounce, true);
-      reports.push({ type: 'hit', attacker: attacker.fighter.id, defender: defender.id, point, damage, strength: Math.min(damage / 26, 1),
+      reports.push({ type: 'hit', attackId: arm.attackAttempt.attackId, attacker: attacker.fighter.id, defender: defender.id,
+        point, damage, strength: Math.min(damage / 26, 1),
         blocked, launched, largeKnockback: launched && defender.knockback.large, attack, direction: relative.normalize() });
       if (defender.hp <= 0) {
         winner = attacker.fighter.id;
@@ -919,17 +932,27 @@ export function newMatch(random = Math.random, { practice = false, character = D
     for (const fighter of fighters) {
       fighter.velocity = from(fighter.body.linvel());
       for (const arm of fighter.arms) {
+        // Keep a strike ID through rebounds and brief changes in extension.
+        if (arm.extension <= RETRACTED_EXTENSION) arm.attackAttempt = null;
+        else if (!arm.attackAttempt && arm.extension >= ATTACK_EXTENSION) {
+          arm.attackAttempt = { attackId: ++nextAttackId, guarded: false, shieldUntil: -Infinity };
+        }
         for (const part of arm.links) part.velocity = from(part.link.linvel());
       }
     }
     world.step(events);
     events.drainCollisionEvents((a, b, started) => {
-      if (!started || winner !== null) return;
+      if (winner !== null) return;
       const first = contacts.get(a);
       const second = contacts.get(b);
       if (!first || !second || first.fighter === second.fighter) return;
-      if (first.kind === 'fist') hitPairs.push([first, second]);
-      if (second.kind === 'fist') hitPairs.push([second, first]);
+      for (const [fist, target] of [[first, second], [second, first]]) {
+        if (fist.kind !== 'fist') continue;
+        if (target.arm) {
+          if (started) fist.arm.guardContacts.add(target);
+          else fist.arm.guardContacts.delete(target);
+        } else if (started) hitPairs.push([fist, target]);
+      }
     });
     for (const fighter of fighters) {
       updateKnockback(fighter);
@@ -1032,12 +1055,13 @@ export function newMatch(random = Math.random, { practice = false, character = D
       fighter.wobble *= Math.exp(-STEP * 4.0);
     }
     processSpecialContact(player, cpu);
-    if (winner === null) processContacts(player);
+    if (winner === null) processContacts();
     return reports;
   }
 
   return {
     practice, fighters, step, techniques, get canActivateSpecial() { return canActivateSpecial(fighters[0]); },
+    fillPracticeGauge() { return practice && winner === null && techniques.fill(); },
     get winner() { return winner; }, get time() { return time; },
     free() { events.free(); world.free(); },
   };

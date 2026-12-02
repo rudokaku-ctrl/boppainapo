@@ -49,12 +49,16 @@ test('actual shields against the CPU fill the gauge and Space spends the selecte
   try {
     stepFor(match, 0.60);
     assert.equal(match.techniques.charge, 0, 'short arms alone do not charge');
-    let shieldContacts = 0;
+    const guardedAttacks = new Set();
     for (let frame = 0; frame < 1200 && !match.techniques.selected; frame++) {
       const reports = match.step(idle);
-      shieldContacts += reports.filter(report => report.type === 'guard' && report.defender === 0).length;
+      for (const report of reports.filter(report => report.type === 'guard' && report.defender === 0)) {
+        assert.ok(!guardedAttacks.has(report.attackId));
+        guardedAttacks.add(report.attackId);
+      }
+      assert.equal(match.techniques.charge, guardedAttacks.size);
     }
-    assert.ok(shieldContacts > 0);
+    assert.equal(guardedAttacks.size, GAUGE_MAX);
     assert.equal(match.techniques.charge, GAUGE_MAX);
     assert.equal(match.techniques.selected.id, 'impact');
     for (let frame = 0; frame < 120 && !match.canActivateSpecial; frame++) match.step(idle);
@@ -64,6 +68,73 @@ test('actual shields against the CPU fill the gauge and Space spends the selecte
     assert.equal(match.techniques.charge, 0);
     assert.equal(match.techniques.selected, null);
   } finally { match.free(); }
+});
+
+test('one extended attack counts once across several guard contacts, even after a rebound', () => {
+  const match = newMatch(() => 0.25);
+  const [player, cpu] = match.fighters;
+  const strike = cpu.arms[0];
+  function setArm(arm, target, incoming = 0) {
+    const shoulder = shoulderPosition(arm.links[0].fighter, arm);
+    for (const [i, { link }] of arm.links.entries()) {
+      link.setTranslation(shoulder.clone().lerp(target, (i + 1) / arm.links.length), true);
+      link.setLinvel({ x: 0, y: 0, z: i === arm.links.length - 1 ? incoming : 0 }, true);
+    }
+  }
+  function contact() {
+    const origin = fighterPosition(player);
+    const other = fighterPosition(cpu);
+    slide(cpu, origin.x - other.x, origin.z - 2.1 - other.z);
+    // Restore the starting pose so the next contact tests the same attack, not a fallen CPU.
+    cpu.phase = 'ready';
+    cpu.body.setTranslation({ x: origin.x, y: 0.86, z: origin.z - 2.1 }, true);
+    cpu.body.setRotation({ x: 0, y: 1, z: 0, w: 0 }, true);
+    cpu.body.setLinvel(new Vector3(), true);
+    cpu.body.setAngvel(new Vector3(), true);
+    setArm(cpu.arms[1], shoulderPosition(cpu, cpu.arms[1]).add(new Vector3(0.55, 0, -0.50)));
+    const target = origin.clone().add(new Vector3(0, 0.54, -0.88));
+    for (const arm of player.arms) setArm(arm, target.clone().add(new Vector3(arm.side * 0.28, 0, 0.04)));
+    strike.extension = 0.86;
+    setArm(strike, target, 13);
+    return match.step(idle, false).filter(report => report.type === 'guard' && report.defender === 0);
+  }
+  try {
+    const first = contact();
+    assert.equal(first.length, 1);
+    assert.equal(match.techniques.charge, 1);
+    for (let i = 0; i < 42; i++) {
+      strike.extension = 0.86;
+      setArm(strike, shoulderPosition(cpu, strike).add(new Vector3(-0.45, 0, -0.80)));
+      assert.ok(!match.step(idle, false).some(report => report.type === 'guard'));
+    }
+    const firstShieldUntil = strike.attackAttempt.shieldUntil;
+    assert.equal(contact().length, 0, 'a rebound in the same extension cannot count again');
+    assert.ok(strike.attackAttempt.shieldUntil > firstShieldUntil, `${player.phase}/${cpu.phase}`);
+    assert.equal(match.techniques.charge, 1);
+  } finally { match.free(); }
+});
+
+test('practice-only fill enables the selected special and a new round resets it', () => {
+  const character = CHARACTERS[3];
+  const regular = newMatch(() => 0.25, { character });
+  const practice = newMatch(() => 0.25, { practice: true, character });
+  const fresh = newMatch(() => 0.25, { practice: true, character: CHARACTERS[4] });
+  try {
+    assert.equal(regular.fillPracticeGauge(), false);
+    regular.step({ ...idle, special: true }, false);
+    assert.equal(regular.techniques.charge, 0);
+    assert.equal(practice.fillPracticeGauge(), true);
+    assert.equal(practice.techniques.charge, GAUGE_MAX);
+    assert.equal(practice.techniques.selected, character.special);
+    assert.equal(practice.canActivateSpecial, true);
+    assert.equal(practice.fighters[0].special, null);
+    assert.equal(practice.fillPracticeGauge(), false);
+    const reports = practice.step({ ...idle, special: true }, false);
+    assert.ok(reports.some(report => report.type === 'special' && report.attack === 'teleport'));
+    assert.equal(practice.techniques.charge, 0);
+    assert.equal(fresh.techniques.charge, 0);
+    assert.equal(fresh.techniques.selected, null);
+  } finally { regular.free(); practice.free(); fresh.free(); }
 });
 
 test('ultra jump needs charge, spends it on takeoff, and lands with little sideways drift', () => {

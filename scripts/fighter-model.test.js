@@ -1,0 +1,48 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { Scene, Vector3 } from 'three';
+import { armMesh, pineapple, poseLeg, updateTube } from '../src/fighter-model.js';
+
+test('straight arm keeps its facets aligned from shoulder to wrist', () => {
+  const arm = armMesh(new Scene(), 0, 1);
+  for (const [i, point] of arm.points.entries()) point.set(0, 0, -i * 0.25);
+  updateTube(arm);
+
+  const positions = arm.tube.geometry.getAttribute('position');
+  for (let i = 0; i < positions.count; i += 10) {
+    assert.ok(Math.abs(positions.getX(i)) < 1e-6);
+    assert.ok(positions.getY(i) > 0);
+  }
+  assert.ok(arm.fist.position.equals(arm.points.at(-1)));
+});
+
+test('steep and folded arm poses preserve a valid tube and wrist orientation', () => {
+  const arm = armMesh(new Scene(), 0, -1);
+  for (const [i, point] of arm.points.entries()) point.set(0, -i * 0.23, 0);
+  updateTube(arm);
+  const facing = new Vector3(0, 0, -1).applyQuaternion(arm.fist.quaternion);
+  assert.ok(facing.distanceTo(new Vector3(0, -1, 0)) < 1e-6);
+
+  arm.points[3].copy(arm.points[2]);
+  arm.points[4].copy(arm.points[1]);
+  updateTube(arm, new Vector3(0, 1, 0), 1 / 60);
+  assert.ok(arm.positions.every(Number.isFinite));
+  assert.ok(arm.tube.geometry.attributes.normal.array.every(Number.isFinite));
+  assert.ok(arm.fist.quaternion.toArray().every(Number.isFinite));
+});
+
+test('planted shoes keep their soles on the floor during body tilt', () => {
+  const { root, fruit, legs } = pineapple(new Scene(), 0);
+  root.position.set(3, 0.15, -2);
+  root.rotation.y = 0.35;
+  fruit.rotation.x = -0.27;
+  fruit.rotation.z = 0.14;
+
+  for (const leg of legs) {
+    poseLeg(leg, fruit, 0.19, 1);
+    const sole = leg.shoe.localToWorld(new Vector3(0, 0, -0.054));
+    const toe = leg.shoe.localToWorld(new Vector3(0, 0, -0.275));
+    assert.ok(Math.abs(sole.y - 0.006) < 1e-6);
+    assert.ok(Math.abs(toe.y - sole.y) < 1e-6);
+  }
+});

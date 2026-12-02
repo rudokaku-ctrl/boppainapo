@@ -1,22 +1,14 @@
 import { createEffects } from './effects.js';
 import * as T from 'three';
-import { BODY_Y, fighterPosition, fighterRotation, RING, shoulderPosition } from './physics.js';
+import { BODY_Y, fighterPosition, fighterRotation, RING } from './physics.js';
 import { createCombatCamera, SCENE_FOV, updateViewFov } from './camera.js';
 import { DEFAULT_CHARACTER } from './characters.js';
+import { armMesh, pineapple, poseLeg, updateTube } from './fighter-model.js';
 
 const color = (value, options = {}) => new T.MeshStandardMaterial({ color: value, roughness: 0.78, ...options });
 const vec = (x = 0, y = 0, z = 0) => new T.Vector3(x, y, z);
-const gold = color(0xf9ad26);
-const amber = color(0xb96a1e);
-const facets = [color(0xf8b728), color(0xffca3c), color(0xffd951), color(0xe89b28)];
-const green = [color(0x55ba36, { side: T.DoubleSide }), color(0x188956, { side: T.DoubleSide }), color(0x92d744, { side: T.DoubleSide })];
-const white = color(0xfff7e4);
-const line = color(0x302144);
 const sphere = new T.SphereGeometry(1, 22, 16);
 const cube = new T.BoxGeometry(1, 1, 1);
-const armColors = [color(0xffbd4f), color(0xf4a63d)];
-const gloves = [color(0x28cdb1), color(0xff577f)];
-const stitching = [color(0x8df9de), color(0xffaec2)];
 
 function mesh(parent, geometry, material, position, scale) {
   const object = new T.Mesh(geometry, material);
@@ -152,154 +144,6 @@ function stadium(scene) {
   }
 }
 
-function skinTile() {
-  const geometry = new T.BufferGeometry();
-  geometry.setAttribute('position', new T.Float32BufferAttribute([
-    0, 0, 0.34, -1, 0, 0, 0, -1, 0, 1, 0, 0, 0, 1, 0,
-  ], 3));
-  geometry.setIndex([0, 1, 2, 0, 2, 3, 0, 3, 4, 0, 4, 1]);
-  const flat = geometry.toNonIndexed();
-  flat.computeVertexNormals();
-  return flat;
-}
-const tile = skinTile();
-
-function leafGeometry(length, width, curve) {
-  const positions = [];
-  const indices = [];
-  for (let n = 0; n <= 10; n++) {
-    const t = n / 10;
-    const half = Math.sin(Math.PI * t) * width * (1 - 0.38 * t) + 0.004;
-    for (const side of [-1, 0, 1]) {
-      positions.push(half * side, length * t, curve * t * t + (side === 0 ? 0.045 * Math.sin(Math.PI * t) : 0));
-    }
-    if (!n) continue;
-    const a = n * 3;
-    indices.push(a - 3, a, a - 2, a - 2, a, a + 1, a - 2, a + 1, a - 1, a - 1, a + 1, a + 2);
-  }
-  const shape = new T.BufferGeometry();
-  shape.setAttribute('position', new T.Float32BufferAttribute(positions, 3));
-  shape.setIndex(indices);
-  shape.computeVertexNormals();
-  return shape;
-}
-
-function pineapple(scene, id) {
-  const root = new T.Group();
-  const fruit = new T.Group();
-  root.add(fruit);
-  scene.add(root);
-  ball(fruit, amber, [0, 1.14, 0], [0.555, 0.865, 0.494]);
-
-
-  for (let row = 0; row < 8; row++) {
-    const angle = -1.08 + row * 0.285;
-    const ring = Math.cos(angle);
-    const count = Math.round(13 * ring);
-    for (let i = 0; i < count; i++) {
-      const lon = (i + row * 0.48) / count * 2 * Math.PI;
-      const p = vec(Math.sin(lon) * 0.546 * ring, 1.14 + Math.sin(angle) * 0.853, Math.cos(lon) * 0.488 * ring);
-      const scale = Math.cos(angle) * 0.135 + 0.024;
-      const sp = mesh(fruit, tile, facets[(row * 5 + i * 3) % facets.length], p.toArray(), [scale, 0.119, 0.145]);
-      sp.lookAt(vec(Math.sin(lon) * ring * 1.5, 1.14 + Math.sin(angle) * 1.15, Math.cos(lon) * ring * 1.5));
-    }
-  }
-
-  for (const side of [-1, 1]) {
-    const x = side * 0.187;
-    ball(fruit, line, [x, 1.53, -0.425], [0.145, 0.185, 0.090]);
-    ball(fruit, white, [x, 1.54, -0.458], [0.122, 0.158, 0.089]);
-    ball(fruit, line, [x - 0.018, 1.54, -0.532], [0.063, 0.089, 0.027]);
-    ball(fruit, white, [x - 0.040, 1.574, -0.553], [0.018, 0.024, 0.010]);
-    const brow = ball(fruit, line, [x, 1.737, -0.365], [0.145, 0.041, 0.052]);
-    brow.rotation.z = side * 0.21;
-    ball(fruit, stitching[id], [side * 0.27, 1.33, -0.467], [0.083, 0.036, 0.028]);
-  }
-  ball(fruit, line, [0, 1.28, -0.499], [0.148, 0.085, 0.035]);
-  ball(fruit, white, [0, 1.30, -0.527], [0.105, 0.028, 0.012]);
-
-  const crown = new T.Group();
-  crown.position.y = 1.93;
-  fruit.add(crown);
-  for (let i = 0; i < 12; i++) {
-    const inner = i >= 7;
-    const leaf = mesh(crown, leafGeometry(inner ? 0.63 + i % 3 * 0.075 : 0.51 + i % 3 * 0.059,
-      inner ? 0.102 : 0.139, inner ? 0.26 : 0.49), green[i % green.length], [0, 0, 0], [1, 1, 1]);
-    leaf.rotation.y = i * 2.39996;
-    leaf.rotation.x = inner ? -0.1 : 0.19;
-  }
-  const legs = [-1, 1].map(side => {
-    const leg = new T.Group();
-    leg.position.set(side * 0.255, 0.39, 0);
-    fruit.add(leg);
-    ball(leg, gold, [0, -0.125, 0], [0.15, 0.24, 0.155]);
-    ball(leg, line, [0, -0.286, -0.041], [0.212, 0.116, 0.30]);
-    ball(leg, gloves[id], [0, -0.235, -0.07], [0.206, 0.119, 0.286]);
-    const strap = ball(leg, stitching[id], [0, -0.184, -0.11], [0.177, 0.037, 0.083]);
-    strap.rotation.x = -0.10;
-    return leg;
-  });
-  return { root, fruit, crown, legs };
-}
-
-const TUBE_ROWS = 27;
-const TUBE_SIDES = 10;
-function armMesh(scene, id) {
-  const positions = new Float32Array(TUBE_ROWS * TUBE_SIDES * 3);
-  const indices = [];
-  for (let row = 0; row < TUBE_ROWS - 1; row++) {
-    for (let i = 0; i < TUBE_SIDES; i++) {
-      const a = row * TUBE_SIDES + i;
-      const b = row * TUBE_SIDES + (i + 1) % TUBE_SIDES;
-      indices.push(a, b, a + TUBE_SIDES, b, b + TUBE_SIDES, a + TUBE_SIDES);
-    }
-  }
-  const geometry = new T.BufferGeometry();
-  geometry.setAttribute('position', new T.BufferAttribute(positions, 3).setUsage(T.DynamicDrawUsage));
-  geometry.setIndex(indices);
-  const tube = mesh(scene, geometry, armColors[id], [0, 0, 0], [1, 1, 1]);
-  tube.frustumCulled = false;
-
-  const fist = new T.Group();
-  scene.add(fist);
-  ball(fist, gloves[id], [0, 0.014, -0.014], [0.282, 0.251, 0.300]);
-  ball(fist, stitching[id], [0, 0, 0.195], [0.176, 0.170, 0.083]);
-  ball(fist, gloves[id], [0.178, -0.088, 0.062], [0.13, 0.121, 0.161]);
-  for (const x of [-0.091, 0, 0.091]) {
-    ball(fist, stitching[id], [x, 0.182, -0.163], [0.049, 0.046, 0.090]);
-  }
-  return { tube, fist, points: Array.from({ length: 7 }, () => vec()), positions, curve: null };
-}
-
-function updateTube(visual) {
-  const curve = visual.curve ??= new T.CatmullRomCurve3(visual.points);
-  const tangent = vec(), normal = vec(), binormal = vec(), point = vec(), reference = vec();
-  let vertex = 0;
-  for (let row = 0; row < TUBE_ROWS; row++) {
-    const t = row / (TUBE_ROWS - 1);
-    curve.getPoint(t, point);
-    curve.getTangent(t, tangent);
-    // Keep a consistent frame around the curve when it bends through vertical.
-    if (row === 0) reference.set(Math.abs(tangent.y) > 0.92 ? 1 : 0, Math.abs(tangent.y) > 0.92 ? 0 : 1, 0);
-    normal.crossVectors(tangent, reference).normalize();
-    binormal.crossVectors(tangent, normal).normalize();
-    reference.copy(binormal);
-    for (let i = 0; i < TUBE_SIDES; i++) {
-      const angle = i / TUBE_SIDES * 2 * Math.PI;
-      const radius = (0.162 - t * 0.047) * (1 + 0.06 * Math.cos(angle * 5 - t * 4));
-      const u = Math.cos(angle) * radius, w = Math.sin(angle) * radius;
-      visual.positions[vertex++] = point.x + normal.x * u + binormal.x * w;
-      visual.positions[vertex++] = point.y + normal.y * u + binormal.y * w;
-      visual.positions[vertex++] = point.z + normal.z * u + binormal.z * w;
-    }
-  }
-  visual.tube.geometry.attributes.position.needsUpdate = true;
-  visual.tube.geometry.computeVertexNormals();
-  visual.fist.position.copy(visual.points.at(-1));
-  tangent.copy(visual.points.at(-1)).sub(visual.points.at(-2)).normalize();
-  visual.fist.quaternion.setFromUnitVectors(vec(0, 0, -1), tangent);
-}
-
 function shadowMesh(scene) {
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = 64;
@@ -326,7 +170,8 @@ export function createView(canvas) {
   const camera = new T.PerspectiveCamera(SCENE_FOV, 1, 0.045, 65);
   const combatCamera = createCombatCamera();
   const makeModel = palette => ({
-    ...pineapple(scene, palette), arms: [armMesh(scene, palette), armMesh(scene, palette)], shadow: shadowMesh(scene),
+    ...pineapple(scene, palette), arms: [-1, 1].map(side => armMesh(scene, palette, side)),
+    shadow: shadowMesh(scene), up: vec(),
   });
   const playerModels = new Map();
   function getPlayerModel(character) {
@@ -361,11 +206,12 @@ export function createView(canvas) {
     const turntable = new T.Group();
     pineapple(turntable, character.palette);
     for (const side of [-1, 1]) {
-      const arm = armMesh(turntable, character.palette);
+      const arm = armMesh(turntable, character.palette, side);
       for (const [i, point] of arm.points.entries()) {
         const t = i / 6;
         point.set(side * (0.50 - 0.19 * t), BODY_Y + 0.64 - 0.23 * Math.sin(t * 2.1), -0.20 - 0.185 * i);
       }
+      arm.points[0].x *= 0.83;
       updateTube(arm);
     }
     const bounds = new T.Box3().setFromObject(turntable);
@@ -436,10 +282,11 @@ export function createView(canvas) {
     }
     const blend = title || end ? 0 : combatCamera.update(camera, player, cpu, input, dt, match.time, shake);
     for (const fighter of match.fighters) {
-      const { root, fruit, crown, legs, arms, shadow } = models[fighter.id];
+      const { root, fruit, crown, legs, arms, shadow, up } = models[fighter.id];
       const position = fighterPosition(fighter);
       root.position.copy(position);
       root.quaternion.copy(fighterRotation(fighter));
+      up.set(0, 1, 0).applyQuaternion(root.quaternion);
       root.visible = fighter.id === 1 || end || blend > 0.26;
       shadow.visible = root.visible;
       shadow.position.set(position.x, 0.019, position.z);
@@ -458,21 +305,25 @@ export function createView(canvas) {
       }
       crown.rotation.z = leafSway.z + pulse * 0.31 + Math.sin(match.time * 2.3) * 0.025;
       crown.rotation.x = leafSway.x - pulse * 0.28;
-      for (const [i, leg] of legs.entries()) {
-        leg.rotation.x = fighter.grounded && fighter.phase === 'ready'
-          ? (fighter.arms[i].planted ? -0.13 : 0) + fighter.landing * 0.9
-          : 0.22 + Math.sin(i * Math.PI + match.time * 8) * (fighter.phase === 'ready' ? 0.14 : 0.28);
+      if (root.visible) {
+        const planted = fighter.grounded && !weakKo ? T.MathUtils.smoothstep(up.y, 0.67, 0.90) : 0;
+        for (const [i, leg] of legs.entries()) {
+          const angle = planted > 0 ? (fighter.arms[i].planted ? -0.13 : 0) + fighter.landing * 0.9
+            : 0.22 + Math.sin(i * Math.PI + match.time * 8) * (fighter.phase === 'ready' ? 0.14 : 0.28);
+          poseLeg(leg, fruit, angle, planted);
+        }
       }
       fighter.arms.forEach((physical, i) => {
         const visual = arms[i];
         visual.tube.visible = visual.fist.visible = !title || fighter.id === 1;
         if (!visual.tube.visible) return;
-        visual.points[0].copy(shoulderPosition(fighter, physical));
+        const anchor = physical.anchor;
+        fruit.localToWorld(visual.points[0].set(anchor.x * 0.83, BODY_Y + anchor.y, anchor.z));
         physical.links.forEach((part, j) => {
           const p = part.link.translation();
           visual.points[j + 1].set(p.x, p.y, p.z);
         });
-        updateTube(visual);
+        updateTube(visual, up, dt);
         visual.fist.scale.setScalar(physical.fistScale);
       });
     }
@@ -494,6 +345,9 @@ export function createView(canvas) {
     render, renderSelection, portrait, burst: effects.burst, reset() {
       combatCamera.reset();
       effects.reset();
+      for (const model of [...playerModels.values(), models[1]]) {
+        for (const arm of model.arms) arm.wristReady = false;
+      }
     },
   };
 }

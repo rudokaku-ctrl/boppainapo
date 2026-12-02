@@ -428,7 +428,7 @@ function render(now) {
       roundIntro -= dt;
       if (roundIntro > 0 && callUntil <= match.time) {
         callout.classList.add('small');
-        callout.textContent = '床を狙って腕を伸ばすと、拳の方へ進む';
+        callout.textContent = '床を掴んだら離して、拳の位置へ進もう';
       }
     }
     if (roundIntro <= 0 && callUntil <= match.time) callout.textContent = '';

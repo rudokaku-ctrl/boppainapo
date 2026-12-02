@@ -12,6 +12,8 @@ const FIST_BOUNCE_SPEED = 8.4;
 const FIST_BOUNCE_COOLDOWN = 0.27;
 const GRIP_PITCH = -0.44;
 const GRIP_TIME = 0.54;
+const PLAYER_GRIP_TIME = 0.90;
+const GRIP_RELEASE_TIME = 0.34;
 const GRIP_SPEED = 4.7;
 const ULTRA_SPEED = 13.3;
 const LINEAR_DRAG = 0.72;
@@ -193,14 +195,18 @@ function pullOnGrip(fighter, arm, shoulder) {
   const drift = arm.grip.point.clone().sub(from(glove.link.translation())).setY(0);
   const gloveSpeed = from(glove.link.linvel()).setY(0);
   // Compliant contact anchor. It can slip under load and disappears when contact is lost.
-  const anchorForce = drift.multiplyScalar(510).addScaledVector(gloveSpeed, -43).clampLength(0, 130);
+  const playerGrip = fighter.id === 0;
+  const anchorForce = drift.multiplyScalar(playerGrip ? 720 : 510)
+    .addScaledVector(gloveSpeed, playerGrip ? -54 : -43).clampLength(0, playerGrip ? 180 : 130);
   glove.link.applyImpulse(anchorForce.multiplyScalar(STEP), true);
 
-  const offset = arm.grip.point.clone().sub(shoulder).setY(0);
+  const releasing = arm.grip.releasing;
+  const offset = arm.grip.point.clone().sub(releasing ? from(fighter.body.worldCom()) : shoulder).setY(0);
   const distance = offset.length();
   const axis = offset.multiplyScalar(1 / Math.max(0.001, distance));
   const speed = from(fighter.body.linvel()).dot(axis);
-  const force = clamp((distance - 0.18) * 111 - speed * 12, 0, 101);
+  const force = releasing ? clamp((distance - 0.14) * 184 - speed * 19, 0, 153)
+    : clamp((distance - 0.18) * 111 - speed * 12, 0, 101);
   const impulse = axis.multiplyScalar(force * STEP);
   const attachment = from(fighter.body.worldCom()).lerp(shoulder, 0.28);
   fighter.body.applyImpulseAtPoint(impulse, attachment, true);
@@ -222,7 +228,16 @@ function steerAimedArm(fighter, arm, held, yaw, pitch, time, floor) {
   arm.aimPitch += tilt * follow;
   arm.wantsGrip = held && floor && pitch < GRIP_PITCH;
   if (!held) arm.usedGrip = false;
-  if (!arm.wantsGrip || (arm.grip && time >= arm.grip.until)) arm.grip = null;
+  if (arm.grip && fighter.id === 0) {
+    if (!held && !arm.grip.releasing) {
+      // Keep the contact point while the arm retracts, including when the player looks away.
+      arm.grip.releasing = true;
+      arm.grip.until = time + GRIP_RELEASE_TIME;
+    }
+    if (time >= arm.grip.until || (held && arm.grip.releasing)) arm.grip = null;
+  } else if (!arm.wantsGrip || (arm.grip && time >= arm.grip.until)) {
+    arm.grip = null;
+  }
   steerArm(fighter, arm, held, {
     yaw: arm.aimYaw, pitch: arm.aimPitch, floor: arm.wantsGrip,
     swing: arm.attack === 'slam' ? Math.min(43, down * 75) : 0,
@@ -819,11 +834,12 @@ export function newMatch(random = Math.random, { practice = false } = {}) {
         const planar = from(tip.link.linvel()).setY(0);
         const slip = planar.length();
         if (settled && arm.wantsGrip && arm.extension > 0.28 && time >= arm.nextGrip && !arm.usedGrip) {
-          arm.grip = { point, until: time + GRIP_TIME };
+          arm.grip = { point, until: time + (fighter === player ? PLAYER_GRIP_TIME : GRIP_TIME), releasing: false };
           arm.usedGrip = true;
           reports.push({ type: 'floor', point: point.clone().setY(0.07), strength: clamp(-tip.velocity.y / 10, 0.25, 0.7) });
         }
-        tip.collider.setFriction(arm.grip ? 3.6 : settled && slip < 2 ? FIST_GRIP : rebounding ? 0.53 : FIST_SLIDE);
+        const gripFriction = fighter === player ? 4.5 : 3.6;
+        tip.collider.setFriction(arm.grip ? gripFriction : settled && slip < 2 ? FIST_GRIP : rebounding ? 0.53 : FIST_SLIDE);
         tip.link.setAngularDamping(settled ? 61 : 3.5);
         if (settled && arm.extension > 0.28 && slip > 1.9 && time >= arm.nextDust) {
           arm.nextDust = time + 0.083;

@@ -191,10 +191,43 @@ test('aiming down only moves the view; alternating held gloves grip ahead and pu
       assert.ok(travel > 0.27);
       controls.held[side] = false;
       match.step(controls, false);
+      assert.equal(arm.grip?.releasing, true);
+      stepFor(match, controls, 0.38);
       assert.equal(arm.grip, null);
-      stepFor(match, controls, 0.15);
     }
     assert.ok(fighterPosition(player).z < start.z - 0.77);
+  } finally {
+    match.free();
+  }
+});
+
+test('releasing a planted glove preserves the floor anchor and pulls the fighter toward it', () => {
+  const match = newMatch(seeded(), { practice: true });
+  const [player] = match.fighters;
+  const controls = { ...input(), yaw: 1.10, pitch: -0.66 };
+  const arm = player.arms[0];
+  try {
+    stepFor(match, controls, 0.54);
+    controls.held[0] = true;
+    for (let i = 0; i < 90 && !arm.grip; i++) match.step(controls, false);
+    assert.ok(arm.grip);
+    const point = arm.grip.point.clone();
+    const start = fighterPosition(player);
+    const towards = point.clone().sub(start).setY(0).normalize();
+
+    controls.held[0] = false;
+    controls.pitch = 0;
+    for (let i = 0; i < 32; i++) {
+      match.step(controls, false);
+      assert.ok(arm.planted && arm.grip?.releasing);
+      assert.ok(arm.grip.point.equals(point));
+      assert.ok(pos(armTip(arm).link).distanceTo(point) < 0.26);
+    }
+    assert.equal(arm.extension, 0);
+    assert.ok(fighterPosition(player).sub(start).dot(towards) > 0.25);
+    stepFor(match, controls, 0.20);
+    assert.equal(arm.grip, null);
+    assert.ok(fighterPosition(player).sub(start).dot(towards) > 0.55);
   } finally {
     match.free();
   }

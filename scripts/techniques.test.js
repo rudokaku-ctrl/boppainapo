@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Vector3 } from 'three';
-import { armTip, fighterPosition, newMatch, preparePhysics, RING, shoulderPosition, STEP } from '../src/physics.js';
+import { armTip, canAimFighter, fighterPosition, newMatch, preparePhysics, RING, shoulderPosition, STEP } from '../src/physics.js';
 import { createTechniqueGauge, GAUGE_MAX } from '../src/techniques.js';
+import { CHARACTERS } from '../src/characters.js';
 
 await preparePhysics();
 
@@ -22,26 +23,22 @@ function fillGauge(match) {
   for (let i = 0; i < GAUGE_MAX; i++) match.techniques.chargeShield();
 }
 
-test('each full gauge rolls once and holds the selected move until it is spent', () => {
-  const rolls = [0, 0.48, 0.99];
-  let calls = 0;
-  const gauge = createTechniqueGauge(() => rolls[calls++]);
-  for (const [cycle, id] of ['ultra', 'impact', 'tackle'].entries()) {
+test('every fighter charges only its own special and keeps it until spent', () => {
+  for (const { special } of CHARACTERS) {
+    const gauge = createTechniqueGauge(special);
     assert.equal(gauge.charge, 0);
     assert.equal(gauge.spend(), null);
     for (let i = 1; i < GAUGE_MAX; i++) {
       gauge.chargeShield();
       assert.equal(gauge.charge, i);
       assert.equal(gauge.selected, null);
-      assert.equal(calls, cycle);
     }
     gauge.chargeShield();
     const selected = gauge.selected;
-    assert.equal(selected.id, id);
+    assert.equal(selected, special);
     for (let i = 0; i < 5; i++) gauge.chargeShield();
     assert.equal(gauge.charge, GAUGE_MAX);
     assert.equal(gauge.selected, selected);
-    assert.equal(calls, cycle + 1);
     assert.equal(gauge.spend(), selected);
     assert.equal(gauge.selected, null);
   }
@@ -59,18 +56,18 @@ test('actual shields against the CPU fill the gauge and Space spends the selecte
     }
     assert.ok(shieldContacts > 0);
     assert.equal(match.techniques.charge, GAUGE_MAX);
-    assert.equal(match.techniques.selected.id, 'ultra');
+    assert.equal(match.techniques.selected.id, 'impact');
     for (let frame = 0; frame < 120 && !match.canActivateSpecial; frame++) match.step(idle);
     assert.equal(match.canActivateSpecial, true);
     const reports = match.step({ ...idle, special: true });
-    assert.ok(reports.some(report => report.type === 'special' && report.attack === 'ultra' && report.phase === 'rise'));
+    assert.ok(reports.some(report => report.type === 'special' && report.attack === 'impact' && report.phase === 'charge'));
     assert.equal(match.techniques.charge, 0);
     assert.equal(match.techniques.selected, null);
   } finally { match.free(); }
 });
 
 test('ultra jump needs charge, spends it on takeoff, and lands with little sideways drift', () => {
-  const match = newMatch(() => 0.16, { practice: true });
+  const match = newMatch(() => 0.16, { practice: true, character: CHARACTERS[1] });
   const [player] = match.fighters;
   try {
     stepFor(match, 0.50);
@@ -107,8 +104,8 @@ test('ultra jump needs charge, spends it on takeoff, and lands with little sidew
   } finally { match.free(); }
 });
 
-test('big impact tucks, lands only on the right, and restores the right glove before releasing it', () => {
-  for (const side of [1, -1]) {
+test('big impact tucks, strikes straight ahead, respects guarding and restores the glove', () => {
+  for (const target of ['open', 'guard', 'miss']) {
     const match = newMatch(() => 0.5);
     const [player, cpu] = match.fighters;
     try {
@@ -116,14 +113,17 @@ test('big impact tucks, lands only on the right, and restores the right glove be
       fillGauge(match);
       const start = fighterPosition(player);
       const opposite = fighterPosition(cpu);
-      slide(cpu, start.x + side * 2.55 - opposite.x, start.z - 0.53 - opposite.z);
+      slide(cpu, start.x + (target === 'miss' ? 3.0 : 0.48) - opposite.x, start.z - 2.73 - opposite.z);
       const arm = player.arms[1];
       const glove = armTip(arm);
       const phases = new Set();
       const hits = [];
+      let guarded = false;
       let tuck = Infinity;
       let size = 1;
       for (let frame = 0; frame < 270; frame++) {
+        // The open target faces away, keeping its guarding arms behind its torso.
+        cpu.yaw = target === 'open' ? 0 : Math.PI;
         const reports = match.step({ ...idle, special: true, held: [false, true] }, false);
         assert.ok(Math.abs(glove.collider.radius() - glove.radius * arm.fistScale) < 0.001);
         const phase = player.special?.phase;
@@ -132,11 +132,13 @@ test('big impact tucks, lands only on the right, and restores the right glove be
         if (phase === 'charge' || phase === 'reset') assert.equal(arm.extension, 0);
         size = Math.max(size, arm.fistScale);
         hits.push(...reports.filter(report => report.type === 'hit' && report.attack === 'impact'));
+        guarded ||= reports.some(report => report.type === 'guard' && report.defender === 1);
         if (frame > 0 && !phase) break;
       }
       assert.deepEqual([...phases], ['charge', 'strike', 'return', 'reset']);
-      assert.ok(tuck < 0.63 && size > 2.1);
-      assert.equal(hits.length, side === 1 ? 1 : 0);
+      assert.ok(tuck < 0.63 && size > 2.1, `${target}: tuck ${tuck}; size ${size}`);
+      assert.equal(hits.length, target === 'open' ? 1 : 0, target);
+      if (target === 'guard') assert.ok(guarded);
       assert.equal(player.special, null);
       assert.equal(arm.fistScale, 1);
       assert.equal(arm.extension, 0);
@@ -147,7 +149,7 @@ test('big impact tucks, lands only on the right, and restores the right glove be
 });
 
 test('a tackle charges, hits a guarding arm once, and resumes normal movement', () => {
-  const match = newMatch(() => 0.92);
+  const match = newMatch(() => 0.92, { character: CHARACTERS[2] });
   const [player, cpu] = match.fighters;
   try {
     slide(player, 0, -2.15);
@@ -163,6 +165,8 @@ test('a tackle charges, hits a guarding arm once, and resumes normal movement', 
         yaw: frame === 0 ? 0 : Math.PI / 2, held: [true, true] }, false);
       for (const report of reports) if (report.type === 'special') phases.add(report.phase);
       if (player.special?.phase === 'dash') {
+        assert.equal(canAimFighter(player), true);
+        assert.deepEqual(player.arms.map(arm => arm.extension), [0, 0]);
         assert.equal(player.special.direction.x, 0);
         assert.equal(player.special.direction.z, -1);
         forward = Math.max(forward, -player.body.linvel().z);
@@ -200,5 +204,79 @@ test('big impact cannot keep the right arm locked against a corner', () => {
     assert.ok(Math.abs(fist.x) < RING && Math.abs(fist.z) < RING);
     match.step(input, false);
     assert.ok(player.arms[1].extension > 0);
+  } finally { match.free(); }
+});
+
+test('high jump responds to airborne input at a limited speed and lands', () => {
+  const match = newMatch(() => 0.25, { practice: true, character: CHARACTERS[1] });
+  const [player] = match.fighters;
+  try {
+    fillGauge(match);
+    match.step({ ...idle, special: true }, false);
+    let topSpeed = 0;
+    const origin = fighterPosition(player);
+    for (let frame = 0; frame < 240 && player.special; frame++) {
+      match.step({ ...idle, held: [true, false], yaw: Math.PI / 2 }, false);
+      const { x, z } = player.body.linvel();
+      topSpeed = Math.max(topSpeed, Math.hypot(x, z));
+    }
+    assert.ok(origin.x - fighterPosition(player).x > 0.35);
+    assert.ok(topSpeed < 3.6, `air speed ${topSpeed}`);
+    assert.equal(player.special, null);
+    assert.equal(player.grounded, true);
+  } finally { match.free(); }
+});
+
+test('teleport avoids a blocked wall landing, turns inward and restores arm control', () => {
+  const match = newMatch(() => 0.25, { character: CHARACTERS[3] });
+  const [player, cpu] = match.fighters;
+  try {
+    fillGauge(match);
+    const targetWall = -(RING - 0.82);
+    slide(cpu, 0, targetWall - fighterPosition(cpu).z);
+    const reports = [];
+    for (let frame = 0; frame < 70; frame++) {
+      reports.push(...match.step({ ...idle, special: frame === 0 }, false));
+    }
+    assert.deepEqual(reports.filter(r => r.type === 'special').map(r => r.phase), ['charge', 'warp']);
+    const facing = reports.find(r => r.type === 'reorient');
+    assert.ok(Math.abs(facing.yaw) > 3.13);
+    const landing = reports.find(r => r.phase === 'warp').point;
+    assert.ok(Math.abs(landing.x) > 1.1 && Math.abs(landing.z - targetWall) < 0.05);
+    assert.equal(player.special, null);
+    assert.equal(match.techniques.charge, 0);
+    match.step({ ...idle, yaw: facing.yaw, held: [true, false] }, false);
+    assert.ok(player.arms[0].extension > 0);
+    for (const arm of player.arms) assert.ok(Math.abs(armTip(arm).link.translation().z) < RING);
+  } finally { match.free(); }
+});
+
+test('neo kururin makes one turn and hits a guarding opponent through the real glove', () => {
+  const match = newMatch(() => 0.25, { character: CHARACTERS[4] });
+  const [player, cpu] = match.fighters;
+  try {
+    fillGauge(match);
+    const origin = fighterPosition(player);
+    const opponent = fighterPosition(cpu);
+    slide(cpu, origin.x - opponent.x, origin.z - 2.00 - opponent.z);
+    const turn = [];
+    const reports = [];
+    const eligibility = [];
+    for (let frame = 0; frame < 155; frame++) {
+      reports.push(...match.step({ ...idle, special: frame === 0, yaw: frame ? 1 : 0, held: [true, true] }, false));
+      if (player.special?.phase === 'spin') {
+        turn.push(player.body.rotation().w);
+        eligibility.push(canAimFighter(player));
+      }
+      if (frame > 0 && !player.special) break;
+    }
+    assert.deepEqual(reports.filter(r => r.type === 'special').map(r => r.phase), ['charge', 'spin', 'recover']);
+    assert.ok(Math.abs(turn[0] - 1) < 0.08 && Math.abs(turn.at(-1) + 1) < 0.08);
+    assert.ok(eligibility.length > 20 && eligibility.every(allowed => !allowed));
+    const hits = reports.filter(r => r.attack === 'spin' && r.type === 'hit');
+    assert.equal(hits.length, 1);
+    assert.ok(hits[0].piercesGuard && hits[0].guardContact && cpu.hp < 100);
+    assert.equal(player.special, null);
+    assert.ok(Math.hypot(origin.x - fighterPosition(player).x, origin.z - fighterPosition(player).z) < 0.45);
   } finally { match.free(); }
 });

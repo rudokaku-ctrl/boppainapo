@@ -76,7 +76,7 @@ export function createCombatCamera() {
     const bump = knockback?.large === false ? 0 : shake * (1 - blend) * 0.043;
     camera.position.copy(playerPosition);
     camera.position.x += Math.sin(time * 88) * bump;
-    camera.position.y += 1.045 + Math.cos(time * 71) * bump;
+    camera.position.y += 1.045 * (player.stats?.size[1] ?? 1) + Math.cos(time * 71) * bump;
     keepInside(camera.position);
     const pitch = clampViewPitch(input.pitch + Math.sin(time * 63) * bump);
     firstRotation.setFromEuler(new Euler(pitch, input.yaw,

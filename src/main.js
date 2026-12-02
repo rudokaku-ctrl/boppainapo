@@ -1,4 +1,4 @@
-import { canControlFighter, newMatch, preparePhysics, STEP } from './physics.js';
+import { canAimFighter, canControlFighter, newMatch, preparePhysics, STEP } from './physics.js';
 import { createView } from './visuals.js';
 import { clampViewPitch, GAME_KEYS, readControls } from './input.js';
 import { bindTouchPad, createTouchInput, isTouchPointer } from './touch.js';
@@ -65,7 +65,7 @@ const segments = Array.from({ length: GAUGE_MAX }, () => document.createElement(
 technique.meter.setAttribute('aria-valuemax', GAUGE_MAX);
 technique.meter.append(...segments);
 const specialPhaseText = { charge: '溜め', strike: '攻撃', return: '拳を戻す', reset: '右腕を戻す', rise: 'ジャンプ',
-  land: '着地', dash: '突進', recover: '復帰' };
+  land: '着地', dash: '突進', recover: '復帰', warp: '転移', spin: '回転攻撃' };
 
 function syncControlVisibility() {
   game.classList.toggle('is-touch', touchMode);
@@ -224,6 +224,7 @@ function openSelection(practice) {
   selectedCharacter = null;
   selectingPractice = practice;
   previewAge = 0;
+  showCharacterDetails(DEFAULT_CHARACTER);
   select('select-mode').textContent = practice ? 'テストプレイ' : '対戦';
   selectStart.textContent = practice ? 'テストプレイ開始' : '対戦開始';
   for (const slot of roster.children) slot.setAttribute('aria-pressed', 'false');
@@ -232,11 +233,19 @@ function openSelection(practice) {
   roster.firstElementChild?.focus({ preventScroll: true });
 }
 
+function showCharacterDetails(character) {
+  select('selected-name').textContent = character.name;
+  select('selected-type').textContent = character.type;
+  select('selected-technique').textContent = `${character.special.icon} ${character.special.name}`;
+  selection.style.setProperty('--fighter-accent', character.accent);
+}
+
 function populateRoster() {
   roster.replaceChildren(...CHARACTERS.map(character => {
     const slot = document.createElement('button');
     slot.type = 'button';
     slot.className = 'character-slot';
+    slot.style.setProperty('--slot-accent', character.accent);
     slot.setAttribute('aria-pressed', 'false');
     const image = document.createElement('img');
     image.src = view.portrait(character);
@@ -247,6 +256,7 @@ function populateRoster() {
     slot.addEventListener('click', () => {
       if (starting) return;
       selectedCharacter = character;
+      showCharacterDetails(character);
       previewAge = 0;
       for (const other of roster.children) other.setAttribute('aria-pressed', String(other === slot));
       syncStartButtons();
@@ -398,7 +408,7 @@ window.addEventListener('mouseup', event => {
   if (index >= 0) buttons[index] = false;
 });
 document.addEventListener('mousemove', event => {
-  if (touchMode || !canPlay() || match.fighters[0].special || (!fallback && document.pointerLockElement !== canvas)) return;
+  if (touchMode || !canPlay() || !canAimFighter(match.fighters[0]) || (!fallback && document.pointerLockElement !== canvas)) return;
   if (fallback && event.target !== canvas) return;
   turn(Math.max(-260, Math.min(260, event.movementX)), event.movementY, 0.0032, 0.0028);
 });
@@ -421,7 +431,7 @@ function renderTechniques() {
   const ready = canPlay() && match.canActivateSpecial;
   technique.hud.toggleAttribute('data-ready', ready);
   touchSpecial.disabled = !ready;
-  const icon = selected?.icon ?? '✦';
+  const icon = match.fighters[0].character.special.icon;
   if (specialIcon.textContent !== icon) specialIcon.textContent = icon;
   const label = selected ? `スペシャル技、${selected.name}` : 'スペシャル技';
   if (touchSpecial.getAttribute('aria-label') !== label) touchSpecial.setAttribute('aria-label', label);
@@ -457,7 +467,14 @@ function updateMatch() {
     input.held = input.held.map((held, index) => held || touched[index]);
   }
   for (const report of match.step(input)) {
+    if (report.type === 'reorient') {
+      look.yaw = report.yaw;
+      look.pitch = 0;
+      touch.consumeLook();
+      continue;
+    }
     view.burst(report);
+    if (report.type === 'special' && report.attack === 'teleport') flash = Math.max(flash, 0.9);
     if (report.type === 'special' && report.strength > 0.8) {
       sound('guard', 0.74);
       shake = Math.max(shake, 0.48);
@@ -493,7 +510,7 @@ function render(now) {
     const character = selectedCharacter ?? DEFAULT_CHARACTER;
     previewAge += dt;
     const motion = selectedCharacter && !reducedMotion.matches;
-    const angle = Math.PI - 0.30 + (motion ? 0.82 * previewAge + 5.5 * (1 - Math.exp(-2.9 * previewAge)) : 0);
+    const angle = Math.PI - 0.30 + (motion ? 0.70 * previewAge : 0);
     view.renderSelection(character, characterStage, angle);
     requestAnimationFrame(render);
     return;
@@ -501,7 +518,7 @@ function render(now) {
   if (screen === 'play' && !rotationBlocked) {
     if (touchMode) {
       const delta = touch.consumeLook();
-      if (canPlay() && !match.fighters[0].special) turn(delta.x, delta.y, 0.006, 0.005);
+      if (canPlay() && canAimFighter(match.fighters[0])) turn(delta.x, delta.y, 0.006, 0.005);
     }
     timeBank += dt;
     while (timeBank >= STEP && screen === 'play') {

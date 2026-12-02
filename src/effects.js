@@ -59,11 +59,12 @@ export function createEffects(scene) {
 
   function burst({ type, point, strength, attack, direction, hard, launched, blocked }) {
     const travel = direction ?? still;
-    const heat = { hook: 0x75f5ff, slam: 0xffab69, impact: 0xffca55, tackle: 0xf5a5ff }[attack] ?? 0xffdf65;
+    const heat = { hook: 0x75f5ff, slam: 0xffab69, impact: 0xffca55, tackle: 0xff8755,
+      spin: 0xffedaa, teleport: 0x7645b8, ultra: 0x87fbd3 }[attack] ?? 0xffdf65;
     if (type === 'special') {
-      const color = attack === 'ultra' ? 0x87fbd3 : attack === 'impact' ? 0xffca55 : 0xf5a5ff;
+      const color = heat;
       emit('ring', point, color, 0.68 + strength * 1.10, 0.30, still);
-      emit('star', point, 0xfff9d8, 0.45 + strength * 0.54, 0.19, still);
+      emit('star', point, attack === 'teleport' ? 0x352050 : 0xfff9d8, 0.45 + strength * 0.54, 0.19, still);
       for (let i = 0; i < 5; i++) {
         spread.set(Math.cos(i * 1.26), 0.5, Math.sin(i * 1.26)).multiplyScalar(2 * strength);
         emit('pixel', point, color, 0.31, 0.19 + i * 0.015, spread);

@@ -1,7 +1,7 @@
 import R from '@dimforge/rapier3d-compat';
 import { Euler, Quaternion, Vector3 } from 'three';
 import { createTechniqueGauge } from './techniques.js';
-import { DEFAULT_CHARACTER } from './characters.js';
+import { CPU_CHARACTER, DEFAULT_CHARACTER } from './characters.js';
 
 export const STEP = 1 / 120;
 export const RING = 5.7;
@@ -40,6 +40,8 @@ const insideRing = (point, radius) => {
 
 export const fighterPosition = fighter => from(fighter.body.translation());
 export const canControlFighter = fighter => fighter.hp > 0 && (fighter.phase === 'ready' || fighter.knockback?.large === false);
+export const canAimFighter = fighter => canControlFighter(fighter)
+  && (!fighter.special || ['ultra', 'tackle'].includes(fighter.special.id));
 export const armTip = arm => arm.links.at(-1);
 export const fighterRotation = fighter => {
   const { x, y, z, w } = fighter.body.rotation();
@@ -48,53 +50,56 @@ export const fighterRotation = fighter => {
 export const shoulderPosition = (fighter, arm) => arm.anchor.clone()
   .applyQuaternion(fighterRotation(fighter)).add(fighterPosition(fighter));
 
-function makeFighter(world, contacts, id, z, yaw) {
+function makeFighter(world, contacts, id, z, yaw, character) {
+  const stats = character.stats;
+  const [width, height, depth] = stats.size;
+  const girth = Math.max(width, depth);
   const opponent = 1 - id;
   const opposing = BODY_BIT[opponent] | ARM_BIT[opponent] | FIST_BIT[opponent];
   const bodyGroup = groups(BODY_BIT[id], env | opposing | FIST_BIT[id]);
   const armGroup = groups(ARM_BIT[id], env | opposing);
   const fistGroup = groups(FIST_BIT[id], env | opposing | BODY_BIT[id]);
-  const body = world.createRigidBody(R.RigidBodyDesc.dynamic().setTranslation(0, BODY_Y, z)
+  const body = world.createRigidBody(R.RigidBodyDesc.dynamic().setTranslation(0, BODY_Y * height, z)
     .setRotation(yawRotation(yaw)).setLinearDamping(LINEAR_DRAG).setAngularDamping(0.7)
-    .setAdditionalMass(5.5).setCcdEnabled(true));
-  const foot = world.createCollider(R.ColliderDesc.ball(0.36).setTranslation(0, -0.50, 0)
+    .setAdditionalMass(5.5 * stats.weight).setCcdEnabled(true));
+  const foot = world.createCollider(R.ColliderDesc.ball(0.36 * height).setTranslation(0, -0.50 * height, 0)
     .setMass(0.8).setFriction(0.14).setFrictionCombineRule(R.CoefficientCombineRule.Min).setRestitution(0)
     .setCollisionGroups(groups(BODY_BIT[id], env)), body);
-  const fighter = { id, body, yaw, bodyYaw: yaw, pitch: 0, hp: 100, special: null,
+  const fighter = { id, character, stats, body, yaw, bodyYaw: yaw, pitch: 0, hp: 100, special: null,
     immuneUntil: 0, wobble: 0, landing: 0, tilt: v(), arms: [],
     foot, hull: [foot], grounded: true, phase: 'ready', phaseSince: 0,
     leaves: v(), leafVelocity: v(), previousVelocity: v() };
   function hurtbox(shape, y, kind) {
-    const collider = world.createCollider(shape.setTranslation(0, y, 0)
+    const collider = world.createCollider(shape.setTranslation(0, y * height, 0)
       .setCollisionGroups(bodyGroup).setFriction(0.20).setFrictionCombineRule(R.CoefficientCombineRule.Min).setRestitution(0.12), body);
     contacts.set(collider.handle, { fighter, collider, kind });
     fighter.hull.push(collider);
     return collider;
   }
-  fighter.torso = hurtbox(R.ColliderDesc.capsule(0.25, 0.50), 0.08, 'body');
-  hurtbox(R.ColliderDesc.ball(0.42), 0.64, 'head');
+  fighter.torso = hurtbox(R.ColliderDesc.capsule(0.25 * height + 0.50 * (height - girth), 0.50 * girth), 0.08, 'body');
+  hurtbox(R.ColliderDesc.ball(0.42 * girth), 0.64, 'head');
 
   for (const side of [-1, 1]) {
     const arm = { side, extension: 0, planted: false, links: [], shieldUntil: 0,
       aimPitch: 0, aimYaw: yaw, attack: 'jab', attackTime: 0, extensionRate: 0, fistScale: 1, fistGroup,
       grip: null, wantsGrip: false, usedGrip: false, nextGrip: 0, nextTrail: 0, nextDust: 0,
-      bounceAt: -Infinity, anchor: v(side * 0.50, 0.64, -0.20) };
+      bounceAt: -Infinity, anchor: v(side * 0.50 * width, 0.64 * height, -0.20 * depth) };
     const shoulder = shoulderPosition(fighter, arm);
     let previous = body;
     for (let i = 0; i < SEGMENTS; i++) {
       const fist = i === SEGMENTS - 1;
-      const local = v(-side * 0.19 * (i + 1) / SEGMENTS, -0.23, -0.185 * (i + 1));
+      const local = v(-side * 0.19 * width * (i + 1) / SEGMENTS, -0.23 * height, -0.185 * stats.reach * (i + 1));
       local.y *= Math.sin((i + 1) / SEGMENTS * 2.1);
       const position = local.applyQuaternion(yawRotation(yaw)).add(shoulder);
       const mass = fist ? 1.15 : 0.34 + (SEGMENTS - i) * 0.047;
-      const radius = fist ? 0.285 : 0.135 - i * 0.005;
+      const radius = (fist ? 0.285 : 0.135 - i * 0.005) * stats.armWidth;
       const link = world.createRigidBody(R.RigidBodyDesc.dynamic()
         .setTranslation(...position.toArray()).setLinearDamping(LINEAR_DRAG)
         .setAngularDamping(3.5).setGravityScale(0.6).setCanSleep(false).setCcdEnabled(fist));
       const collider = world.createCollider(R.ColliderDesc.ball(radius)
         .setMass(mass).setContactSkin(fist ? 0.045 : 0).setFriction(fist ? FIST_SLIDE : 0.30).setRestitution(fist ? 0.04 : 0.20).setCollisionGroups(fist ? fistGroup : armGroup)
         .setActiveEvents(fist ? R.ActiveEvents.COLLISION_EVENTS : 0), link);
-      const joint = world.createImpulseJoint(R.JointData.rope(LIMIT, i === 0 ? arm.anchor : zero, zero),
+      const joint = world.createImpulseJoint(R.JointData.rope(LIMIT * Math.max(0.90, stats.reach), i === 0 ? arm.anchor : zero, zero),
         previous, link, true);
       joint.setContactsEnabled(false);
       const part = { fighter, arm, collider, link, mass, radius, kind: fist ? 'fist' : 'link', velocity: v() };
@@ -111,23 +116,23 @@ function steerArm(fighter, arm, held, pose = {}) {
   const { yaw = fighter.yaw, pitch = fighter.pitch, loose = false, swing = 0, floor = false,
     specialReach = null, returnToGuard = false } = pose;
   const previousExtension = arm.extension;
-  arm.extension = clamp(arm.extension + (held ? 5.9 : -7.8) * STEP, 0, 1);
+  arm.extension = clamp(arm.extension + (held ? 5.9 : -7.8) * fighter.stats.response * STEP, 0, 1);
   arm.extensionRate += (Math.max(0, (arm.extension - previousExtension) / STEP) - arm.extensionRate) * STEP * 15;
   const extension = arm.extension;
   const smooth = extension * (0.42 + 0.58 * extension * (3 - 2 * extension));
-  const reach = 1.11 + 1.85 * smooth;
+  const reach = (1.11 + 1.85 * smooth) * fighter.stats.reach;
   const shoulder = shoulderPosition(fighter, arm);
   const attackPitch = Math.max(pitch, -0.25 - smooth * 1.32);
   const aim = loose ? fighterRotation(fighter) : aimRotation(yaw, attackPitch);
   const flatAim = yawRotation(yaw);
   const floorBlend = floor ? clamp((-pitch - 0.33) / 0.32, 0, 1) * clamp(extension * 2.5, 0, 1) : 0;
   const sightReach = (shoulder.y - 0.25) / Math.tan(Math.max(0.36, -pitch));
-  const flatReach = clamp(sightReach, 0.30 + 0.31 * smooth, 0.47 + 1.90 * smooth);
+  const flatReach = clamp(sightReach, 0.30 + 0.31 * smooth, (0.47 + 1.90 * smooth) * fighter.stats.reach);
   const downReach = clamp(shoulder.y + 0.28, 0, 2.45);
   const grip = arm.grip;
   const toPlant = grip?.point.clone().sub(shoulder);
   const floorLength = Math.hypot(flatReach, Math.max(0, downReach - 0.35));
-  const targetLength = grip ? clamp(toPlant.length() * 0.89, 0.95, 3.08) : Math.max(reach, floorLength);
+  const targetLength = grip ? clamp(toPlant.length() * 0.89, 0.95, 3.08 * Math.max(0.9, fighter.stats.reach)) : Math.max(reach, floorLength);
   const gap = (specialReach ? Math.max(0.48, specialReach.length())
     : reach + (targetLength - reach) * (grip ? 1 : floorBlend)) / SEGMENTS;
   const bodyVelocity = from(fighter.body.linvel());
@@ -199,8 +204,8 @@ function pullOnGrip(fighter, arm, shoulder) {
   const gloveSpeed = from(glove.link.linvel()).setY(0);
   // Compliant contact anchor. It can slip under load and disappears when contact is lost.
   const playerGrip = fighter.id === 0;
-  const anchorForce = drift.multiplyScalar(playerGrip ? 720 : 510)
-    .addScaledVector(gloveSpeed, playerGrip ? -54 : -43).clampLength(0, playerGrip ? 180 : 130);
+  const anchorForce = drift.multiplyScalar((playerGrip ? 720 : 510) * fighter.stats.grip)
+    .addScaledVector(gloveSpeed, playerGrip ? -54 : -43).clampLength(0, (playerGrip ? 180 : 130) * fighter.stats.grip);
   glove.link.applyImpulse(anchorForce.multiplyScalar(STEP), true);
 
   const releasing = arm.grip.releasing;
@@ -210,7 +215,7 @@ function pullOnGrip(fighter, arm, shoulder) {
   const speed = from(fighter.body.linvel()).dot(axis);
   const force = releasing ? clamp((distance - 0.14) * 184 - speed * 19, 0, 153)
     : clamp((distance - 0.18) * 111 - speed * 12, 0, 101);
-  const impulse = axis.multiplyScalar(force * STEP);
+  const impulse = axis.multiplyScalar(force * fighter.stats.move * Math.min(1.15, fighter.stats.grip) * STEP);
   const attachment = from(fighter.body.worldCom()).lerp(shoulder, 0.28);
   fighter.body.applyImpulseAtPoint(impulse, attachment, true);
   glove.link.applyImpulse(impulse.negate(), true);
@@ -226,7 +231,7 @@ function steerAimedArm(fighter, arm, held, yaw, pitch, time, floor) {
   } else if (time >= arm.attackTime || !held) {
     arm.attack = 'jab';
   }
-  const follow = 1 - Math.exp(-STEP * (25 - arm.extension * 8));
+  const follow = 1 - Math.exp(-STEP * (25 - arm.extension * 8) * fighter.stats.response * (fighter.grounded ? 1 : fighter.stats.air));
   arm.aimYaw += turn * follow;
   arm.aimPitch += tilt * follow;
   arm.wantsGrip = held && floor && pitch < GRIP_PITCH;
@@ -235,7 +240,7 @@ function steerAimedArm(fighter, arm, held, yaw, pitch, time, floor) {
     if (!held && !arm.grip.releasing) {
       // Keep the contact point while the arm retracts, including when the player looks away.
       arm.grip.releasing = true;
-      arm.grip.until = time + GRIP_RELEASE_TIME;
+      arm.grip.until = time + GRIP_RELEASE_TIME * fighter.stats.grip;
     }
     if (time >= arm.grip.until || (held && arm.grip.releasing)) arm.grip = null;
   } else if (!arm.wantsGrip || (arm.grip && time >= arm.grip.until)) {
@@ -315,6 +320,7 @@ function launch(fighter, direction, point, power, time, attack) {
   const brace = fighter.arms.filter(arm => arm.planted && arm.extension < 0.46).length;
   const velocity = direction.clone().multiplyScalar((5.4 + power * 3.8) * (1 - 0.10 * brace));
   velocity.y = attack === 'slam' ? -1.7 - power * 2.7 : (2.65 + power * 1.85) * (1 - 0.055 * brace);
+  velocity.divideScalar(fighter.stats.resistance);
   const mass = body.mass();
   const lever = point.clone().sub(from(body.worldCom())).clampLength(0, 0.43);
   const contact = from(body.worldCom()).add(lever);
@@ -343,7 +349,8 @@ function driveRecoveringBody(fighter, time) {
   if (upright < 0.91) {
     // Clear a pinned corner without adding any horizontal motion.
     const position = fighterPosition(fighter);
-    if (position.y < BODY_Y) body.setTranslation(position.setY(BODY_Y), true);
+    const standingHeight = BODY_Y * fighter.stats.size[1];
+    if (position.y < standingHeight) body.setTranslation(position.setY(standingHeight), true);
     body.setAngvel(v(), true);
     body.setRotation(yawRotation(fighter.bodyYaw), true);
   }
@@ -456,15 +463,14 @@ export function newMatch(random = Math.random, { practice = false, character = D
       .setRestitutionCombineRule(R.CoefficientCombineRule.Max), fixed),
     inward: v(Math.sign(-x), 0, Math.sign(-z)),
   }));
-  const fighters = [makeFighter(world, contacts, 0, practice ? 0 : 2.15, 0)];
-  fighters[0].character = character;
-  if (!practice) fighters.push(makeFighter(world, contacts, 1, -2.15, Math.PI));
+  const fighters = [makeFighter(world, contacts, 0, practice ? 0 : 2.15, 0, character)];
+  if (!practice) fighters.push(makeFighter(world, contacts, 1, -2.15, Math.PI, CPU_CHARACTER));
   const ai = { start: 0, attack: 0, recover: 0.55, guard: 0, side: 0, error: 0, height: 0, move: 0, stroke: null, walkingSide: 0 };
   let time = 0;
   let winner = null;
   const hitPairs = [];
   const reports = [];
-  const techniques = createTechniqueGauge(random);
+  const techniques = createTechniqueGauge(character.special);
 
   function specialPhase(fighter, phase) {
     const move = fighter.special;
@@ -473,7 +479,7 @@ export function newMatch(random = Math.random, { practice = false, character = D
     const point = move.id === 'impact' ? from(armTip(fighter.arms[1]).link.translation())
       : fighterPosition(fighter).add(v(0, phase === 'land' ? -0.72 : 0.18, 0));
     reports.push({ type: 'special', attack: move.id, phase, point, direction: move.direction,
-      strength: phase === 'strike' || phase === 'rise' || phase === 'dash' ? 1 : 0.52 });
+      strength: ['strike', 'rise', 'dash', 'warp', 'spin'].includes(phase) ? 1 : 0.52 });
   }
 
   function canActivateSpecial(fighter) {
@@ -486,8 +492,8 @@ export function newMatch(random = Math.random, { practice = false, character = D
     if (!canActivateSpecial(fighter)) return;
     const { id, name } = techniques.spend();
     const yaw = fighter.yaw;
-    const direction = (id === 'impact' ? v(1, 0, -0.16) : v(0, 0, -1)).applyQuaternion(yawRotation(yaw)).normalize();
-    fighter.special = { id, name, yaw, direction, hit: false, nextTrail: 0 };
+    const direction = v(0, 0, -1).applyQuaternion(yawRotation(yaw));
+    fighter.special = { id, name, yaw, direction, nextTrail: 0, hit: false };
     for (const arm of fighter.arms) {
       arm.grip = null;
       arm.wantsGrip = false;
@@ -549,14 +555,64 @@ export function newMatch(random = Math.random, { practice = false, character = D
     if (phase === 'return') {
       scaleFist(arm, 1 + (move.returnScale - 1) * (1 - clamp(progress / 0.20, 0, 1)));
     } else {
-      scaleFist(arm, strike ? 1.22 + 1.16 * clamp(progress / 0.12, 0, 1) : 1 + 0.22 * clamp(progress / 0.29, 0, 1));
+      scaleFist(arm, strike ? 2.38 : 1 + 1.38 * clamp((progress - 0.15) / 0.14, 0, 1));
       move.returnScale = arm.fistScale;
     }
     steerArm(fighter, arm, strike && ready, { yaw: move.yaw, loose: !ready,
-      specialReach: strike ? v(2.98, -0.13, -0.44) : hand });
+      specialReach: strike ? v(0, -0.13, -3.02) : hand });
   }
 
-  function driveSpecial(fighter) {
+  function teleport(fighter, move, cpu) {
+    const origin = fighterPosition(fighter);
+    const limit = RING - 0.82;
+    const { x, z } = move.direction;
+    const tx = Math.abs(x) < 1e-6 ? Infinity : ((x > 0 ? limit : -limit) - origin.x) / x;
+    const tz = Math.abs(z) < 1e-6 ? Infinity : ((z > 0 ? limit : -limit) - origin.z) / z;
+    const point = origin.clone().addScaledVector(move.direction, Math.max(0, Math.min(tx, tz)));
+    point.x = clamp(point.x, -limit, limit);
+    point.z = clamp(point.z, -limit, limit);
+    point.y = BODY_Y * fighter.stats.size[1] + 0.07;
+    const inward = tx < tz ? v(-Math.sign(x), 0, 0) : v(0, 0, -Math.sign(z));
+    if (cpu) {
+      const opponent = fighterPosition(cpu);
+      const tangent = v(inward.z, 0, -inward.x);
+      for (const offset of [0, 1.35, -1.35, 2.70, -2.70]) {
+        const candidate = point.clone().addScaledVector(tangent, offset);
+        if (Math.max(Math.abs(candidate.x), Math.abs(candidate.z)) <= limit + 1e-6
+          && Math.hypot(candidate.x - opponent.x, candidate.z - opponent.z) > 1.25) {
+          point.copy(candidate);
+          break;
+        }
+      }
+    }
+    const yaw = Math.atan2(-inward.x, -inward.z);
+    const rotation = yawRotation(yaw);
+    fighter.body.setTranslation(point, true);
+    fighter.body.setRotation(rotation, true);
+    fighter.body.setLinvel(zero, true);
+    fighter.body.setAngvel(zero, true);
+    fighter.pitch = 0;
+    fighter.yaw = fighter.bodyYaw = yaw;
+    move.yaw = yaw;
+    for (const arm of fighter.arms) {
+      const shoulder = shoulderPosition(fighter, arm);
+      arm.extension = arm.extensionRate = 0;
+      arm.aimYaw = yaw;
+      arm.aimPitch = 0;
+      arm.planted = arm.usedGrip = false;
+      for (const [i, { link, radius }] of arm.links.entries()) {
+        const t = (i + 1) / SEGMENTS;
+        const local = v(-arm.side * 0.20 * t, -0.31 * Math.sin(t * 2.15), -1.11 * fighter.stats.reach * t);
+        link.setTranslation(insideRing(local.applyQuaternion(rotation).add(shoulder), radius), true);
+        link.setLinvel(zero, true);
+        link.setAngvel(zero, true);
+      }
+    }
+    specialPhase(fighter, 'warp');
+    reports.push({ type: 'reorient', yaw });
+  }
+
+  function driveSpecial(fighter, input, cpu) {
     const move = fighter.special;
     if (!move) return;
     if (fighter.phase !== 'ready' || winner !== null) {
@@ -569,14 +625,38 @@ export function newMatch(random = Math.random, { practice = false, character = D
       }
       return;
     }
+    const age = time - move.since;
     if (move.id === 'impact') {
       driveImpact(fighter, move);
     } else if (move.id === 'ultra') {
-      if (move.phase === 'land' && time - move.since >= 0.22) fighter.special = null;
-    } else {
-      const age = time - move.since;
+      if (move.phase === 'land' && age >= 0.22) fighter.special = null;
+      if (move.phase === 'rise' && age > 0.10 && input.held.some(Boolean)) {
+        const direction = v(0, 0, -1).applyQuaternion(yawRotation(fighter.yaw));
+        const velocity = from(fighter.body.linvel()).setY(0);
+        const correction = direction.multiplyScalar(2.35).sub(velocity).clampLength(0, 4.2 * STEP);
+        fighter.body.applyImpulse(correction.multiplyScalar(fighter.body.mass()), true);
+      }
+    } else if (move.id === 'teleport') {
+      if (move.phase === 'charge' && age >= 0.16) teleport(fighter, move, cpu);
+      else if (move.phase === 'warp' && age >= 0.22) fighter.special = null;
+    } else if (move.id === 'spin') {
+      if (move.phase === 'charge' && age >= 0.17) specialPhase(fighter, 'spin');
+      if (move.phase === 'spin') {
+        const progress = clamp((time - move.since) / 0.56, 0, 1);
+        const yaw = move.yaw + progress * Math.PI * 2;
+        fighter.body.setRotation(yawRotation(yaw), true);
+        fighter.body.setAngvel(zero, true);
+        const planar = from(fighter.body.linvel()).setY(0);
+        fighter.body.applyImpulse(planar.multiplyScalar(-0.26 * fighter.body.mass()), true);
+        for (const arm of fighter.arms) {
+          steerArm(fighter, arm, true, { yaw: yaw + 0.52, specialReach: v(arm.side * 1.48, -0.25, -0.47) });
+        }
+        if (progress === 1) specialPhase(fighter, 'recover');
+      } else if (move.phase === 'recover' && age >= 0.30) fighter.special = null;
+    } else if (move.id === 'tackle') {
       if (move.phase === 'charge') {
-        brakeTackle(fighter, move.direction, STEP * 15);
+        const planar = from(fighter.body.linvel()).setY(0);
+        fighter.body.applyImpulse(planar.multiplyScalar(-STEP * 20 * fighter.body.mass()), true);
         if (age >= 0.28) specialPhase(fighter, 'dash');
       } else if (move.phase === 'dash' && age >= 0.33) {
         brakeTackle(fighter, move.direction, 0.78);
@@ -592,11 +672,11 @@ export function newMatch(random = Math.random, { practice = false, character = D
     }
   }
 
-  function specialContact(source, targets, direction) {
+  function specialContact(source, targets, direction = null) {
     const origin = from(source.translation());
     for (const target of targets) {
       const ahead = from(target.translation()).sub(origin);
-      if (ahead.dot(direction) < -0.24) continue;
+      if (direction && ahead.dot(direction) < -0.24) continue;
       let point;
       world.contactPair(source, target, manifold => {
         if (!point && manifold.numSolverContacts()) point = from(manifold.solverContactPoint(0));
@@ -611,36 +691,53 @@ export function newMatch(random = Math.random, { practice = false, character = D
     if (!move || winner !== null || player.phase !== 'ready') return;
     const tackle = move.id === 'tackle' && move.phase === 'dash';
     const impact = move.id === 'impact' && move.phase === 'strike';
-    if (!tackle && !impact) return;
-    const source = tackle ? player.torso : armTip(player.arms[1]).collider;
+    const spin = move.id === 'spin' && move.phase === 'spin';
+    if (!tackle && !impact && !spin) return;
+    const sources = tackle ? [player.torso] : spin ? player.arms.map(arm => armTip(arm).collider)
+      : [armTip(player.arms[1]).collider];
     if (time >= move.nextTrail) {
       move.nextTrail = time + 0.047;
-      reports.push({ type: 'swing', attack: move.id, point: from(source.translation()), direction: move.direction, strength: 0.84 });
+      for (const source of sources) {
+        const direction = spin ? from(source.parent().linvel()).normalize() : move.direction;
+        reports.push({ type: 'swing', attack: move.id, point: from(source.translation()), direction, strength: 0.84 });
+      }
     }
     if (!move.hit && cpu && cpu.phase === 'ready' && cpu.immuneUntil <= time) {
-      const speed = tackle ? player.velocity : armTip(player.arms[1]).velocity;
-      if (speed.dot(move.direction) > 2.4) {
-        const bodyContact = specialContact(source, cpu.hull.slice(1), move.direction);
-        const guardContact = tackle && !bodyContact && specialContact(source,
-          cpu.arms.flatMap(arm => arm.links.map(part => part.collider)), move.direction);
+      const guardArms = cpu.arms.filter(arm => !impact || arm.extension < 0.52);
+      const guards = guardArms.flatMap(arm => arm.links.map(part => part.collider));
+      for (const source of sources) {
+        const speed = tackle ? player.velocity : contacts.get(source.handle).velocity;
+        const direction = spin ? speed.clone().setY(0).normalize() : move.direction;
+        if (speed.dot(direction) <= (spin ? 1.15 : 2.4)) continue;
+        const guardContact = specialContact(source, guards, spin ? null : direction);
+        if (impact && guardContact) {
+          move.hit = true;
+          reports.push({ type: 'guard', defender: cpu.id, point: guardContact, strength: 0.95 });
+          const fist = armTip(player.arms[1]);
+          fist.link.applyImpulse(direction.clone().multiplyScalar(-fist.mass * 2), true);
+          specialPhase(player, 'return');
+          break;
+        }
+        const bodyContact = specialContact(source, cpu.hull.slice(1), spin ? null : direction);
         const point = bodyContact || guardContact;
         if (point) {
           move.hit = true;
-          const damage = tackle ? 34 : 39;
+          const damage = tackle ? 34 : spin ? 30 : 39;
           cpu.hp = Math.max(0, cpu.hp - damage);
-          launch(cpu, move.direction, point, tackle ? 0.86 : 1, time, move.id);
-          cpu.tilt.copy(move.direction);
+          launch(cpu, direction, point, tackle ? 0.94 : spin ? 0.75 : 1, time, move.id);
+          cpu.tilt.copy(direction);
           cpu.wobble = 1.1;
-          reports.push({ type: 'hit', attack: move.id, attacker: player.id, defender: cpu.id, direction: move.direction,
+          reports.push({ type: 'hit', attack: move.id, attacker: player.id, defender: cpu.id, direction,
             strength: 1, launched: true, largeKnockback: cpu.knockback.large, point, damage,
-            piercesGuard: tackle, guardContact: Boolean(guardContact) });
+            piercesGuard: tackle || spin, guardContact: Boolean(guardContact) });
           if (cpu.hp <= 0) winner = player.id;
+          break;
         }
       }
     }
     if (tackle) {
       const wall = walls.find(wall => move.direction.dot(wall.inward) < -0.12
-        && specialContact(source, [wall.collider], move.direction));
+        && specialContact(player.torso, [wall.collider], move.direction));
       if (wall || move.hit) {
         brakeTackle(player, move.direction, 0.84);
         specialPhase(player, 'recover');
@@ -679,6 +776,7 @@ export function newMatch(random = Math.random, { practice = false, character = D
       if (!target.arm || attacker.arm.extension < 0.24 || attacker.arm.grip) continue;
       if (attacker.fighter.special && !(attacker.fighter.special.id === 'impact' && attacker.arm.side < 0)) continue;
       if (target.fighter.special?.id === 'impact' && target.arm.side > 0) continue;
+      if (['tackle', 'spin', 'teleport'].includes(target.fighter.special?.id)) continue;
       const short = target.arm.extension < 0.52;
       const speed = attacker.velocity.clone().sub(target.velocity).length();
       if (!short || speed < 2.45) continue;
@@ -727,7 +825,7 @@ export function newMatch(random = Math.random, { practice = false, character = D
       const blocked = attacker.arm.shieldUntil >= time;
       const attack = arm.attack;
       const bonus = attack === 'jab' ? arm.extensionRate * 0.061 : attack === 'slam' ? Math.max(0, -relative.y) * 0.037 : 0.09;
-      const damage = clamp((impact - 2.15) * attacker.mass * 3.0 * (1 + bonus), 1, 35)
+      const damage = clamp((impact - 2.15) * attacker.mass * 3.0 * (1 + bonus), 1, 35) * attacker.fighter.stats.power
         * (target.kind === 'head' ? 1.13 : 1) * (blocked ? 0.32 : 1);
       if (damage < 1) continue;
 
@@ -743,14 +841,14 @@ export function newMatch(random = Math.random, { practice = false, character = D
       horizontal.normalize();
       const open = (defender.arms[0].extension + defender.arms[1].extension) / 2;
       const force = impact * (0.87 + open * 0.26 + bonus * 0.54) * (target.kind === 'head' ? 1.14 : 1)
-        * (blocked ? 0.45 : 1);
-      const launched = force >= 8.0 && damage >= 12;
+        * (blocked ? 0.45 : 1) * attacker.fighter.stats.knockback;
+      const launched = force >= 8.0 * defender.stats.resistance && damage >= 12;
       if (launched) {
         launch(defender, horizontal, point, clamp((force - 7) / 8, 0.2, 1), time, attack);
       } else {
         const push = horizontal.clone().multiplyScalar(damage * 0.145);
         if (attack === 'slam') push.y = -damage * 0.11;
-        defender.body.applyImpulse(push.multiplyScalar(defender.body.mass() * 0.42), true);
+        defender.body.applyImpulse(push.multiplyScalar(defender.body.mass() * 0.42 / defender.stats.resistance), true);
       }
       defender.tilt.copy(direction);
       defender.wobble = Math.min(1.2, 0.28 + damage * 0.037);
@@ -788,23 +886,24 @@ export function newMatch(random = Math.random, { practice = false, character = D
     }
     if (player.phase === 'ready' || canControlFighter(player)) {
       if (winner === null) {
-        if (!player.special) {
+        if (canAimFighter(player) && player.special?.id !== 'tackle') {
           player.yaw = input.yaw;
           player.pitch = input.pitch;
         }
         if (player.phase === 'ready') {
           if (input.special) startSpecial(player);
-          stance(player, player.yaw);
+          if (player.special?.phase !== 'spin') stance(player, player.special?.yaw ?? player.yaw);
         }
       }
       player.arms.forEach((arm, i) => {
         if (player.special?.id === 'impact' && i === 1) return;
-        const free = !player.special || player.special.id === 'impact';
+        if (player.special?.phase === 'spin') return;
+        const free = !player.special || player.special.id === 'impact' || player.special.phase === 'rise';
         steerAimedArm(player, arm, winner === null && free && input.held[i], player.yaw, free ? player.pitch : 0,
           time, free && player.phase === 'ready');
       });
     }
-    driveSpecial(player);
+    driveSpecial(player, input, cpu);
     if (cpu) {
       if (cpu.phase !== 'ready') {
         ai.attack = 0;
@@ -863,12 +962,13 @@ export function newMatch(random = Math.random, { practice = false, character = D
         const planar = from(tip.link.linvel()).setY(0);
         const slip = planar.length();
         if (settled && arm.wantsGrip && arm.extension > 0.28 && time >= arm.nextGrip && !arm.usedGrip) {
-          arm.grip = { point, until: time + (fighter === player ? PLAYER_GRIP_TIME : GRIP_TIME), releasing: false };
+          arm.grip = { point, until: time + (fighter === player ? PLAYER_GRIP_TIME : GRIP_TIME) * fighter.stats.grip, releasing: false };
           arm.usedGrip = true;
           reports.push({ type: 'floor', point: point.clone().setY(0.07), strength: clamp(-tip.velocity.y / 10, 0.25, 0.7) });
         }
         const gripFriction = fighter === player ? 4.5 : 3.6;
-        tip.collider.setFriction(arm.grip ? gripFriction : settled && slip < 2 ? FIST_GRIP : rebounding ? 0.53 : FIST_SLIDE);
+        const friction = arm.grip ? gripFriction : settled && slip < 2 ? FIST_GRIP : rebounding ? 0.53 : FIST_SLIDE;
+        tip.collider.setFriction(friction * fighter.stats.grip);
         tip.link.setAngularDamping(settled ? 61 : 3.5);
         if (settled && arm.extension > 0.28 && slip > 1.9 && time >= arm.nextDust) {
           arm.nextDust = time + 0.083;
@@ -883,10 +983,12 @@ export function newMatch(random = Math.random, { practice = false, character = D
           }
         }
       }
-      if (fighter.phase === 'ready' && fighter.arms.some(arm => arm.grip)) {
+      const airborneJump = fighter.special?.phase === 'rise';
+      if (fighter.phase === 'ready' && (airborneJump || fighter.arms.some(arm => arm.grip))) {
         const velocity = from(fighter.body.linvel());
         const planar = velocity.clone().setY(0);
-        if (planar.lengthSq() > GRIP_SPEED ** 2) fighter.body.setLinvel(planar.setLength(GRIP_SPEED).setY(velocity.y), true);
+        const maxSpeed = airborneJump ? 2.85 : GRIP_SPEED * fighter.stats.move;
+        if (planar.lengthSq() > maxSpeed ** 2) fighter.body.setLinvel(planar.setLength(maxSpeed).setY(velocity.y), true);
       }
       reportWallImpact(fighter);
       if (fighter.phase === 'launch' && time >= fighter.nextFlightTrail) {
@@ -903,7 +1005,7 @@ export function newMatch(random = Math.random, { practice = false, character = D
       if (spin.lengthSq() > 11 ** 2) fighter.body.setAngvel(spin.setLength(11), true);
       const wasGrounded = fighter.grounded;
       fighter.grounded = false;
-      const lowStance = fighterPosition(fighter).y < 0.83 && UP.clone().applyQuaternion(fighterRotation(fighter)).y < 0.56;
+      const lowStance = fighterPosition(fighter).y < 0.83 * fighter.stats.size[1] && UP.clone().applyQuaternion(fighterRotation(fighter)).y < 0.56;
       if (fighter.body.linvel().y < 0.75) {
         const feet = fighter.phase === 'ready' && !lowStance ? [fighter.foot] : fighter.hull;
         for (const collider of feet) {

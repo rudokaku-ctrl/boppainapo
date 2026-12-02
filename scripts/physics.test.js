@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Vector3 } from 'three';
 import { armTip, canControlFighter, fighterPosition, newMatch, preparePhysics, RING, shoulderPosition, STEP } from '../src/physics.js';
+import { CHARACTERS } from '../src/characters.js';
 
 await preparePhysics();
 
@@ -162,6 +163,80 @@ test('a light player hit stays in first person and a hard hit can rebound off th
     }
   }
 });
+
+for (const character of CHARACTERS) {
+  test(`${character.id} can grip, punch, shield and recover from knockback`, () => {
+    const match = newMatch(seeded(), { character });
+    const [player, cpu] = match.fighters;
+    function move(fighter, offset) {
+      const bodies = [fighter.body, ...fighter.arms.flatMap(arm => arm.links.map(part => part.link))];
+      for (const body of bodies) body.setTranslation(pos(body).add(offset), true);
+    }
+    function placeArm(arm, end, speed = 0) {
+      const shoulder = shoulderPosition(arm.links[0].fighter, arm);
+      for (const [index, { link, radius }] of arm.links.entries()) {
+        const point = shoulder.clone().lerp(end, (index + 1) / arm.links.length);
+        link.setTranslation(point.setY(Math.max(radius, point.y)), true);
+        link.setLinvel({ x: 0, y: 0, z: index === arm.links.length - 1 ? speed : 0 }, true);
+      }
+    }
+    try {
+      const state = input();
+      stepFor(match, state, 0.45);
+      const start = fighterPosition(player);
+      state.pitch = -0.79;
+      state.held[1] = true;
+      let contact = false;
+      for (let i = 0; i < 115 && !contact; i++) {
+        match.step(state, false);
+        contact = Boolean(player.arms[1].grip);
+      }
+      assert.ok(contact, 'floor grip');
+      state.held[1] = false;
+      stepFor(match, state, 0.32);
+      assert.ok(start.z - fighterPosition(player).z > 0.12, 'forward pull');
+      assert.equal(player.arms[1].extension, 0);
+      state.pitch = 0;
+      stepFor(match, state, 0.55);
+      const origin = fighterPosition(player);
+      move(cpu, origin.clone().add(new Vector3(0, 0, -2.28)).sub(fighterPosition(cpu)).setY(0));
+      cpu.yaw = 0;
+      state.held[0] = true;
+      let punch;
+      for (let i = 0; i < 75 && !punch; i++) {
+        punch = match.step(state, false).find(report => report.type === 'hit' && report.attacker === 0);
+      }
+      assert.ok(punch?.damage > 1, `punch ${punch?.damage}`);
+    } finally { match.free(); }
+
+    for (const guarding of [true, false]) {
+      const bout = newMatch(seeded(), { character });
+      const [defender, attacker] = bout.fighters;
+      try {
+        const origin = fighterPosition(defender);
+        move(attacker, new Vector3(0, 0, origin.z - 2.1 - fighterPosition(attacker).z));
+        const arm = attacker.arms[0];
+        const head = defender.hull.at(-1);
+        const target = pos(head).setZ(origin.z - head.radius() - armTip(arm).radius + 0.038);
+        for (const shield of defender.arms) {
+          placeArm(shield, target.clone().add(new Vector3(shield.side * (guarding ? 0.27 : 1.14), 0, 0.08)));
+        }
+        arm.extension = 0.75;
+        placeArm(arm, target, 18);
+        const reports = bout.step(input(), false);
+        if (guarding) {
+          assert.ok(reports.some(report => report.type === 'guard' && report.defender === 0), 'shield report');
+          assert.equal(bout.techniques.charge, 1);
+        } else {
+          assert.ok(reports.some(report => report.type === 'hit' && report.launched && report.defender === 0), 'knockback');
+          assert.ok(defender.body.linvel().z > 4);
+          for (let i = 0; i < 360 && defender.phase !== 'ready'; i++) bout.step(input(), false);
+          assert.equal(defender.phase, 'ready');
+        }
+      } finally { bout.free(); }
+    }
+  });
+}
 
 test('slower knockback can cross the camera threshold by travel or height during flight', () => {
   for (const [short, long] of [

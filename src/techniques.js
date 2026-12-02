@@ -1,12 +1,6 @@
 export const GAUGE_MAX = 3;
 
-const SPECIALS = [
-  { id: 'ultra', name: 'ウルトラジャンプ', icon: '↑', grounded: true },
-  { id: 'impact', name: 'ビッグインパクト', icon: '✦', grounded: false },
-  { id: 'tackle', name: 'スーパータックル', icon: '»', grounded: true },
-];
-
-export function createTechniqueGauge(random) {
+export function createTechniqueGauge(technique) {
   let charge = 0;
   let selected = null;
   return {
@@ -15,7 +9,7 @@ export function createTechniqueGauge(random) {
     chargeShield() {
       if (charge === GAUGE_MAX) return;
       charge++;
-      if (charge === GAUGE_MAX) selected = SPECIALS[Math.floor(random() * SPECIALS.length)];
+      if (charge === GAUGE_MAX) selected = technique;
     },
     spend() {
       if (!selected) return null;

@@ -2,8 +2,8 @@ import { createEffects } from './effects.js';
 import * as T from 'three';
 import { BODY_Y, fighterPosition, fighterRotation, RING } from './physics.js';
 import { createCombatCamera, SCENE_FOV, updateViewFov } from './camera.js';
-import { DEFAULT_CHARACTER } from './characters.js';
-import { armMesh, pineapple, poseLeg, updateTube } from './fighter-model.js';
+import { CPU_CHARACTER, DEFAULT_CHARACTER } from './characters.js';
+import { armMesh, pineapple, poseLeg, updateAura, updateTube } from './fighter-model.js';
 
 const color = (value, options = {}) => new T.MeshStandardMaterial({ color: value, roughness: 0.78, ...options });
 const vec = (x = 0, y = 0, z = 0) => new T.Vector3(x, y, z);
@@ -169,16 +169,18 @@ export function createView(canvas) {
   stadium(scene);
   const camera = new T.PerspectiveCamera(SCENE_FOV, 1, 0.045, 65);
   const combatCamera = createCombatCamera();
-  const makeModel = palette => ({
-    ...pineapple(scene, palette), arms: [-1, 1].map(side => armMesh(scene, palette, side)),
-    shadow: shadowMesh(scene), up: vec(),
-  });
+  const makeModel = ({ palette, stats }) => {
+    const model = pineapple(scene, palette);
+    if (model.aura) scene.add(model.aura.root);
+    return { ...model, arms: [-1, 1].map(side => armMesh(scene, palette, side, stats.armWidth)),
+      shadow: shadowMesh(scene), up: vec() };
+  };
   const playerModels = new Map();
   function getPlayerModel(character) {
-    if (!playerModels.has(character.id)) playerModels.set(character.id, makeModel(character.palette));
+    if (!playerModels.has(character.id)) playerModels.set(character.id, makeModel(character));
     return playerModels.get(character.id);
   }
-  const models = [getPlayerModel(DEFAULT_CHARACTER), makeModel(1)];
+  const models = [getPlayerModel(DEFAULT_CHARACTER), makeModel(CPU_CHARACTER)];
   const previewScene = new T.Scene();
   lightFighters(previewScene);
   const previewCamera = new T.OrthographicCamera(-1, 1, 1, -1, 0.1, 40);
@@ -204,12 +206,15 @@ export function createView(canvas) {
   function previewFor(character) {
     if (previews.has(character.id)) return previews.get(character.id);
     const turntable = new T.Group();
-    pineapple(turntable, character.palette);
+    const { fruit, aura } = pineapple(turntable, character.palette);
+    const [width, height, depth] = character.stats.size;
+    fruit.scale.set(width, height, depth);
     for (const side of [-1, 1]) {
-      const arm = armMesh(turntable, character.palette, side);
+      const arm = armMesh(turntable, character.palette, side, character.stats.armWidth);
       for (const [i, point] of arm.points.entries()) {
         const t = i / 6;
-        point.set(side * (0.50 - 0.19 * t), BODY_Y + 0.64 - 0.23 * Math.sin(t * 2.1), -0.20 - 0.185 * i);
+        point.set(side * (0.50 - 0.19 * t) * width, (BODY_Y + 0.64 - 0.23 * Math.sin(t * 2.1)) * height,
+          -0.20 * depth - 0.185 * i * character.stats.reach);
       }
       arm.points[0].x *= 0.83;
       updateTube(arm);
@@ -221,7 +226,7 @@ export function createView(canvas) {
       Math.max(Math.abs(bounds.min.x), Math.abs(bounds.max.x)), Math.max(Math.abs(bounds.min.z), Math.abs(bounds.max.z)));
     turntable.visible = false;
     previewScene.add(turntable);
-    const preview = { turntable, aimHeight, turnRadius, halfHeight: bounds.max.y - aimHeight };
+    const preview = { turntable, aura, aimHeight, turnRadius, halfHeight: bounds.max.y - aimHeight };
     previews.set(character.id, preview);
     return preview;
   }
@@ -237,6 +242,7 @@ export function createView(canvas) {
     pedestal.visible = pedestalRim.visible = previewShadow.visible = showPedestal;
     preview.turntable.visible = true;
     preview.turntable.rotation.y = angle;
+    updateAura(preview.aura, angle);
     previewCamera.updateProjectionMatrix();
     renderer.render(previewScene, previewCamera);
     preview.turntable.visible = false;
@@ -272,6 +278,7 @@ export function createView(canvas) {
     if (models[0] !== playerModel) {
       const previous = models[0];
       previous.root.visible = previous.shadow.visible = false;
+      if (previous.aura) previous.aura.root.visible = false;
       for (const { tube, fist } of previous.arms) tube.visible = fist.visible = false;
       models[0] = playerModel;
     }
@@ -282,7 +289,8 @@ export function createView(canvas) {
     }
     const blend = title || end ? 0 : combatCamera.update(camera, player, cpu, input, dt, match.time, shake);
     for (const fighter of match.fighters) {
-      const { root, fruit, crown, legs, arms, shadow, up } = models[fighter.id];
+      const { root, fruit, crown, legs, arms, shadow, up, aura } = models[fighter.id];
+      const [width, height, depth] = fighter.stats.size;
       const position = fighterPosition(fighter);
       root.position.copy(position);
       root.quaternion.copy(fighterRotation(fighter));
@@ -295,16 +303,24 @@ export function createView(canvas) {
       fruit.rotation.z = pulse * fighter.tilt.x * 0.35;
       fruit.rotation.x = pulse * fighter.tilt.z * 0.40;
       const squash = fighter.landing;
-      fruit.scale.set(1 + pulse * 0.12 + squash * 0.5, 1 - Math.abs(pulse) * 0.16 - squash, 1 + pulse * 0.10 + squash * 0.5);
+      fruit.scale.set(width * (1 + pulse * 0.12 + squash * 0.5), height * (1 - Math.abs(pulse) * 0.16 - squash),
+        depth * (1 + pulse * 0.10 + squash * 0.5));
       const weakKo = end && fighter.hp <= 0 && fighter.phase === 'ready';
       if (weakKo) fruit.rotation.z += fighter.id === 0 ? -0.68 : 0.68;
-      fruit.position.y = -BODY_Y - (weakKo ? 0.12 : 0);
+      fruit.position.y = -BODY_Y * height - (weakKo ? 0.12 : 0);
       const leafSway = fighter.leaves;
       if (fighter.special?.id === 'tackle') {
         fruit.rotation.x += fighter.special.phase === 'dash' ? -0.32 : fighter.special.phase === 'charge' ? 0.10 : 0;
       }
       crown.rotation.z = leafSway.z + pulse * 0.31 + Math.sin(match.time * 2.3) * 0.025;
       crown.rotation.x = leafSway.x - pulse * 0.28;
+      if (aura) {
+        aura.root.visible = !title;
+        fruit.getWorldPosition(aura.root.position);
+        fruit.getWorldQuaternion(aura.root.quaternion);
+        aura.root.scale.copy(fruit.scale);
+        updateAura(aura, match.time, !root.visible);
+      }
       if (root.visible) {
         const planted = fighter.grounded && !weakKo ? T.MathUtils.smoothstep(up.y, 0.67, 0.90) : 0;
         for (const [i, leg] of legs.entries()) {
@@ -318,13 +334,13 @@ export function createView(canvas) {
         visual.tube.visible = visual.fist.visible = !title || fighter.id === 1;
         if (!visual.tube.visible) return;
         const anchor = physical.anchor;
-        fruit.localToWorld(visual.points[0].set(anchor.x * 0.83, BODY_Y + anchor.y, anchor.z));
+        fruit.localToWorld(visual.points[0].set(anchor.x * 0.83 / width, BODY_Y + anchor.y / height, anchor.z / depth));
         physical.links.forEach((part, j) => {
           const p = part.link.translation();
           visual.points[j + 1].set(p.x, p.y, p.z);
         });
         updateTube(visual, up, dt);
-        visual.fist.scale.setScalar(physical.fistScale);
+        visual.fist.scale.setScalar(physical.fistScale * visual.width);
       });
     }
     if (title || end) {

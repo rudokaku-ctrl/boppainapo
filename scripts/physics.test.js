@@ -196,11 +196,20 @@ for (const character of CHARACTERS) {
       stepFor(match, state, 0.32);
       assert.ok(start.z - fighterPosition(player).z > 0.12, 'forward pull');
       assert.equal(player.arms[1].extension, 0);
-      state.pitch = 0;
-      stepFor(match, state, 0.55);
+      const small = character.stats.size[1] < 1;
+      state.pitch = small ? 0 : 0.14;
+      stepFor(match, state, small ? 0.55 : 1.05);
       const origin = fighterPosition(player);
-      move(cpu, origin.clone().add(new Vector3(0, 0, -2.28)).sub(fighterPosition(cpu)).setY(0));
-      cpu.yaw = 0;
+      move(cpu, origin.clone().add(new Vector3(small ? 0 : -0.12, 0, small ? -2.28 : -2.52))
+        .sub(fighterPosition(cpu)).setY(0));
+      // Align the unguarded target before striking; a mid-turn guard can intercept the punch.
+      const target = fighterPosition(cpu);
+      cpu.yaw = cpu.bodyYaw = 0;
+      cpu.body.setRotation({ x: 0, y: 0, z: 0, w: 1 }, true);
+      for (const arm of cpu.arms) {
+        arm.aimYaw = 0;
+        placeArm(arm, target.clone().add(new Vector3(arm.side * 0.28, 0.39, -1.25)));
+      }
       state.held[0] = true;
       let punch;
       for (let i = 0; i < 75 && !punch; i++) {
@@ -334,19 +343,61 @@ test('releasing a planted glove preserves the floor anchor and pulls the fighter
 
     controls.held[0] = false;
     controls.pitch = 0;
-    for (let i = 0; i < 32; i++) {
+    for (let i = 0; i < 18; i++) {
       match.step(controls, false);
       assert.ok(arm.planted && arm.grip?.releasing);
       assert.ok(arm.grip.point.equals(point));
-      assert.ok(pos(armTip(arm).link).distanceTo(point) < 0.26);
+      assert.ok(pos(armTip(arm).link).distanceTo(point) < 0.30);
     }
     assert.equal(arm.extension, 0);
-    assert.ok(fighterPosition(player).sub(start).dot(towards) > 0.25);
-    stepFor(match, controls, 0.20);
+    const pull = fighterPosition(player).sub(start).dot(towards);
+    assert.ok(pull > 0.09, `initial pull ${pull}`);
+    stepFor(match, controls, 0.31);
     assert.equal(arm.grip, null);
-    assert.ok(fighterPosition(player).sub(start).dot(towards) > 0.55);
+    const travel = fighterPosition(player).sub(start).dot(towards);
+    assert.ok(travel > 0.55, `total pull ${travel}`);
   } finally {
     match.free();
+  }
+});
+
+test('both arms lift clear of the floor and settle back into guard for every fighter', () => {
+  for (const character of CHARACTERS) {
+    for (const side of [0, 1]) {
+      const match = newMatch(seeded(), { practice: true, character });
+      const [fighter] = match.fighters;
+      const arm = fighter.arms[side];
+      const fist = armTip(arm);
+      const controls = { ...input(), pitch: -0.80 };
+      try {
+        stepFor(match, controls, 0.50);
+        const guard = pos(fist.link).sub(shoulderPosition(fighter, arm));
+        controls.held[side] = true;
+        for (let i = 0; i < 110 && !arm.grip; i++) match.step(controls, false);
+        assert.ok(arm.planted && arm.grip, `${character.id} arm ${side} grips`);
+        controls.held[side] = false;
+        let returned = false;
+        let liftTime;
+        let returnTime;
+        let previous;
+        for (let i = 1; i < 96; i++) {
+          match.step(controls, false);
+          const tip = pos(fist.link);
+          if (arm.phase === 'return') returnTime ??= i * STEP;
+          if (returnTime && tip.y > fist.radius + 0.13) liftTime ??= i * STEP;
+          if (liftTime) assert.ok(tip.y > fist.radius + 0.04, `${character.id} arm ${side} touched floor again`);
+          if (previous) assert.ok(tip.distanceTo(previous) < 0.24, `${character.id} arm ${side} jumped between frames`);
+          previous = tip;
+          if (arm.phase === 'guard') {
+            returned = true;
+            assert.ok(tip.sub(shoulderPosition(fighter, arm)).distanceTo(guard) < 0.35);
+            break;
+          }
+        }
+        assert.ok(returnTime && liftTime && liftTime - returnTime < 0.15, `${character.id} arm ${side} lifts promptly`);
+        assert.ok(returned && !arm.grip && arm.extension === 0, `${character.id} arm ${side} returns to guard`);
+      } finally { match.free(); }
+    }
   }
 });
 

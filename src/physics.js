@@ -18,7 +18,9 @@ const FIST_BOUNCE_COOLDOWN = 0.27;
 const GRIP_PITCH = -0.44;
 const GRIP_TIME = 0.54;
 const PLAYER_GRIP_TIME = 0.90;
-const GRIP_RELEASE_TIME = 0.34;
+const GRIP_RELEASE_TIME = 0.21;
+const RETURN_CLEARANCE = 0.34;
+const RETURN_FRICTION = 0.18;
 const GRIP_SPEED = 4.7;
 const ULTRA_SPEED = 13.3;
 const LINEAR_DRAG = 0.72;
@@ -83,7 +85,7 @@ function makeFighter(world, contacts, id, z, yaw, character) {
   hurtbox(R.ColliderDesc.ball(0.42 * girth), 0.64, 'head');
 
   for (const side of [-1, 1]) {
-    const arm = { side, extension: 0, planted: false, links: [], attackAttempt: null, guardContacts: new Set(),
+    const arm = { side, phase: 'guard', extension: 0, planted: false, links: [], attackAttempt: null, guardContacts: new Set(),
       aimPitch: 0, aimYaw: yaw, attack: 'jab', attackTime: 0, extensionRate: 0, fistScale: 1, fistGroup,
       grip: null, wantsGrip: false, usedGrip: false, nextGrip: 0, nextTrail: 0, nextDust: 0,
       bounceAt: -Infinity, anchor: v(side * 0.50 * width, 0.64 * height, -0.20 * depth) };
@@ -119,6 +121,11 @@ function steerArm(fighter, arm, held, pose = {}) {
   const { yaw = fighter.yaw, pitch = fighter.pitch, loose = false, swing = 0, floor = false,
     specialReach = null, returnToGuard = false } = pose;
   const previousExtension = arm.extension;
+  const guidedReturn = !loose && (returnToGuard || (!held && !arm.grip && !specialReach
+    && (previousExtension > 0 || arm.phase === 'return' || arm.phase === 'grip-release')));
+  if (guidedReturn && arm.phase !== 'return') armTip(arm).collider.setFriction(RETURN_FRICTION * fighter.stats.grip);
+  arm.phase = loose ? 'loose' : specialReach ? 'special' : guidedReturn ? 'return' : arm.grip?.releasing ? 'grip-release'
+    : !held ? 'guard' : previousExtension < ATTACK_EXTENSION ? 'extend' : 'attack';
   arm.extension = clamp(arm.extension + (held ? 5.9 : -7.8) * fighter.stats.response * STEP, 0, 1);
   arm.extensionRate += (Math.max(0, (arm.extension - previousExtension) / STEP) - arm.extensionRate) * STEP * 15;
   const extension = arm.extension;
@@ -126,7 +133,7 @@ function steerArm(fighter, arm, held, pose = {}) {
   const reach = (1.11 + 1.85 * smooth) * fighter.stats.reach;
   const shoulder = shoulderPosition(fighter, arm);
   const attackPitch = Math.max(pitch, -0.25 - smooth * 1.32);
-  const aim = loose ? fighterRotation(fighter) : aimRotation(yaw, attackPitch);
+  const aim = loose ? fighterRotation(fighter) : aimRotation(yaw, guidedReturn ? Math.max(-0.25, attackPitch) : attackPitch);
   const flatAim = yawRotation(yaw);
   const floorBlend = floor ? clamp((-pitch - 0.33) / 0.32, 0, 1) * clamp(extension * 2.5, 0, 1) : 0;
   const sightReach = (shoulder.y - 0.25) / Math.tan(Math.max(0.36, -pitch));
@@ -140,6 +147,7 @@ function steerArm(fighter, arm, held, pose = {}) {
     : reach + (targetLength - reach) * (grip ? 1 : floorBlend)) / SEGMENTS;
   const bodyVelocity = from(fighter.body.linvel());
   const reaction = v();
+  let settled = extension === 0;
   const thrust = held && arm.attack === 'jab' && !floor ? v(0, 0, -1).applyQuaternion(aim)
     .multiplyScalar(arm.extensionRate * 12) : v();
   let preceding = fighter.body;
@@ -159,13 +167,20 @@ function steerArm(fighter, arm, held, pose = {}) {
     if (specialReach) positionGoal.copy(specialReach).multiplyScalar(t)
       .addScaledVector(UP, -0.14 * Math.sin(t * Math.PI)).applyQuaternion(flatAim);
     positionGoal.add(shoulder);
-    if (returnToGuard || specialReach) insideRing(positionGoal, i === SEGMENTS - 1 ? radius * arm.fistScale : radius);
+    if (returnToGuard || guidedReturn || specialReach) insideRing(positionGoal, i === SEGMENTS - 1 ? radius * arm.fistScale : radius);
+    if (guidedReturn) {
+      const clearance = radius * (i === SEGMENTS - 1 ? arm.fistScale : 1) + RETURN_CLEARANCE;
+      positionGoal.y = Math.max(positionGoal.y, clearance);
+      settled &&= position.distanceToSquared(positionGoal) < 0.16 ** 2;
+    }
     // A positional spring pulls each mass toward the opening of the guard.
     // Lower stiffness at the fist lets the outer end trail and overshoot.
-    const stiffness = (125 - 60 * t) * (0.90 + 0.30 * smooth)
+    const stiffness = guidedReturn ? 175 - 30 * t : (125 - 60 * t) * (0.90 + 0.30 * smooth)
       * (loose ? 0.15 : 1 + 0.35 * floorBlend + (specialReach ? 1.15 : 0));
-    const acceleration = positionGoal.sub(position).multiplyScalar(stiffness)
-      .addScaledVector(velocity.sub(bodyVelocity), -(6.0 - 2.8 * t));
+    const damping = guidedReturn ? 18 - 2 * t : 6 - 2.8 * t;
+    const relativeVelocity = velocity.sub(bodyVelocity);
+    if (guidedReturn) settled &&= relativeVelocity.lengthSq() < 1.65 ** 2;
+    const acceleration = positionGoal.sub(position).multiplyScalar(stiffness).addScaledVector(relativeVelocity, -damping);
     if (grip && i === SEGMENTS - 1) {
       acceleration.x = acceleration.z = 0;
       acceleration.y = -27;
@@ -199,6 +214,7 @@ function steerArm(fighter, arm, held, pose = {}) {
   const reactionPoint = from(fighter.body.worldCom()).lerp(shoulder, arm.planted ? 0.55 : 0.23);
   fighter.body.applyImpulseAtPoint(reaction, reactionPoint, true);
   if (grip && arm.planted) pullOnGrip(fighter, arm, shoulder);
+  if (settled && guidedReturn && !returnToGuard) arm.phase = 'guard';
 }
 
 function pullOnGrip(fighter, arm, shoulder) {
@@ -216,7 +232,7 @@ function pullOnGrip(fighter, arm, shoulder) {
   const distance = offset.length();
   const axis = offset.multiplyScalar(1 / Math.max(0.001, distance));
   const speed = from(fighter.body.linvel()).dot(axis);
-  const force = releasing ? clamp((distance - 0.14) * 184 - speed * 19, 0, 153)
+  const force = releasing ? clamp((distance - 0.14) * 218 - speed * 22, 0, 178)
     : clamp((distance - 0.18) * 111 - speed * 12, 0, 101);
   const impulse = axis.multiplyScalar(force * fighter.stats.move * Math.min(1.15, fighter.stats.grip) * STEP);
   const attachment = from(fighter.body.worldCom()).lerp(shoulder, 0.28);
@@ -241,7 +257,7 @@ function steerAimedArm(fighter, arm, held, yaw, pitch, time, floor) {
   if (!held) arm.usedGrip = false;
   if (arm.grip && fighter.id === 0) {
     if (!held && !arm.grip.releasing) {
-      // Keep the contact point while the arm retracts, including when the player looks away.
+      // Finish the pull before handing the arm back to the shoulder-driven return.
       arm.grip.releasing = true;
       arm.grip.until = time + GRIP_RELEASE_TIME * fighter.stats.grip;
     }
@@ -981,7 +997,8 @@ export function newMatch(random = Math.random, { practice = false, character = D
         });
         arm.planted = Boolean(floorNormal);
         if (!arm.planted) arm.grip = null;
-        if (floorNormal && !wasPlanted && time >= arm.bounceAt + FIST_BOUNCE_COOLDOWN) {
+        const returning = arm.phase === 'return';
+        if (floorNormal && !returning && !wasPlanted && time >= arm.bounceAt + FIST_BOUNCE_COOLDOWN) {
           const incoming = -tip.velocity.dot(floorNormal);
           if (incoming > FIST_BOUNCE_SPEED) {
             const rebound = clamp(1.65 + (incoming - FIST_BOUNCE_SPEED) * 0.83, 1.65, 5.7)
@@ -1003,7 +1020,8 @@ export function newMatch(random = Math.random, { practice = false, character = D
           reports.push({ type: 'floor', point: point.clone().setY(0.07), strength: clamp(-tip.velocity.y / 10, 0.25, 0.7) });
         }
         const gripFriction = fighter === player ? 4.5 : 3.6;
-        const friction = arm.grip ? gripFriction : settled && slip < 2 ? FIST_GRIP : rebounding ? 0.53 : FIST_SLIDE;
+        const friction = returning ? RETURN_FRICTION : arm.grip ? gripFriction
+          : settled && slip < 2 ? FIST_GRIP : rebounding ? 0.53 : FIST_SLIDE;
         tip.collider.setFriction(friction * fighter.stats.grip);
         tip.link.setAngularDamping(settled ? 61 : 3.5);
         if (settled && arm.extension > 0.28 && slip > 1.9 && time >= arm.nextDust) {

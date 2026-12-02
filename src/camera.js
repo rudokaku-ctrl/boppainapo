@@ -5,6 +5,15 @@ import { clampViewPitch } from './input.js';
 const UP = new Vector3(0, 1, 0);
 const VIEW_EDGE = RING - 0.32;
 const TARGET_HEIGHT = new Vector3(0, 0.46, 0);
+const FIRST_PERSON_FOV = 74;
+export const SCENE_FOV = 63;
+
+export function updateViewFov(camera, firstPersonWeight = 0) {
+  const fov = SCENE_FOV + (FIRST_PERSON_FOV - SCENE_FOV) * firstPersonWeight;
+  if (camera.fov === fov) return;
+  camera.fov = fov;
+  camera.updateProjectionMatrix();
+}
 
 function keepInside(position) {
   position.x = Math.max(-VIEW_EDGE, Math.min(VIEW_EDGE, position.x));
@@ -62,6 +71,7 @@ export function createCombatCamera() {
     }
     progress = down ? Math.min(1, progress + dt / 0.22) : Math.max(0, progress - dt / 0.36);
     const blend = progress * progress * (3 - 2 * progress);
+    updateViewFov(camera, 1 - blend);
     const bump = shake * (1 - blend) * 0.043;
     camera.position.copy(playerPosition);
     camera.position.x += Math.sin(time * 88) * bump;

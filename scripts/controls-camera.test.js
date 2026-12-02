@@ -54,12 +54,17 @@ test('a corner knockback tracks without spinning and blends back to the original
   const cpu = fighter(2.4, 0.86, 1.6);
   const input = { yaw: 0.40, pitch: 0.08 };
   const frame = () => playCamera.update(camera, player, cpu, input, STEP, 0, 0);
+  const sceneProjection = camera.projectionMatrix.elements[5];
   assert.equal(frame(), 0);
+  assert.equal(camera.fov, 74);
+  assert.ok(camera.projectionMatrix.elements[5] < sceneProjection);
   player.phase = 'launch';
   const firstBlend = frame();
   assert.ok(firstBlend > 0 && firstBlend < 0.07);
+  assert.ok(camera.fov > 63 && camera.fov < 74);
   for (let i = 0; i < 35; i++) frame();
   assert.equal(frame(), 1);
+  assert.equal(camera.fov, 63);
   assert.ok(Math.abs(camera.position.x) < RING && Math.abs(camera.position.z) < RING && camera.position.y > 2);
   camera.updateMatrixWorld();
   for (const actor of [player, cpu]) {
@@ -72,6 +77,7 @@ test('a corner knockback tracks without spinning and blends back to the original
   assert.ok(frame() < 1);
   for (let i = 0; i < 48; i++) frame();
   assert.equal(frame(), 0);
+  assert.equal(camera.fov, 74);
   assert.ok(camera.position.distanceTo(fighterPosition(player).add(new Vector3(0, 1.045, 0))) < 0.15);
   const firstPerson = new Quaternion().setFromEuler(new Euler(input.pitch, input.yaw, 0, 'YXZ'));
   assert.ok(camera.quaternion.angleTo(firstPerson) < 0.001);

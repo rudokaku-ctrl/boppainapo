@@ -1,7 +1,7 @@
 import { createEffects } from './effects.js';
 import * as T from 'three';
 import { BODY_Y, fighterPosition, fighterRotation, RING, shoulderPosition } from './physics.js';
-import { createCombatCamera } from './camera.js';
+import { createCombatCamera, SCENE_FOV, updateViewFov } from './camera.js';
 
 const color = (value, options = {}) => new T.MeshStandardMaterial({ color: value, roughness: 0.78, ...options });
 const vec = (x = 0, y = 0, z = 0) => new T.Vector3(x, y, z);
@@ -318,7 +318,7 @@ export function createView(canvas) {
   renderer.toneMapping = T.ACESFilmicToneMapping;
   const scene = new T.Scene();
   stadium(scene);
-  const camera = new T.PerspectiveCamera(63, 1, 0.045, 65);
+  const camera = new T.PerspectiveCamera(SCENE_FOV, 1, 0.045, 65);
   const combatCamera = createCombatCamera();
   const models = [0, 1].map(id => ({
     ...pineapple(scene, id), arms: [armMesh(scene, id), armMesh(scene, id)], shadow: shadowMesh(scene),
@@ -388,6 +388,7 @@ export function createView(canvas) {
       });
     }
     if (title || end) {
+      updateViewFov(camera);
       if (title) {
         camera.position.set(1.24, 1.93, 1.90);
         camera.lookAt(-Math.min(camera.aspect * 1.29, 1.85), 1.31, -2.15);

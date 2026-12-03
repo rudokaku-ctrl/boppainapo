@@ -57,7 +57,7 @@ export function createEffects(scene) {
     p.sprite.visible = true;
   }
 
-  function burst({ type, point, strength, attack, direction, hard, launched, blocked }) {
+  function burst({ type, point, strength, attack, direction, hard, launched, blocked, heavy }) {
     const travel = direction ?? still;
     const heat = { hook: 0x75f5ff, slam: 0xffab69, impact: 0xffca55, tackle: 0xff8755,
       spin: 0xffedaa, teleport: 0x7645b8, ultra: 0x87fbd3 }[attack] ?? 0xffdf65;
@@ -85,18 +85,19 @@ export function createEffects(scene) {
     }
     if (type === 'floor' || type === 'slide') {
       const count = type === 'slide' ? 2 : hard ? 7 : 4;
-      if (hard) emit('ring', point, 0xffdc8c, 0.55 + strength * 0.6, 0.20, still);
+      if (hard) emit('ring', point, heavy ? 0xf78e64 : 0xffdc8c, (0.55 + strength * 0.6) * (heavy ? 1.30 : 1), 0.20, still);
       for (let i = 0; i < count; i++) {
         spread.set((Math.random() - 0.5) * 2.3, 0.42 + Math.random() * 0.75, (Math.random() - 0.5) * 2.3)
           .addScaledVector(travel, -1.7);
-        emit(i % 2 ? 'pixel' : 'dust', point, i % 2 ? 0xffb95f : 0xffe3af,
+        const pigment = i % 2 ? (heavy ? 0xe67759 : 0xffb95f) : (heavy ? 0xce9c87 : 0xffe3af);
+        emit(i % 2 ? 'pixel' : 'dust', point, pigment,
           0.13 + strength * 0.36, 0.13 + Math.random() * 0.10, spread);
       }
       return;
     }
     const wall = type === 'wall';
     const guard = type === 'guard' || blocked;
-    const color = wall ? 0xa7faff : guard ? 0x94ffe5 : heat;
+    const color = wall ? 0xa7faff : guard ? 0x94ffe5 : heavy ? 0xff7958 : heat;
     const size = (wall || launched ? 0.58 : 0.33) + strength * 0.74;
     emit('star', point, 0xffffff, size, 0.14, still);
     if (wall || launched || strength > 0.7) emit('ring', point, color, size * 1.32, 0.20, still);

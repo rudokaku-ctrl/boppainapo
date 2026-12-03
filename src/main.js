@@ -262,9 +262,6 @@ function openSelection(practice) {
 }
 
 function showCharacterDetails(character) {
-  const compared = character.id === 'green-pple';
-  characterStage.toggleAttribute('data-comparison', compared);
-  characterStage.querySelector('.comparison-labels').hidden = !compared;
   select('selected-name').textContent = character.name;
   select('selected-type').textContent = character.type;
   select('selected-technique').textContent = `${character.special.icon} ${character.special.name}`;
@@ -522,7 +519,9 @@ function updateMatch() {
       touch.consumeLook();
       continue;
     }
-    view.burst(report);
+    if (report.type === 'hit' && match.fighters[report.attacker]?.character.id === 'red-palun') {
+      view.burst({ ...report, heavy: true });
+    } else view.burst(report);
     if (report.type === 'special' && report.attack === 'teleport') flash = Math.max(flash, 0.9);
     if (report.type === 'special' && report.strength > 0.8) {
       sound('guard', 0.74);
@@ -560,7 +559,8 @@ function render(now) {
     const character = selectedCharacter ?? DEFAULT_CHARACTER;
     previewAge += dt;
     const motion = selectedCharacter && !reducedMotion.matches;
-    const angle = Math.PI - 0.30 + (motion ? 0.70 * previewAge : 0);
+    const heavy = character.id === 'red-palun';
+    const angle = Math.PI - (heavy ? 0.49 : 0.30) + (motion ? (heavy ? 0.48 : 0.70) * previewAge : 0);
     view.renderSelection(character, characterStage, angle);
     requestAnimationFrame(render);
     return;

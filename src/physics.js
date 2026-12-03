@@ -1132,6 +1132,10 @@ export function newMatch(random = Math.random, { practice = false, character = D
       if (!wasGrounded && fighter.grounded && fighter.phase === 'ready' && fighter.velocity.y < -2) {
         fighter.landing = Math.min(0.13, -fighter.velocity.y * 0.026);
       }
+      if (!wasGrounded && fighter.grounded && fighter.character.id === 'red-palun' && fighter.velocity.y < -3.2) {
+        const { x, z } = fighter.body.translation();
+        reports.push({ type: 'floor', point: v(x, 0.037, z), strength: clamp(-fighter.velocity.y / 8, 0.40, 1), hard: true, heavy: true });
+      }
       if (!wasGrounded && fighter.grounded && fighter.velocity.y < 0
         && fighter.special?.id === 'ultra' && fighter.special.phase === 'rise') {
         specialPhase(fighter, 'land');

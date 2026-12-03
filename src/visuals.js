@@ -256,22 +256,10 @@ export function createView(canvas) {
     const surface = canvas.getBoundingClientRect();
     if (area.width < 1 || area.height < 1) return;
     const preview = previewFor(character);
-    const compared = character.id === 'green-pple';
-    const lineup = compared ? [previewFor(DEFAULT_CHARACTER), preview] : [preview];
-    const width = area.width / lineup.length;
-    const height = area.height - (compared ? 21 : 0);
-    if (height < 1) return;
-    const aspect = width / height;
+    const aspect = area.width / area.height;
     const halfHeight = Math.max(preview.halfHeight * 1.22 + 0.12, (preview.turnRadius + 0.13) / aspect);
-    const y = surface.bottom - area.top - height;
-    renderer.setScissorTest(true);
-    for (const [i, model] of lineup.entries()) {
-      const x = area.left - surface.left + width * i;
-      renderer.setViewport(x, y, width, height);
-      renderer.setScissor(x, y, width, height);
-      drawPreview(model, angle, aspect, halfHeight, preview.aimHeight - 0.06, true);
-    }
-    renderer.setScissorTest(false);
+    renderer.setViewport(area.left - surface.left, surface.bottom - area.bottom, area.width, area.height);
+    drawPreview(preview, angle, aspect, halfHeight, preview.aimHeight - 0.06, true);
     renderer.setViewport(0, 0, canvas.clientWidth, canvas.clientHeight);
   }
 
@@ -307,6 +295,7 @@ export function createView(canvas) {
     for (const fighter of match.fighters) {
       const { root, fruit, crown, legs, arms, shadow, up, aura } = models[fighter.id];
       const [width, height, depth] = fighter.stats.size;
+      const heavy = fighter.character.id === 'red-palun';
       const position = fighterPosition(fighter);
       root.position.copy(position);
       root.quaternion.copy(fighterRotation(fighter));
@@ -314,11 +303,14 @@ export function createView(canvas) {
       root.visible = fighter.id === 1 || end || blend > 0.26;
       shadow.visible = root.visible;
       shadow.position.set(position.x, 0.019, position.z);
-      shadow.scale.setScalar(1 + Math.max(0, position.y - BODY_Y) * 0.25);
-      const pulse = Math.cos(match.time * 19) * fighter.wobble;
+      const shadowSize = 1 + Math.max(0, position.y - BODY_Y) * 0.25;
+      shadow.scale.set(shadowSize * (heavy ? 1.27 : 1), shadowSize * (heavy ? 1.19 : 1), shadowSize);
+      const pulse = Math.cos(match.time * (heavy ? 12 : 19)) * fighter.wobble * (heavy ? 0.78 : 1);
       fruit.rotation.z = pulse * fighter.tilt.x * 0.35;
       fruit.rotation.x = pulse * fighter.tilt.z * 0.40;
-      const squash = fighter.landing;
+      const breath = heavy && fighter.grounded && fighter.phase === 'ready' && !fighter.special
+        ? 0.009 * (1 - Math.cos(match.time * 2.8)) : 0;
+      const squash = fighter.landing * (heavy ? 0.82 : 1) + breath;
       fruit.scale.set(width * (1 + pulse * 0.12 + squash * 0.5), height * (1 - Math.abs(pulse) * 0.16 - squash),
         depth * (1 + pulse * 0.10 + squash * 0.5));
       const weakKo = end && fighter.hp <= 0 && fighter.phase === 'ready';
@@ -339,7 +331,8 @@ export function createView(canvas) {
         const planted = fighter.grounded && !weakKo ? T.MathUtils.smoothstep(up.y, 0.67, 0.90) : 0;
         for (const [i, leg] of legs.entries()) {
           const angle = planted > 0 ? (fighter.arms[i].planted ? -0.13 : 0) + fighter.landing * 0.9
-            : 0.22 + Math.sin(i * Math.PI + match.time * 8) * (fighter.phase === 'ready' ? 0.14 : 0.28);
+            : 0.22 + Math.sin(i * Math.PI + match.time * (heavy ? 4.5 : 8))
+              * (fighter.phase === 'ready' ? 0.14 : 0.28) * (heavy ? 0.66 : 1);
           poseLeg(leg, fruit, angle, planted);
         }
       }

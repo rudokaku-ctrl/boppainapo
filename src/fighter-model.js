@@ -7,7 +7,7 @@ const palettes = [
   [[0xd99128, 0xe6a02c, 0xffcd50, 0xf5ba40], [0x55ba36, 0x188956, 0x92d744], 0xffbd4f, 0x28cdb1, 0x8df9de, 0x278a82, 0x50ddc1, 0xf9ad26],
   [[0xd99128, 0xe6a02c, 0xffcd50, 0xf5ba40], [0x55ba36, 0x188956, 0x92d744], 0xf4a63d, 0xff577f, 0xffaec2, 0xb53655, 0xff7a97, 0xf9ad26],
   [[0x23664a, 0x4a8c36, 0xb2ed63, 0x79ba43], [0x3aab68, 0x12614c, 0xbce765], 0x82c655, 0x239b77, 0xbaff8b, 0x164f48, 0x4fc996, 0x559841],
-  [[0xa33240, 0xca383d, 0xff7865, 0xee5151], [0x8cb84a, 0x4a7138, 0xecbc65], 0xf1765f, 0xea772e, 0xffd48d, 0x84322d, 0xff9a52, 0xdd514c],
+  [[0x872232, 0xb72936, 0xf26955, 0xd44244], [0x8cb84a, 0x4a7138, 0xecbc65], 0xd95147, 0xb93d28, 0xffb077, 0x61232b, 0xf17341, 0xb33936],
   [[0x191325, 0x2f203d, 0x5a405e, 0x413051], [0x79549c, 0x322741, 0xaa76bc], 0x5f456e, 0x623989, 0xc08af0, 0x312143, 0x9260af, 0x49334f],
   [[0xa9b4c8, 0xd1dbe8, 0xffffff, 0xece4d6], [0xffe8a2, 0xc7dce4, 0xfdfbee], 0xf7eddb, 0xf3df9d, 0xffffee, 0xc09949, 0xfff3c9, 0xe7e1dc],
 ].map(([rind, leaves, arm, glove, cuff, edge, pad, shin]) => ({
@@ -32,8 +32,10 @@ const FRUIT_WIDTH = 0.565;
 const FRUIT_HEIGHT = 0.866;
 const FRUIT_DEPTH = 0.50;
 const GREEN_PALETTE = 2;
+const RED_PALETTE = 3;
 const fruitShape = { center: FRUIT_CENTER, width: FRUIT_WIDTH, height: FRUIT_HEIGHT, depth: FRUIT_DEPTH };
 const greenFruit = { center: 1.23, width: 0.53, height: 0.79, depth: 0.49 };
+const redFruit = { center: 1.09, width: 0.622, height: 0.865, depth: 0.548 };
 const greenInk = color(0x143b39);
 const greenIris = color(0x296a56);
 const leafVein = new T.MeshBasicMaterial({ color: 0xb9ff88 });
@@ -72,7 +74,7 @@ function rindGeometry(rindTones, shape, green) {
   return geometry;
 }
 const rindShapes = palettes.map(({ rind }, id) =>
-  id === GREEN_PALETTE ? rindGeometry(rind, greenFruit, true) : rindGeometry(rind, fruitShape, false));
+  rindGeometry(rind, id === GREEN_PALETTE ? greenFruit : id === RED_PALETTE ? redFruit : fruitShape, id === GREEN_PALETTE));
 
 function faceSocket(fruit, x, y, yaw = 0, shape = fruitShape) {
   const socket = new T.Group();
@@ -107,7 +109,7 @@ function shoeGeometry({ edge, glove, pad }, id) {
   const sides = 14;
   const positions = [];
   const colours = [];
-  const sole = id === GREEN_PALETTE ? greenInk.color : line.color;
+  const sole = id === GREEN_PALETTE ? greenInk.color : id === RED_PALETTE ? new T.Color(0x231923) : line.color;
   const profile = [
     [0, 0.146, 0.221, -0.054, sole],
     [0.020, 0.202, 0.282, -0.071, sole],
@@ -145,11 +147,43 @@ function shoeGeometry({ edge, glove, pad }, id) {
 }
 const shoes = palettes.map(shoeGeometry);
 const legUp = vec(0, 1, 0);
-const shades = new T.BoxGeometry(0.35, 0.205, 0.07);
-const glint = new T.BoxGeometry(0.122, 0.022, 0.013);
-const shadesFrame = color(0x261d30);
-const shadesLens = color(0x100c1b, { roughness: 0.29 });
-const shadesGlint = new T.MeshBasicMaterial({ color: 0xc286a1 });
+const armorDark = color(0x2c2029, { metalness: 0.35, flatShading: true });
+const armorSteel = color(0x9399a4, { metalness: 0.42, roughness: 0.38, flatShading: true });
+const armorRed = color(0x771f2c, { metalness: 0.19, flatShading: true });
+const shadesLens = color(0x14121e, { roughness: 0.20 });
+const shadesGlint = new T.MeshBasicMaterial({ color: 0x846473 });
+const armorFacet = new T.DodecahedronGeometry(1, 0);
+const band = new T.CylinderGeometry(1, 1, 1, 10);
+const block = new T.BoxGeometry(1, 1, 1);
+
+function visorPanel() {
+  const outline = new T.Shape();
+  outline.moveTo(-0.19, 0.070);
+  outline.lineTo(0.17, 0.122);
+  outline.lineTo(0.21, 0.053);
+  outline.lineTo(0.142, -0.105);
+  outline.lineTo(-0.112, -0.105);
+  outline.lineTo(-0.19, -0.043);
+  outline.closePath();
+  const geometry = new T.ExtrudeGeometry(outline, { depth: 0.030, bevelSegments: 1, bevelSize: 0.016, bevelThickness: 0.012 });
+  geometry.translate(0, 0, -0.015);
+  return geometry;
+}
+const visor = visorPanel();
+
+function redArmor(fruit, side) {
+  const eye = faceSocket(fruit, side * 0.208, 1.55, -side * 0.36, redFruit);
+  // Mirror the visor profile around the nose so both top edges rise outward.
+  mesh(eye, visor, armorDark, [0, 0, -0.058], [side, 1, 1]);
+  mesh(eye, visor, shadesLens, [0, 0.002, -0.081], [side * 0.82, 0.75, 0.60]);
+  mesh(eye, block, shadesGlint, [side * 0.067, 0.031, -0.103], [0.108, 0.012, 0.006]).rotation.z = side * 0.36;
+  mesh(eye, armorFacet, armorSteel, [side * 0.163, 0.071, -0.083], [0.019, 0.019, 0.015]);
+
+  const pauldron = mesh(fruit, armorFacet, armorDark, [side * 0.475, 1.48, -0.143], [0.245, 0.226, 0.240]);
+  pauldron.rotation.z = -side * 0.32;
+  mesh(pauldron, armorFacet, armorRed, [side * 0.35, 0.39, 0.04], [0.85, 0.68, 0.86]);
+  mesh(pauldron, armorFacet, armorSteel, [side * 0.75, 0.17, -0.49], [0.28, 0.27, 0.23]);
+}
 const auraRing = new T.TorusGeometry(0.64, 0.022, 5, 32);
 const auraShard = new T.OctahedronGeometry(0.057);
 
@@ -233,6 +267,7 @@ function greenFace(fruit, side, palette) {
 export function pineapple(scene, id) {
   const palette = palettes[id];
   const green = id === GREEN_PALETTE;
+  const heavy = id === RED_PALETTE;
   const root = new T.Group();
   const fruit = new T.Group();
   root.add(fruit);
@@ -250,14 +285,11 @@ export function pineapple(scene, id) {
       mantle.rotation.set(-0.55, side * 0.76, -side * 0.99);
       continue;
     }
-    const eye = faceSocket(fruit, side * 0.181, 1.535, -side * 0.27);
-    if (id === 3) {
-      const frame = mesh(eye, shades, shadesFrame, [0, 0.023, -0.057], [1, 1, 1]);
-      frame.rotation.z = side * 0.19;
-      mesh(frame, shades, shadesLens, [0, 0, -0.031], [0.79, 0.70, 0.8]);
-      mesh(frame, glint, shadesGlint, [-0.024, 0.02, -0.068], [1, 1, 1]).rotation.z = 0.46;
+    if (heavy) {
+      redArmor(fruit, side);
       continue;
     }
+    const eye = faceSocket(fruit, side * 0.181, 1.535, -side * 0.27);
     eyes.push(eye);
     ball(eye, line, [0, 0, 0.002], [0.140, 0.183, 0.087]);
     ball(eye, white, [0, 0.003, -0.043], [0.117, 0.153, 0.075]);
@@ -270,16 +302,28 @@ export function pineapple(scene, id) {
     const cheek = faceSocket(fruit, side * 0.28, 1.32, -side * 0.40);
     ball(cheek, palette.cuff, [0, 0, -0.005], [0.070, 0.027, 0.022]);
   }
-  if (id === 3) ball(faceSocket(fruit, 0, 1.557), shadesFrame, [0, 0, -0.073], [0.13, 0.025, 0.044]);
-  const smile = faceSocket(fruit, green ? -0.017 : 0, green ? 1.36 : 1.25, 0, green ? greenFruit : fruitShape);
+  if (heavy) {
+    mesh(faceSocket(fruit, 0, 1.583, 0, redFruit), block, armorDark, [0, 0, -0.085], [0.15, 0.048, 0.056]);
+    const plate = faceSocket(fruit, 0, 0.60, 0, redFruit);
+    mesh(plate, armorFacet, armorDark, [0, 0, 0.015], [0.278, 0.104, 0.079]);
+    mesh(plate, armorFacet, armorSteel, [0, 0, -0.065], [0.096, 0.070, 0.028]);
+    mesh(plate, armorFacet, armorRed, [0, 0, -0.086], [0.050, 0.041, 0.012]);
+  }
+  const smile = faceSocket(fruit, green ? -0.017 : 0, green ? 1.36 : heavy ? 1.308 : 1.25, 0,
+    green ? greenFruit : heavy ? redFruit : fruitShape);
   if (green) ball(smile, greenInk, [0, 0, -0.017], [0.092, 0.027, 0.029]).rotation.z = -0.15;
+  else if (heavy) {
+    smile.rotation.z = -0.09;
+    ball(smile, armorDark, [0, 0, -0.018], [0.142, 0.043, 0.036]);
+    mesh(smile, block, white, [0.007, 0.010, -0.049], [0.177, 0.022, 0.013]);
+  }
   else {
     ball(smile, line, [0, 0, -0.013], [0.137, 0.067, 0.033]);
     ball(smile, white, [0, 0.019, -0.039], [0.104, 0.024, 0.015]);
   }
 
   const crown = new T.Group();
-  crown.position.y = 1.93;
+  crown.position.y = heavy ? redFruit.center + redFruit.height - 0.02 : 1.93;
   fruit.add(crown);
   if (green) {
     for (const [i, blade] of greenCrownBlades.entries()) {
@@ -295,10 +339,10 @@ export function pineapple(scene, id) {
     leaf.rotation.x = inner ? -0.1 : 0.19;
   }
   const legs = [-1, 1].map(side => {
-    const shin = ball(fruit, palette.shin, [0, 0, 0], green ? [0.125, 0.20, 0.136] : [0.15, 0.20, 0.152]);
-    const shoe = mesh(fruit, shoes[id], rind, [0, 0, 0], green ? [0.94, 0.87, 1.03] : [1, 1, 1]);
-    const length = green ? 0.54 : 0.40;
-    const leg = { hip: vec(side * 0.245, length, 0), length, shin, shoe, ankle: vec(), direction: vec(), position: vec(), rotation: new T.Quaternion() };
+    const shin = ball(fruit, palette.shin, [0, 0, 0], green ? [0.125, 0.20, 0.136] : heavy ? [0.186, 0.20, 0.184] : [0.15, 0.20, 0.152]);
+    const shoe = mesh(fruit, shoes[id], rind, [0, 0, 0], green ? [0.94, 0.87, 1.03] : heavy ? [1.21, 1.08, 1.11] : [1, 1, 1]);
+    const length = green ? 0.54 : heavy ? 0.43 : 0.40;
+    const leg = { hip: vec(side * (heavy ? 0.289 : 0.245), length, 0), length, shin, shoe, ankle: vec(), direction: vec(), position: vec(), rotation: new T.Quaternion() };
     poseLeg(leg, fruit, 0);
     return leg;
   });
@@ -324,9 +368,22 @@ function longGlove(fist, palette, side) {
   }
 }
 
+function heavyGlove(fist, palette, side) {
+  ball(fist, palette.glove, [0, -0.011, -0.021], [0.258, 0.220, 0.263]);
+  mesh(fist, armorFacet, armorRed, [0, 0.081, -0.053], [0.278, 0.185, 0.231]).rotation.z = Math.PI / 10;
+  mesh(fist, band, armorDark, [0, -0.009, 0.171], [0.198, 0.122, 0.170]).rotation.x = Math.PI / 2;
+  mesh(fist, band, armorSteel, [0, -0.009, 0.222], [0.187, 0.030, 0.157]).rotation.x = Math.PI / 2;
+  ball(fist, palette.pad, [-side * 0.194, -0.102, 0.022], [0.095, 0.091, 0.144]).rotation.y = side * 0.21;
+  for (const x of [-0.144, 0, 0.144]) {
+    const plate = mesh(fist, armorFacet, armorSteel, [x, 0.103, -0.209 + Math.abs(x) * 0.13], [0.077, 0.119, 0.083]);
+    plate.rotation.z = -x * 2;
+  }
+}
+
 export function armMesh(scene, id, side, width = 1) {
   const palette = palettes[id];
   const green = id === GREEN_PALETTE;
+  const heavy = id === RED_PALETTE;
   const rows = green ? 39 : TUBE_ROWS;
   const bandLocations = green ? [9, 21, 34] : [];
   const positions = new Float32Array(rows * TUBE_SIDES * 3);
@@ -360,6 +417,7 @@ export function armMesh(scene, id, side, width = 1) {
   scene.add(fist);
   fist.scale.setScalar(width);
   if (green) longGlove(fist, palette, side);
+  else if (heavy) heavyGlove(fist, palette, side);
   else {
     ball(fist, palette.glove, [0, 0.009, -0.005], [0.252, 0.218, 0.279]);
     ball(fist, palette.edge, [0, -0.019, 0.161], [0.186, 0.161, 0.126]);
@@ -373,7 +431,7 @@ export function armMesh(scene, id, side, width = 1) {
       knuckle.rotation.x = -0.17;
     }
   }
-  return { tube, fist, width, rows, green, points: Array.from({ length: 7 }, () => vec()), positions,
+  return { tube, fist, width, rows, green, heavy, points: Array.from({ length: 7 }, () => vec()), positions,
     point: vec(), tangent: vec(), normal: vec(), binormal: vec(), from: vec(), to: vec(), wristUp: vec(),
     wristMatrix: new T.Matrix4(), wristRotation: new T.Quaternion(), wristReady: false };
 }
@@ -419,6 +477,7 @@ export function updateTube(visual, up = legUp, dt = 0) {
     projectNormal(normal, tangent);
     binormal.crossVectors(tangent, normal);
     const taper = (visual.green ? 0.145 - 0.047 * t + 0.011 * Math.sin(t * Math.PI * 2) ** 2
+      : visual.heavy ? 0.185 - 0.076 * t + 0.021 * Math.sin(t * Math.PI)
       : 0.158 - 0.057 * t + 0.008 * Math.sin(t * Math.PI)) * visual.width;
     const radius = taper * T.MathUtils.clamp(0.65 + span * 3.0, 0.70, 1);
     for (let i = 0; i < TUBE_SIDES; i++) {

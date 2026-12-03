@@ -69,3 +69,23 @@ test('Green Pple has a taller, narrower silhouette with bands that follow the ar
   assert.ok(arm.fist.position.equals(arm.points.at(-1)));
   assert.ok(arm.positions.every(Number.isFinite));
 });
+
+test('Red Palun has a wider stance and keeps its armored fists on the simulated arm tips', () => {
+  const [yellow, , red] = CHARACTERS;
+  const models = [yellow, red].map(({ palette, stats }) => {
+    const scene = new Scene();
+    const model = pineapple(scene, palette);
+    model.fruit.scale.set(...stats.size);
+    return { ...model, arm: armMesh(scene, palette, 1, stats.armWidth) };
+  });
+  const [standard, heavy] = models;
+  const torsoWidth = ({ root }) => new Box3().setFromObject(root).getSize(new Vector3()).x;
+  assert.ok(torsoWidth(heavy) > 1.3 * torsoWidth(standard));
+  assert.ok(heavy.legs[0].hip.distanceTo(heavy.legs[1].hip) > standard.legs[0].hip.distanceTo(standard.legs[1].hip));
+  const width = ({ fist }) => new Box3().setFromObject(fist).getSize(new Vector3()).x;
+  assert.ok(width(heavy.arm) > width(standard.arm));
+  for (const [i, point] of heavy.arm.points.entries()) point.set(0.12 * i, -0.08 * i, -0.23 * i);
+  updateTube(heavy.arm);
+  assert.ok(heavy.arm.fist.position.equals(heavy.arm.points.at(-1)));
+  assert.ok(heavy.arm.positions.every(Number.isFinite));
+});

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createKnockoutReplay } from '../src/knockout.js';
+import { createKnockoutReplay, frameKnockoutCamera } from '../src/knockout.js';
 import { createSeries } from '../src/series.js';
 import { createVictory, frameVictoryCamera } from '../src/victory.js';
 import { createSetCelebration, frameSetCamera, setParticlePosition, SET_CELEBRATION_DURATION } from '../src/set-celebration.js';
@@ -788,6 +788,39 @@ test('both fighters can score a KO and the replay locks combat and reuses the sa
   assert.deepEqual(series.scores, [3, 2]);
   assert.equal(series.winner, 0);
   assert.equal(series.nextSet(), false);
+});
+
+test('KO shots near the corner keep both fighters in frame without an ultra-wide lens', () => {
+  const corners = [new Vector3(-3.7, 0.86, -2.7), new Vector3(5.37, 0.50, 5.35)];
+  const outward = new Vector3(1, 0, 1).normalize();
+  for (const aspect of [1, 16 / 9, 21 / 9]) {
+    const camera = new PerspectiveCamera(74, aspect, 0.045, 65);
+    for (const shot of [0, 1]) {
+      const poses = corners.map(position => ({ position, arms: [[position.clone().add(new Vector3(-0.6, 0.15, -1.1))]] }));
+      const frame = { hit: { attacker: 0, defender: 1 }, poses, shot,
+        alternate: outward, side: outward, direction: new Vector3(1, 0, -1).normalize() };
+      const checkFraming = () => {
+        assert.ok(camera.fov <= 55.01);
+        assert.ok(Math.max(Math.abs(camera.position.x), Math.abs(camera.position.z)) <= RING - 0.27);
+        for (const { position, arms } of poses) {
+          const points = [position, position.clone().add(new Vector3(0, 1.32, 0)), ...arms.flat()];
+          for (const point of points) {
+            const ndc = point.clone().project(camera);
+            assert.ok(Math.max(Math.abs(ndc.x), Math.abs(ndc.y)) < 0.94 && Math.abs(ndc.z) < 1,
+              `shot ${shot} at ${aspect}: ${ndc.toArray()}`);
+          }
+        }
+      };
+      frameKnockoutCamera(camera, frame);
+      checkFraming();
+      if (shot === 1) {
+        const fov = camera.fov;
+        frameSetCamera(camera, frame, { elapsed: 0.49, age: 0.25 });
+        assert.equal(camera.fov, fov);
+        checkFraming();
+      }
+    }
+  }
 });
 
 test('all five set celebrations pop once, frame both sides, and contain the fruit pieces', () => {

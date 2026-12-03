@@ -80,25 +80,65 @@ export function playKnockout(hit, frames) {
   };
 }
 
-export function frameKnockoutCamera(camera, frame) {
-  const victim = frame.poses[frame.hit.defender].position.clone();
-  const attacker = frame.poses[frame.hit.attacker].position.clone();
+export function frameKnockoutCamera(camera, frame, { emphasis = 0, shake = 0 } = {}) {
+  const victim = frame.poses[frame.hit.defender].position;
+  const attacker = frame.poses[frame.hit.attacker].position;
   const close = frame.shot === 1;
-  const focus = victim.clone().lerp(attacker, close ? 0.17 : 0.47).addScaledVector(UP, 0.43);
-  const side = close ? frame.alternate : frame.side.clone().addScaledVector(frame.direction, -0.12).normalize();
-
-  camera.fov = close ? 52 : 55;
-  camera.updateProjectionMatrix();
-  const halfVertical = Math.tan(MathUtils.degToRad(camera.fov / 2));
-  const span = Math.hypot(victim.x - attacker.x, victim.z - attacker.z);
-  const desired = Math.max(close ? 3.15 : 4.3, (close ? 1.08 + span * 0.14 : 1.42 + span * 0.52)
-    / (halfVertical * Math.min(1.28, camera.aspect)));
-  camera.position.copy(focus).addScaledVector(side, desired);
   const limit = RING - 0.28;
-  camera.position.x = MathUtils.clamp(camera.position.x, -limit, limit);
-  camera.position.z = MathUtils.clamp(camera.position.z, -limit, limit);
-  camera.position.y += (close ? 1.18 : 2.10) + (desired - (close ? 3.15 : 4.3)) * 0.62;
-  // A corner can shorten the horizontal shot. Raise the camera to preserve framing.
-  camera.position.y += Math.max(0, desired - camera.position.distanceTo(focus)) * 0.82;
+  const focus = victim.clone().lerp(attacker, close ? 0.24 : 0.5).addScaledVector(UP, 0.52);
+  focus.x = MathUtils.clamp(focus.x, -limit, limit);
+  focus.z = MathUtils.clamp(focus.z, -limit, limit);
+  const side = close ? frame.alternate : frame.side.clone().addScaledVector(frame.direction, -0.12).normalize();
+  const preferredDistance = close ? 3.35 - 0.38 * emphasis : 4.35;
+  const offset = focus.clone().addScaledVector(side, preferredDistance);
+  offset.set(MathUtils.clamp(offset.x, -limit, limit), focus.y, MathUtils.clamp(offset.z, -limit, limit)).sub(focus);
+  // Turn inward smoothly when the preferred shot points into a corner.
+  const inward = new Vector3(-focus.x, 0, -focus.z).normalize();
+  const turnInward = 1 - MathUtils.smoothstep(offset.length(), 0.50, 2.30);
+  if (turnInward > 0) {
+    const base = offset.lengthSq() > 1e-6 ? offset.normalize() : offset.copy(side);
+    const angle = Math.atan2(base.z * inward.x - base.x * inward.z, base.dot(inward));
+    base.applyAxisAngle(UP, angle * turnInward);
+  }
+  offset.normalize();
+
+  const aspect = Math.max(0.2, camera.aspect);
+  const vertical = Math.min(Math.tan(MathUtils.degToRad((close ? 52 : 55) / 2)), 1 / aspect);
+  camera.fov = MathUtils.radToDeg(2 * Math.atan(vertical));
+  const right = new Vector3().crossVectors(UP, offset).normalize();
+  const subjects = frame.poses.flatMap(pose => [
+    { point: pose.position.clone().addScaledVector(UP, 0.48).sub(focus), radius: 1.02 },
+    ...(pose.arms ?? []).flatMap(arm => arm.map(point => ({ point: point.clone().sub(focus), radius: 0.30 }))),
+  ]);
+  const available = Math.min(...['x', 'z'].map(axis => Math.abs(offset[axis]) > 1e-6
+    ? (Math.sign(offset[axis]) * limit - focus[axis]) / offset[axis] : Infinity));
+  const direction = new Vector3();
+  const viewUp = new Vector3();
+  function fit(pitch) {
+    direction.copy(offset).multiplyScalar(Math.cos(pitch)).addScaledVector(UP, Math.sin(pitch));
+    viewUp.crossVectors(direction, right);
+    let distance = preferredDistance / Math.cos(close ? 0.34 : 0.43);
+    for (const { point, radius } of subjects) {
+      const width = (Math.abs(point.dot(right)) + radius) / (vertical * aspect * 0.91);
+      const height = (Math.abs(point.dot(viewUp)) + radius) / (vertical * 0.91);
+      distance = Math.max(distance, point.dot(direction) + radius + Math.max(width, height));
+    }
+    return distance;
+  }
+  let pitch = close ? 0.34 : 0.43;
+  let distance = fit(pitch);
+  if (distance * Math.cos(pitch) > available) {
+    let low = pitch, high = Math.PI / 2;
+    for (let i = 0; i < 12; i++) {
+      const middle = (low + high) / 2;
+      if (fit(middle) * Math.cos(middle) > available) low = middle;
+      else high = middle;
+    }
+    pitch = high;
+    distance = fit(pitch);
+  }
+  camera.position.copy(focus).addScaledVector(direction, distance).addScaledVector(UP, shake);
   camera.lookAt(focus);
+  camera.updateProjectionMatrix();
+  camera.updateMatrixWorld();
 }

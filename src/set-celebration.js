@@ -57,25 +57,8 @@ export function setParticlePosition(target, origin, particle, age) {
 }
 
 export function frameSetCamera(camera, replayFrame, burst) {
-  frameKnockoutCamera(camera, replayFrame);
-  const hero = replayFrame.poses[burst.winner].position;
-  const focus = burst.origin.clone().lerp(hero, 0.20).add(new Vector3(0, 0.34, 0));
-  const move = MathUtils.smoothstep(burst.elapsed, 0, 0.31);
-  const victim = replayFrame.poses[burst.loser].position;
-  const previousFocus = victim.clone().lerp(hero, 0.17).add(new Vector3(0, 0.43, 0));
-  focus.lerp(previousFocus, 1 - move);
-  const recoil = burst.age >= 0 ? Math.sin(burst.age * 48) * 0.045 * Math.exp(-burst.age * 18) : 0;
-  camera.position.y += recoil;
-  camera.fov -= 4 * move;
-  camera.lookAt(focus);
-  camera.updateProjectionMatrix();
-  camera.updateMatrixWorld();
-  // Widen crowded corner shots before either fighter leaves the frame.
-  const heroFace = hero.clone().add(new Vector3(0, 0.75, 0)).project(camera);
-  const victimCenter = burst.origin.clone().project(camera);
-  const bounds = Math.max(Math.abs(heroFace.x), Math.abs(heroFace.y), Math.abs(victimCenter.x), Math.abs(victimCenter.y));
-  if (bounds > 0.68) {
-    camera.fov = MathUtils.radToDeg(2 * Math.atan(Math.tan(MathUtils.degToRad(camera.fov / 2)) * bounds / 0.68));
-    camera.updateProjectionMatrix();
-  }
+  frameKnockoutCamera(camera, replayFrame, {
+    emphasis: MathUtils.smoothstep(burst.elapsed, 0, 0.31),
+    shake: burst.age >= 0 ? Math.sin(burst.age * 48) * 0.045 * Math.exp(-burst.age * 18) : 0,
+  });
 }

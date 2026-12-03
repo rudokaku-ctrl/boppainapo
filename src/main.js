@@ -262,6 +262,9 @@ function openSelection(practice) {
 }
 
 function showCharacterDetails(character) {
+  const compared = character.id === 'green-pple';
+  characterStage.toggleAttribute('data-comparison', compared);
+  characterStage.querySelector('.comparison-labels').hidden = !compared;
   select('selected-name').textContent = character.name;
   select('selected-type').textContent = character.type;
   select('selected-technique').textContent = `${character.special.icon} ${character.special.name}`;

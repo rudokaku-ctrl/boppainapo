@@ -318,7 +318,25 @@ dd { margin: 0; font-size: .9rem; font-weight: 700; }
   font-weight: 900;
   white-space: nowrap;
 }
-#character-stage { min-width: 0; }
+#character-stage { min-width: 0; position: relative; }
+#character-stage[data-comparison] { width: min(100%, 880px); justify-self: center; }
+.comparison-labels {
+  position: absolute;
+  inset: auto 0 3px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  justify-items: center;
+  pointer-events: none;
+}
+.comparison-labels span {
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: var(--select-ink);
+  color: #fff1ab;
+  font-size: clamp(.6rem, 2dvh, .82rem);
+  font-weight: 800;
+}
+.comparison-labels span + span { color: #a5f371; }
 #character-details {
   justify-self: center;
   display: flex;

@@ -210,13 +210,14 @@ export function createView(canvas) {
     const turntable = new T.Group();
     const { fruit, aura } = pineapple(turntable, character.palette);
     const [width, height, depth] = character.stats.size;
+    const displayReach = character.id === 'green-pple' ? 1.18 : 1;
     fruit.scale.set(width, height, depth);
     for (const side of [-1, 1]) {
       const arm = armMesh(turntable, character.palette, side, character.stats.armWidth);
       for (const [i, point] of arm.points.entries()) {
         const t = i / 6;
         point.set(side * (0.50 - 0.19 * t) * width, (BODY_Y + 0.64 - 0.23 * Math.sin(t * 2.1)) * height,
-          -0.20 * depth - 0.185 * i * character.stats.reach);
+          -0.20 * depth - 0.185 * i * character.stats.reach * displayReach);
       }
       arm.points[0].x *= 0.83;
       updateTube(arm);
@@ -255,10 +256,22 @@ export function createView(canvas) {
     const surface = canvas.getBoundingClientRect();
     if (area.width < 1 || area.height < 1) return;
     const preview = previewFor(character);
-    const aspect = area.width / area.height;
+    const compared = character.id === 'green-pple';
+    const lineup = compared ? [previewFor(DEFAULT_CHARACTER), preview] : [preview];
+    const width = area.width / lineup.length;
+    const height = area.height - (compared ? 21 : 0);
+    if (height < 1) return;
+    const aspect = width / height;
     const halfHeight = Math.max(preview.halfHeight * 1.22 + 0.12, (preview.turnRadius + 0.13) / aspect);
-    renderer.setViewport(area.left - surface.left, surface.bottom - area.bottom, area.width, area.height);
-    drawPreview(preview, angle, aspect, halfHeight, preview.aimHeight - 0.06, true);
+    const y = surface.bottom - area.top - height;
+    renderer.setScissorTest(true);
+    for (const [i, model] of lineup.entries()) {
+      const x = area.left - surface.left + width * i;
+      renderer.setViewport(x, y, width, height);
+      renderer.setScissor(x, y, width, height);
+      drawPreview(model, angle, aspect, halfHeight, preview.aimHeight - 0.06, true);
+    }
+    renderer.setScissorTest(false);
     renderer.setViewport(0, 0, canvas.clientWidth, canvas.clientHeight);
   }
 
@@ -266,7 +279,8 @@ export function createView(canvas) {
     const preview = previewFor(character);
     renderer.setPixelRatio(1);
     renderer.setSize(128, 128, false);
-    drawPreview(preview, Math.PI - 0.25, 1, preview.halfHeight * 0.60, preview.aimHeight + preview.halfHeight * 0.46, false);
+    const framing = character.id === 'green-pple' ? 0.47 : 0.60;
+    drawPreview(preview, Math.PI - 0.25, 1, preview.halfHeight * framing, preview.aimHeight + preview.halfHeight * 0.46, false);
     const image = canvas.toDataURL('image/png');
     fit();
     return image;

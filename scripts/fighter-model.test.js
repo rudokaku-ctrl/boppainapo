@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { Scene, Vector3 } from 'three';
+import { Box3, Scene, Vector3 } from 'three';
 import { armMesh, pineapple, poseLeg, updateTube } from '../src/fighter-model.js';
+import { CHARACTERS } from '../src/characters.js';
 
 test('straight arm keeps its facets aligned from shoulder to wrist', () => {
   const arm = armMesh(new Scene(), 0, 1);
@@ -45,4 +46,26 @@ test('planted shoes keep their soles on the floor during body tilt', () => {
     assert.ok(Math.abs(sole.y - 0.006) < 1e-6);
     assert.ok(Math.abs(toe.y - sole.y) < 1e-6);
   }
+});
+
+test('Green Pple has a taller, narrower silhouette with bands that follow the arm mesh', () => {
+  const [yellow, green] = CHARACTERS;
+  const models = [yellow, green].map(({ palette, stats }) => {
+    const scene = new Scene();
+    const model = pineapple(scene, palette);
+    model.fruit.scale.set(...stats.size);
+    return { ...model, arm: armMesh(scene, palette, 1, stats.armWidth) };
+  });
+  const dimensions = models.map(({ root }) => new Box3().setFromObject(root).getSize(new Vector3()));
+  assert.ok(dimensions[1].y > dimensions[0].y * 1.17);
+  assert.ok(dimensions[1].x < dimensions[0].x);
+  assert.equal(models[0].arm.tube.geometry.hasAttribute('color'), false);
+  const arm = models[1].arm;
+  const bands = arm.tube.geometry.getAttribute('color');
+  assert.equal(bands.count, arm.tube.geometry.getAttribute('position').count);
+  assert.notEqual(bands.getY(0), bands.getY(90));
+  for (const [i, point] of arm.points.entries()) point.set(0.06 * i, -0.13 * i, -0.21 * i);
+  updateTube(arm);
+  assert.ok(arm.fist.position.equals(arm.points.at(-1)));
+  assert.ok(arm.positions.every(Number.isFinite));
 });

@@ -124,7 +124,7 @@ export function createSpecialView() {
     for (const [i, arm] of arms.entries()) {
       const side = i ? 1 : -1;
       const shoulder = vec(side * 0.415, 1.50, -0.20);
-      const hand = vec(side * 0.35, 1.28, -0.97).lerp(vec(...pose.hands[i]), strength);
+      const hand = vec(side * 0.35, 1.28, -0.97 * character.stats.reach).lerp(vec(...pose.hands[i]), strength);
       for (const [j, point] of arm.points.entries()) {
         const t = j / (arm.points.length - 1);
         const flex = Math.sin(t * Math.PI) * pose.bend;
@@ -184,9 +184,9 @@ export function createSpecialView() {
     model.group.position.copy(origin);
     model.group.rotation.y = intro.yaw;
     const aspect = normal.aspect;
-    const distance = Math.max(5.04, 4.02 / Math.max(aspect, 0.57));
+    const distance = Math.max(intro.technique.id === 'ultra' ? 5.56 : 5.04, 4.02 / Math.max(aspect, 0.57));
     const angle = intro.yaw + style.angle + (reduced ? 0 : (frame.pose - 0.5) * 0.19);
-    focus.copy(origin).add(vec(0, 1.60 * character.stats.size[1], 0));
+    focus.copy(origin).add(vec(0, (intro.technique.id === 'ultra' ? 1.76 : 1.60) * character.stats.size[1], 0));
     offset.set(-Math.sin(angle) * distance, style.lift * distance + 0.36, -Math.cos(angle) * distance).add(focus);
     targetRotation.setFromRotationMatrix(aim.lookAt(offset, focus, T.Object3D.DEFAULT_UP));
     camera.position.copy(start.position).lerp(offset, frame.mix);

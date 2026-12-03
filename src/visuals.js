@@ -5,6 +5,7 @@ import { createCombatCamera, SCENE_FOV, updateViewFov } from './camera.js';
 import { CPU_CHARACTER, DEFAULT_CHARACTER } from './characters.js';
 import { armMesh, fadeShadow, pineapple, poseHolyFace, poseLeg, poseShadow, updateAura, updateHolyGlove, updateTube } from './fighter-model.js';
 import { createSpecialView } from './special-view.js';
+import { frameKnockoutCamera } from './knockout.js';
 
 const color = (value, options = {}) => new T.MeshStandardMaterial({ color: value, roughness: 0.78, ...options });
 const vec = (x = 0, y = 0, z = 0) => new T.Vector3(x, y, z);
@@ -294,7 +295,7 @@ export function createView(canvas) {
     return image;
   }
 
-  function render(match, screen, input, dt, shake) {
+  function render(match, screen, input, dt, shake, replay) {
     const title = screen === 'title';
     const end = screen === 'result';
     const [player, cpu] = match.fighters;
@@ -311,24 +312,27 @@ export function createView(canvas) {
       rival.root.visible = rival.shadow.visible = false;
       for (const { tube, fist } of rival.arms) tube.visible = fist.visible = false;
     }
-    const blend = title || end ? 0 : combatCamera.update(camera, player, cpu, input, dt, match.time, shake);
+    const visualTime = match.time + (replay?.time ?? 0);
+    const blend = title || end || replay ? 0 : combatCamera.update(camera, player, cpu, input, dt, match.time, shake);
     for (const fighter of match.fighters) {
       const { root, fruit, crown, legs, arms, eyes, brows, shadow, up, aura, shadowStyle, motion } = models[fighter.id];
       const [width, height, depth] = fighter.stats.size;
       const heavy = fighter.character.id === 'red-palun';
       const holy = fighter.character.id === 'white-nappoi';
-      const position = fighterPosition(fighter);
+      const pose = replay?.poses[fighter.id];
+      const position = pose?.position ?? fighterPosition(fighter);
+      const grounded = pose?.grounded ?? fighter.grounded;
       const warping = shadowStyle && fighter.special?.phase === 'warp';
-      const charge = warping ? 1 - T.MathUtils.smoothstep(match.time - fighter.special.since, 0, 0.22) : 0;
+      const charge = warping ? 1 - T.MathUtils.smoothstep(visualTime - fighter.special.since, 0, 0.22) : 0;
       root.position.copy(position);
-      root.quaternion.copy(fighterRotation(fighter));
+      root.quaternion.copy(pose?.rotation ?? fighterRotation(fighter));
       up.set(0, 1, 0).applyQuaternion(root.quaternion);
-      root.visible = fighter.id === 1 || end || blend > 0.26;
+      root.visible = fighter.id === 1 || end || Boolean(replay) || blend > 0.26;
       shadow.visible = root.visible;
       shadow.position.set(position.x, 0.019, position.z);
       const shadowSize = 1 + Math.max(0, position.y - BODY_Y) * 0.25;
       shadow.scale.set(shadowSize * (heavy ? 1.27 : 1), shadowSize * (heavy ? 1.19 : 1), shadowSize);
-      const pulse = Math.cos(match.time * (heavy ? 12 : 19)) * fighter.wobble * (heavy ? 0.78 : 1);
+      const pulse = Math.cos(visualTime * (heavy ? 12 : 19)) * (pose?.wobble ?? fighter.wobble) * (heavy ? 0.78 : 1);
       fruit.rotation.z = pulse * fighter.tilt.x * 0.35;
       fruit.rotation.x = pulse * fighter.tilt.z * 0.40;
       const breath = heavy && fighter.grounded && fighter.phase === 'ready' && !fighter.special
@@ -357,7 +361,7 @@ export function createView(canvas) {
         const yaw = fighter.bodyYaw;
         motion.lean = T.MathUtils.lerp(motion.lean, stable ? -0.085 + T.MathUtils.clamp(x * Math.sin(yaw) + z * Math.cos(yaw), -3, 3) * 0.034 : 0, ease);
         motion.bank = T.MathUtils.lerp(motion.bank, stable ? T.MathUtils.clamp(x * Math.cos(yaw) - z * Math.sin(yaw), -3, 3) * -0.035 : 0, ease);
-        if (dt > 0) {
+        if (dt > 0 && !replay) {
           motion.dip = (turn || braking) && stable ? 0.033 : motion.dip * Math.exp(-dt * 12);
           if (speed > 2 || turn || braking) {
             const source = (turn || braking) ? motion.velocity : motion.direction.set(x, 0, z);
@@ -373,36 +377,37 @@ export function createView(canvas) {
         }
         fruit.rotation.x += motion.lean;
         fruit.rotation.z += motion.bank + (stable && fighter.grounded ? 0.020 * Math.sin(match.time * 7.2) : 0);
-        poseShadow(shadowStyle, match.time, Math.min(1, speed / 4), motion.bank * 7, Math.max(charge,
+        poseShadow(shadowStyle, visualTime, Math.min(1, speed / 4), motion.bank * 7, Math.max(charge,
           fighter.arms.some(arm => arm.phase === 'attack') ? 0.32 : 0));
         fadeShadow(shadowStyle, motion.parts, charge * 0.94);
       }
-      const squash = fighter.landing * (heavy ? 0.82 : motion ? 0.45 : 1) + breath + (motion?.dip ?? 0);
+      const landing = pose?.landing ?? fighter.landing;
+      const squash = landing * (heavy ? 0.82 : motion ? 0.45 : 1) + breath + (motion?.dip ?? 0);
       fruit.scale.set(width * (1 + pulse * 0.12 + squash * 0.5), height * (1 - Math.abs(pulse) * 0.16 - squash),
         depth * (1 + pulse * 0.10 + squash * 0.5));
-      const weakKo = end && fighter.hp <= 0 && fighter.phase === 'ready';
+      const weakKo = (end || replay?.title) && fighter.hp <= 0 && fighter.phase === 'ready';
       if (weakKo) fruit.rotation.z += fighter.id === 0 ? -0.68 : 0.68;
       fruit.position.y = -BODY_Y * height - (weakKo ? 0.12 : 0);
       if (holy && fighter.grounded && fighter.phase === 'ready' && !weakKo && !spinning) {
         fruit.position.y += 0.012 * Math.sin(match.time * 3.1) - holyFocus * 0.023;
       }
-      const leafSway = fighter.leaves;
+      const leafSway = pose?.leaves ?? fighter.leaves;
       if (fighter.special?.phase === 'dash') fruit.rotation.x -= 0.32;
-      crown.rotation.z = leafSway.z + pulse * 0.31 + Math.sin(match.time * 2.3) * 0.025;
+      crown.rotation.z = leafSway.z + pulse * 0.31 + Math.sin(visualTime * 2.3) * 0.025;
       crown.rotation.x = leafSway.x - pulse * 0.28;
       if (aura) {
         aura.root.visible = !title;
         fruit.getWorldPosition(aura.root.position);
         fruit.getWorldQuaternion(aura.root.quaternion);
         aura.root.scale.copy(fruit.scale);
-        updateAura(aura, match.time, !root.visible, holy ? holyFocus : charge, spinning);
+        updateAura(aura, visualTime, !root.visible, holy ? holyFocus : charge, spinning);
       }
       if (root.visible) {
-        const planted = fighter.grounded && !weakKo ? T.MathUtils.smoothstep(up.y, 0.67, 0.90) : 0;
+        const planted = grounded && !weakKo ? T.MathUtils.smoothstep(up.y, 0.67, 0.90) : 0;
         for (const [i, leg] of legs.entries()) {
-          const angle = planted > 0 ? (fighter.arms[i].planted ? -0.13 : 0) + fighter.landing * 0.9
+          const angle = planted > 0 ? (fighter.arms[i].planted ? -0.13 : 0) + landing * 0.9
               + (motion ? (i ? -0.17 : 0.15) : 0)
-            : 0.22 + Math.sin(i * Math.PI + match.time * (heavy ? 4.5 : motion ? 11 : 8))
+            : 0.22 + Math.sin(i * Math.PI + visualTime * (heavy ? 4.5 : motion ? 11 : 8))
               * (fighter.phase === 'ready' ? 0.14 : 0.28) * (heavy ? 0.66 : 1);
           const heel = motion && fighter.phase === 'ready' ? (i ? 0.085 : 0.025)
             + 0.055 * Math.min(1, motion.speed / 3) * (1 + Math.sin(i * Math.PI + match.time * 10)) : 0;
@@ -416,19 +421,25 @@ export function createView(canvas) {
         const anchor = physical.anchor;
         fruit.localToWorld(visual.points[0].set(anchor.x * 0.83 / width, BODY_Y + anchor.y / height, anchor.z / depth));
         physical.links.forEach((part, j) => {
-          const p = part.link.translation();
+          const p = pose?.arms[i][j] ?? part.link.translation();
           visual.points[j + 1].set(p.x, p.y, p.z);
         });
-        updateTube(visual, up, dt);
+        updateTube(visual, up, replay?.effectDt ?? dt);
         visual.fist.scale.setScalar(physical.fistScale * visual.width);
         if (holy) {
           const handCharge = physical.phase === 'extend' && !physical.wantsGrip && !physical.grip
             ? Math.sin(Math.PI * T.MathUtils.clamp(physical.extension / 0.55, 0, 1)) : 0;
-          updateHolyGlove(visual, spinning ? 0.65 : handCharge, match.time);
+          updateHolyGlove(visual, spinning ? 0.65 : handCharge, visualTime);
         }
       });
     }
-    if (title || end) {
+    if (replay) {
+      if (replay.rebegun) {
+        effects.reset();
+        effects.burst(replay.hit);
+      }
+      frameKnockoutCamera(camera, replay);
+    } else if (title || end) {
       updateViewFov(camera);
       if (title) {
         camera.position.set(1.24, 1.93, 1.90);
@@ -438,7 +449,7 @@ export function createView(canvas) {
         camera.lookAt(fighterPosition(player).lerp(fighterPosition(cpu), 0.5).setY(0.9));
       }
     }
-    effects.update(camera, dt);
+    effects.update(camera, replay?.effectDt ?? dt);
     renderer.render(scene, camera);
     return blend;
   }

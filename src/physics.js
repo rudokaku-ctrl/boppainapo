@@ -516,18 +516,36 @@ export function newMatch(random = Math.random, { practice = false, character = D
   const ai = { start: 0, attack: 0, recover: 0.55, guard: 0, side: 0, error: 0, height: 0, move: 0, stroke: null, walkingSide: 0 };
   let time = 0;
   let winner = null;
+  let knockout = null;
   let specialIntro = null;
   let preparedSpecial = null;
   let nextAttackId = 0;
   const hitPairs = [];
   const reports = [];
-  const techniques = createTechniqueGauge(character.special);
+  const gauges = fighters.map(fighter => createTechniqueGauge(fighter.character.special));
+  const techniques = gauges[0];
+
+  function reportHit(hit) {
+    reports.push(hit);
+    gauges[hit.defender].chargeFromContact(hit);
+    if (fighters[hit.defender].hp <= 0) {
+      winner = hit.attacker;
+      knockout = hit;
+      if (!hit.launched) {
+        const victim = fighters[hit.defender];
+        const travel = (hit.flightDirection ?? hit.direction).clone().setY(0).normalize();
+        victim.body.setEnabledRotations(true, true, true, true);
+        victim.body.applyTorqueImpulse(v().crossVectors(UP, travel).multiplyScalar(victim.body.mass() * 0.53), true);
+      }
+    }
+  }
 
   function reportGuard(attacker, defender, attempt, point, strength) {
     if (attempt.guarded) return;
     attempt.guarded = true;
-    reports.push({ type: 'guard', attackId: attempt.attackId, attacker: attacker.id, defender: defender.id, point, strength });
-    if (defender.id === 0) techniques.chargeShield();
+    const contact = { type: 'guard', attackId: attempt.attackId, attacker: attacker.id, defender: defender.id, point, strength };
+    reports.push(contact);
+    gauges[defender.id].chargeFromContact(contact);
   }
 
   function specialPhase(fighter, phase) {
@@ -541,7 +559,7 @@ export function newMatch(random = Math.random, { practice = false, character = D
   }
 
   function canActivateSpecial(fighter) {
-    const selected = techniques.selected;
+    const selected = gauges[fighter.id].selected;
     return winner === null && fighter.phase === 'ready' && !fighter.special && !specialIntro && !preparedSpecial && Boolean(selected)
       && (!selected.grounded || fighter.grounded);
   }
@@ -673,7 +691,7 @@ export function newMatch(random = Math.random, { practice = false, character = D
       }
     }
     specialPhase(fighter, 'warp');
-    reports.push({ type: 'reorient', yaw });
+    if (fighter.id === 0) reports.push({ type: 'reorient', yaw });
   }
 
   function driveSpecial(fighter, input) {
@@ -786,10 +804,10 @@ export function newMatch(random = Math.random, { practice = false, character = D
           launch(cpu, direction.clone().setY(0).normalize(), point, tackle ? 0.94 : spin ? 0.75 : 1, time, move.id);
           cpu.tilt.copy(direction);
           cpu.wobble = 1.1;
-          reports.push({ type: 'hit', attack: move.id, attacker: player.id, defender: cpu.id, direction,
+          reportHit({ type: 'hit', attackId: move.attackId, special: true, attackSize: impact ? player.arms[1].fistScale : 1,
+            attack: move.id, attacker: player.id, defender: cpu.id, direction,
             strength: 1, launched: true, largeKnockback: cpu.knockback.large, point, damage,
             piercesGuard: tackle || spin, guardContact: Boolean(guardContact) });
-          if (cpu.hp <= 0) winner = player.id;
           break;
         }
       }
@@ -915,13 +933,11 @@ export function newMatch(random = Math.random, { practice = false, character = D
       defender.wobble = Math.min(1.2, 0.28 + damage * 0.037);
       const bounce = direction.clone().multiplyScalar(-Math.min(impact * 0.18, 2.5) * attacker.mass);
       attacker.link.applyImpulse(bounce, true);
-      reports.push({ type: 'hit', attackId: arm.attackAttempt.attackId, attacker: attacker.fighter.id, defender: defender.id,
+      reportHit({ type: 'hit', attackId: arm.attackAttempt.attackId, attacker: attacker.fighter.id, defender: defender.id,
         point, damage, strength: Math.min(damage / 26, 1),
-        blocked, launched, largeKnockback: launched && defender.knockback.large, attack, direction: relative.normalize() });
-      if (defender.hp <= 0) {
-        winner = attacker.fighter.id;
-        return;
-      }
+        blocked, launched, force, attackSize: arm.fistScale, largeKnockback: launched && defender.knockback.large,
+        attack, flightDirection: horizontal, direction: relative.normalize() });
+      if (knockout) return;
     }
   }
 
@@ -938,12 +954,12 @@ export function newMatch(random = Math.random, { practice = false, character = D
     return { forward, opponent, point: eye.addScaledVector(forward, hit?.timeOfImpact ?? maxDistance) };
   }
 
-  function beginSpecialIntro(yaw, pitch) {
-    const player = fighters[0];
+  function beginSpecialIntro(yaw, pitch, player = fighters[0]) {
     if (!canActivateSpecial(player)) return false;
-    const technique = techniques.spend();
+    const technique = gauges[player.id].spend();
     const angle = yaw ?? player.yaw;
     specialIntro = createSpecialIntro(technique, angle);
+    specialIntro.fighterId = player.id;
     if (technique.id === 'impact' && Number.isFinite(pitch)) {
       const aimed = aimPoint(player, angle, pitch);
       const shoulder = shoulderPosition(player, player.arms[1]);
@@ -953,15 +969,20 @@ export function newMatch(random = Math.random, { practice = false, character = D
   }
 
   function step(input, cpuActive = true) {
-    if (specialIntro || (!preparedSpecial && input.special && beginSpecialIntro(input.yaw, input.pitch))) return [];
+    if (knockout || specialIntro || (!preparedSpecial && input.special && beginSpecialIntro(input.yaw, input.pitch))) return [];
+    const [player, cpu] = fighters;
+    if (cpuActive && cpu && canActivateSpecial(cpu) && time >= ai.recover && player.phase === 'ready') {
+      const delta = fighterPosition(player).sub(fighterPosition(cpu));
+      const range = Math.hypot(delta.x, delta.z);
+      if (range > 1.10 && range < 2.85 && beginSpecialIntro(Math.atan2(-delta.x, -delta.z), 0, cpu)) return [];
+    }
     time += STEP;
     hitPairs.length = 0;
     reports.length = 0;
-    const [player, cpu] = fighters;
     if (preparedSpecial) {
-      const { technique, yaw, direction } = preparedSpecial;
+      const { technique, yaw, direction, fighterId } = preparedSpecial;
       preparedSpecial = null;
-      startSpecial(player, technique, yaw, direction);
+      startSpecial(fighters[fighterId], technique, yaw, direction);
     }
     for (const fighter of fighters) {
       if (fighter.phase !== 'ready') {
@@ -1005,12 +1026,18 @@ export function newMatch(random = Math.random, { practice = false, character = D
         ai.attack = 0;
         ai.stroke = null;
         ai.recover = time + 0.24;
+      } else if (cpu.special) {
+        stance(cpu, cpu.special.yaw);
+        cpu.arms.forEach(arm => {
+          if (cpu.special.id === 'impact' && arm.side < 0) steerAimedArm(cpu, arm, false, cpu.yaw, 0, time, false);
+        });
       } else if (winner === null && cpuActive) {
         driveCpu(cpu, player, time, ai, random);
       } else {
         stance(cpu, cpu.yaw);
         cpu.arms.forEach(arm => steerAimedArm(cpu, arm, false, cpu.yaw, 0, time, false));
       }
+      driveSpecial(cpu, { held: [false, false] });
     }
     for (const fighter of fighters) {
       fighter.velocity = from(fighter.body.linvel());
@@ -1146,14 +1173,33 @@ export function newMatch(random = Math.random, { practice = false, character = D
       fighter.wobble *= Math.exp(-STEP * 4.0);
     }
     processSpecialContact(player, cpu);
+    if (cpu) processSpecialContact(cpu, player);
     if (winner === null) processContacts();
     return reports;
   }
 
+  function advanceKnockout() {
+    if (!knockout) return;
+    world.step(events);
+    events.drainCollisionEvents(() => {});
+    for (const fighter of fighters) {
+      updateLeaves(fighter);
+      fighter.wobble *= Math.exp(-STEP * 4);
+      fighter.landing *= Math.exp(-STEP * 14);
+      fighter.grounded = false;
+      for (const collider of fighter.hull) {
+        world.contactPair(collider, floor, manifold => {
+          if (manifold.numSolverContacts()) fighter.grounded = true;
+        });
+        if (fighter.grounded) break;
+      }
+    }
+  }
+
   return {
-    practice, fighters, step, techniques, get canActivateSpecial() { return canActivateSpecial(fighters[0]); },
+    practice, fighters, step, advanceKnockout, gauges, techniques, get canActivateSpecial() { return canActivateSpecial(fighters[0]); },
     get specialIntro() { return specialIntro; },
-    beginSpecialIntro,
+    beginSpecialIntro(yaw, pitch) { return beginSpecialIntro(yaw, pitch); },
     finishSpecialIntro() {
       if (!specialIntro?.frame().complete) return false;
       preparedSpecial = specialIntro;
@@ -1161,7 +1207,7 @@ export function newMatch(random = Math.random, { practice = false, character = D
       return true;
     },
     fillPracticeGauge() { return practice && winner === null && techniques.fill(); },
-    get winner() { return winner; }, get time() { return time; },
+    get winner() { return winner; }, get knockout() { return knockout; }, get time() { return time; },
     free() { events.free(); world.free(); },
   };
 }

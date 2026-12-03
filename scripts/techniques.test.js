@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Quaternion, Vector3 } from 'three';
 import { armTip, canAimFighter, fighterPosition, newMatch, preparePhysics, RING, shoulderPosition, STEP } from '../src/physics.js';
-import { createTechniqueGauge, GAUGE_MAX } from '../src/techniques.js';
+import { chargeForContact, createTechniqueGauge, GAUGE_MAX } from '../src/techniques.js';
 import { CHARACTERS } from '../src/characters.js';
 
 await preparePhysics();
@@ -20,7 +20,7 @@ function slide(fighter, x, z) {
 
 function fillGauge(match) {
   stepFor(match, 0.50);
-  for (let i = 0; i < GAUGE_MAX; i++) match.techniques.chargeShield();
+  match.techniques.fill();
 }
 
 function finishIntro(match) {
@@ -39,36 +39,42 @@ test('every fighter charges only its own special and keeps it until spent', () =
     assert.equal(gauge.charge, 0);
     assert.equal(gauge.spend(), null);
     for (let i = 1; i < GAUGE_MAX; i++) {
-      gauge.chargeShield();
+      gauge.chargeFromContact({ type: 'guard', attackId: i });
       assert.equal(gauge.charge, i);
       assert.equal(gauge.selected, null);
     }
-    gauge.chargeShield();
+    gauge.chargeFromContact({ type: 'guard', attackId: GAUGE_MAX });
     const selected = gauge.selected;
     assert.equal(selected, special);
-    for (let i = 0; i < 5; i++) gauge.chargeShield();
+    gauge.chargeFromContact({ type: 'hit', attackId: 20, special: true });
     assert.equal(gauge.charge, GAUGE_MAX);
     assert.equal(gauge.selected, selected);
     assert.equal(gauge.spend(), selected);
     assert.equal(gauge.selected, null);
+    gauge.chargeFromContact({ type: 'hit', attackId: 20, special: true });
+    assert.equal(gauge.charge, 0, 'a contact seen at full charge stays counted after spending');
   }
 });
 
-test('actual shields against the CPU fill the gauge and Space spends the selected move', () => {
+test('actual guards and hits fill the player gauge and Space spends the selected move', () => {
   const match = newMatch(() => 0.22);
   try {
     stepFor(match, 0.60);
     assert.equal(match.techniques.charge, 0, 'short arms alone do not charge');
-    const guardedAttacks = new Set();
-    for (let frame = 0; frame < 1200 && !match.techniques.selected; frame++) {
+    const counted = new Set();
+    let charge = 0;
+    let guarded = false;
+    for (let frame = 0; frame < 2600 && !match.techniques.selected; frame++) {
       const reports = match.step(idle);
-      for (const report of reports.filter(report => report.type === 'guard' && report.defender === 0)) {
-        assert.ok(!guardedAttacks.has(report.attackId));
-        guardedAttacks.add(report.attackId);
+      for (const report of reports.filter(report => ['guard', 'hit'].includes(report.type) && report.defender === 0)) {
+        guarded ||= report.type === 'guard';
+        if (counted.has(report.attackId)) continue;
+        counted.add(report.attackId);
+        charge = Math.min(GAUGE_MAX, charge + chargeForContact(report));
       }
-      assert.equal(match.techniques.charge, guardedAttacks.size);
+      assert.equal(match.techniques.charge, charge);
     }
-    assert.equal(guardedAttacks.size, GAUGE_MAX);
+    assert.ok(guarded);
     assert.equal(match.techniques.charge, GAUGE_MAX);
     assert.equal(match.techniques.selected.id, 'impact');
     for (let frame = 0; frame < 120 && !match.canActivateSpecial; frame++) match.step(idle);
@@ -79,6 +85,46 @@ test('actual shields against the CPU fill the gauge and Space spends the selecte
     assert.equal(match.techniques.selected, null);
     finishIntro(match);
     assert.ok(match.step(idle).some(report => report.type === 'special' && report.attack === 'impact' && report.phase === 'strike'));
+  } finally { match.free(); }
+});
+
+test('a guard and a light hit give one unit, a severe hit gives four, and one attack cannot charge twice', () => {
+  const gauge = createTechniqueGauge(CHARACTERS[0].special);
+  const enemy = createTechniqueGauge(CHARACTERS[0].special);
+  gauge.chargeFromContact({ type: 'hit', attackId: 1, damage: 5 });
+  gauge.chargeFromContact({ type: 'guard', attackId: 2 });
+  gauge.chargeFromContact({ type: 'hit', attackId: 2, damage: 4, blocked: true });
+  assert.equal(gauge.charge, 2);
+  for (const impact of [{ damage: 20 }, { force: 12 }, { largeKnockback: true }, { attackSize: 1.4 }, { special: true }]) {
+    assert.equal(chargeForContact({ type: 'hit', ...impact }), 4);
+  }
+  gauge.chargeFromContact({ type: 'hit', attackId: 3, special: true });
+  gauge.chargeFromContact({ type: 'hit', attackId: 3, special: true });
+  assert.equal(gauge.charge, 6);
+  assert.equal(enemy.charge, 0);
+  gauge.chargeFromContact({ type: 'hit', attackId: 4, force: 12 });
+  assert.equal(gauge.charge, GAUGE_MAX);
+  assert.ok(gauge.spend());
+  assert.equal(gauge.charge, 0);
+});
+
+test('the CPU spends only its own gauge and plays its special intro before attacking', () => {
+  const match = newMatch(() => 0.22);
+  try {
+    stepFor(match, 0.60);
+    slide(match.fighters[1], 0, 2.12);
+    match.gauges[1].fill();
+    assert.deepEqual(match.step(idle), []);
+    assert.equal(match.specialIntro.fighterId, 1);
+    assert.deepEqual(match.gauges.map(gauge => gauge.charge), [0, 0]);
+    const time = match.time;
+    assert.deepEqual(match.step(idle), []);
+    assert.equal(match.time, time);
+    finishIntro(match);
+    const reports = match.step(idle);
+    assert.ok(reports.some(report => report.type === 'special' && report.attack === 'impact' && report.phase === 'strike'));
+    assert.equal(match.fighters[0].special, null);
+    assert.equal(match.fighters[1].special.id, 'impact');
   } finally { match.free(); }
 });
 

@@ -14,26 +14,35 @@
     <div id="flash"></div>
     <div id="special-veil" hidden aria-hidden="true"></div>
     <h2 id="special-title" hidden></h2>
+    <section id="ko-presentation" hidden aria-label="KO演出">
+      <p id="replay-angle"></p>
+      <div id="ko-result" hidden><strong>KO</strong><p id="set-result" role="status"></p></div>
+    </section>
     <header id="hud" hidden aria-label="対戦状況">
       <div class="fighter you">
         <div class="fighter-label"><span id="player-name">YOU</span><b id="hp-you">100</b></div>
         <div class="track"><div id="bar-you"></div></div>
+        <div id="player-technique-slot"></div>
       </div>
-      <div class="round"><b>VS</b><span>ROUND 1</span></div>
+      <div class="round"><b id="set-score" aria-label="獲得セット数">0 – 0</b><span id="set-number">セット 1</span><small>3セット先取</small></div>
       <div class="fighter rival">
         <div class="fighter-label"><span>CPU</span><b id="hp-cpu">100</b></div>
         <div class="track"><div id="bar-cpu"></div></div>
+        <div id="cpu-technique-slot"></div>
       </div>
     </header>
     <p id="practice-indicator" hidden>テストプレイ</p>
-    <section id="techniques" hidden aria-label="スペシャル技">
-      <div class="technique-gauge">
-        <span>スペシャル技</span>
-        <div id="special-meter" role="meter" aria-label="スペシャル技ゲージ" aria-valuemin="0" aria-valuemax="3" aria-valuenow="0"></div>
-        <output id="special-count">0 / 3</output>
+    <div id="practice-technique-slot"></div>
+    <template id="technique-template">
+      <div class="technique">
+        <div class="technique-gauge">
+          <span>SP</span>
+          <div class="special-meter" role="meter" aria-valuemin="0" aria-valuenow="0"></div>
+          <span class="technique-count"></span>
+        </div>
+        <p class="technique-status" role="status"></p>
       </div>
-      <p id="technique-status" role="status"></p>
-    </section>
+    </template>
     <div id="reticle" hidden></div>
     <div id="callout" aria-live="polite"></div>
     <div id="grips" hidden>
@@ -89,14 +98,14 @@
           <div><dt>A / 左クリック長押し</dt><dd>左腕を伸ばす</dd></div>
           <div><dt>D / 右クリック長押し</dt><dd>右腕を伸ばす</dd></div>
           <div><dt>腕を伸ばしてマウス移動</dt><dd>正面に突き、横に振り、下へ叩く</dd></div>
-          <div><dt>キーやクリックを離す</dt><dd>短い腕でシールド。成功でゲージが溜まる</dd></div>
+          <div><dt>キーやクリックを離す</dt><dd>短い腕でシールド。ガードや被弾でゲージが溜まる</dd></div>
         </dl>
         <dl id="touch-guide" class="touch-guide">
           <div><dt>左右の腕ボタンを長押し</dt><dd>対応する腕を伸ばす</dd></div>
           <div><dt>腕ボタンからスワイプ</dt><dd>横へ振る・下へ叩く</dd></div>
           <div><dt>ボタン以外をスワイプ</dt><dd>視点だけを動かす</dd></div>
           <div><dt>床を狙って腕を伸ばす</dt><dd>拳が床を掴んだら指を離す</dd></div>
-          <div><dt>シールド</dt><dd>短い腕で拳を受け止めるとゲージが溜まる</dd></div>
+          <div><dt>シールド</dt><dd>ガードや被弾でゲージが溜まる</dd></div>
           <div><dt>スペシャル技</dt><dd>満タン時に下中央のボタンで発動</dd></div>
         </dl>
         <p class="footnote desktop-guide">キーボード＋マウス <span>／</span> Esc でポーズ</p>

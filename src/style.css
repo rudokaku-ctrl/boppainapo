@@ -59,8 +59,9 @@ body { margin: 0; overflow: hidden; }
 .rival .track { justify-content: end; }
 .rival .track div { background: repeating-linear-gradient(110deg, #ff818f 0 18px, #ff9ca7 18px 24px); }
 .round { display: grid; place-items: center; text-shadow: 0 2px 3px #251a36; }
-.round b { color: var(--yellow); font: italic 950 clamp(26px, 4vw, 47px)/.85 system-ui, sans-serif; }
+.round b { color: var(--yellow); font: italic 950 clamp(19px, 3.5vw, 42px)/.9 system-ui, sans-serif; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .round span { font-size: .67rem; letter-spacing: .12em; font-weight: 900; margin-top: 7px; }
+.round small { margin-top: 2px; font-size: .63rem; font-weight: 800; }
 #reticle { position: absolute; left: 50%; top: 50%; translate: -50% -50%; width: 9px; height: 9px; border: 2px solid #fff9e6d9; border-radius: 50%; box-shadow: 0 0 3px #271934; pointer-events: none; }
 #callout { position: absolute; top: 35%; inset-inline: 0; text-align: center; font: italic 950 clamp(34px, 7vw, 90px)/1 system-ui, sans-serif; color: var(--yellow); -webkit-text-stroke: 1.5px var(--ink); text-shadow: 0 4px 0 var(--ink); pointer-events: none; }
 #grips { position: absolute; bottom: 24px; left: 50%; translate: -50%; display: flex; gap: 12px; pointer-events: none; }
@@ -221,7 +222,7 @@ dd { margin: 0; font-size: .9rem; font-weight: 700; }
 .special-key[data-charge]:enabled { background: var(--mint); border-color: #bbfff0; box-shadow: 0 0 12px #61eed16b; }
 #touch-pause {
   z-index: 2;
-  top: calc(var(--safe-top) + clamp(45px, 11dvh, 83px));
+  top: calc(var(--safe-top) + clamp(86px, 17dvh, 112px));
   right: var(--safe-right);
   width: 44px; height: 44px;
   border-color: #f8e9f798;
@@ -414,23 +415,40 @@ dd { margin: 0; font-size: .9rem; font-weight: 700; }
 }
 @keyframes selection-confirm { from { opacity: .45; } to { opacity: 0; } }
 
-#techniques {
-  position: absolute; top: clamp(70px, 12vh, 110px); left: 50%; translate: -50%; z-index: 2;
-  display: grid; gap: 5px; justify-items: center; width: min(265px, 66vw);
-  font-size: .79rem; font-weight: 850; color: #fff8e5; pointer-events: none;
-}
+#practice-technique-slot { position: absolute; top: clamp(43px, 10vh, 83px); left: 50%; translate: -50%; pointer-events: none; }
+.technique { display: grid; gap: 3px; justify-items: start; margin-top: 8px; font: 850 clamp(.62rem, 1.45vw, .78rem)/1.3 system-ui, sans-serif; }
+.rival .technique { justify-items: end; }
+#practice-technique-slot .technique { justify-items: center; }
 .technique-gauge {
-  display: flex; align-items: center; gap: 7px; white-space: nowrap; max-width: 100%;
+  position: relative; display: flex; align-items: center; gap: clamp(3px, 1vw, 8px); white-space: nowrap; max-width: 100%;
   background: #241735eb; border: 1px solid #ffe14cbb; border-radius: 7px;
-  padding: 5px 8px; box-shadow: 0 3px 0 #231633;
+  padding: 4px 6px; box-shadow: 0 3px 0 #231633; font-variant-numeric: tabular-nums;
 }
-#special-meter { display: flex; gap: 3px; }
-#special-meter i { width: clamp(12px, 2vw, 22px); height: 9px; border-radius: 2px; background: #fff5de38; }
-#special-meter i[data-filled] { background: var(--yellow); box-shadow: 0 0 7px #ffe14c6b; }
-#techniques[data-ready] .technique-gauge { box-shadow: 0 0 12px #ffe14c9c, 0 3px 0 #231633; }
-#technique-status { margin: 0; min-height: 1.2em; text-align: center; text-shadow: 0 2px 3px #231633, 0 1px 4px #231633; }
-#techniques[data-ready] #technique-status { color: var(--yellow); }
-.is-touch #techniques { top: calc(var(--safe-top) + 42px); font-size: .72rem; }
+.special-meter { display: flex; gap: 2px; }
+.special-meter i { width: clamp(4px, 1.1vw, 15px); height: clamp(5px, 1.3vh, 9px); border-radius: 1px; background: #fff5de38; }
+.special-meter i[data-filled] { background: var(--mint); }
+.rival .special-meter i[data-filled] { background: #ffa1b1; }
+.technique-status { margin: 0; overflow-wrap: anywhere; text-shadow: 0 2px 3px #231633, 0 1px 4px #231633; }
+.technique[data-ready] .technique-status { color: var(--yellow); }
+.technique[data-ready] .special-meter i { background: #ffdb71; }
+.technique[data-ready] .technique-gauge::after {
+  content: ''; position: absolute; inset: -4px -3px; pointer-events: none;
+  background: repeating-linear-gradient(90deg,#ff6a81 0 8px,#ff9a5e 8px 16px,#fff171 16px 24px,#73fba0 24px 32px,#76ddff 32px 40px,#b897ff 40px 48px);
+  mask: repeating-linear-gradient(90deg, #000 0 3px, transparent 3px 7px) top left / 100% 2px no-repeat,
+        repeating-linear-gradient(90deg, transparent 0 3px, #000 3px 6px, transparent 6px 9px) bottom left / 100% 3px no-repeat;
+  animation: sp-pixels .85s steps(8) infinite;
+}
+@keyframes sp-pixels { to { background-position: 48px 0; } }
+#ko-presentation { position: absolute; inset: 0; pointer-events: none; display: grid; place-items: center; text-align: center; }
+#replay-angle { position: absolute; top: calc(env(safe-area-inset-top) + 10%); left: 50%; translate: -50% 0; margin: 0;
+  padding: 5px 10px; background: #201431e8; border: 1px solid #ffc76e; color: #fff6de; font-size: clamp(.72rem, 1.7vw, .94rem); white-space: nowrap; }
+#ko-result { width: 100%; padding: clamp(8px, 4dvh, 36px) max(12px, env(safe-area-inset-left));
+  background: linear-gradient(90deg, transparent, #251637e8 25% 75%, transparent); }
+#ko-result strong { display: block; font: italic 950 clamp(65px, min(25vw, 33dvh), 184px)/.88 system-ui, sans-serif;
+  color: #ffdb65; -webkit-text-stroke: 2px #321731; text-shadow: 0 5px 0 #321731; }
+#set-result { margin: .65em 0 0; color: #fff6de; font-weight: 900; font-size: clamp(.83rem, 2.4vw, 1.45rem); }
+#game[data-portrait-blocked] #ko-presentation { visibility: hidden; }
+@media (prefers-reduced-motion: reduce) { .technique[data-ready] .technique-gauge::after { animation: none; } }
 #game[data-special=impact] :is([data-touch-role=right],.grip:last-child),
 #game:is([data-special=tackle],[data-special=teleport],[data-special=spin]) :is(.arm-key,.grip) { opacity: .42; }
 #overlay #actions { max-width: min(680px, 100%); }

@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { createKnockoutReplay } from '../src/knockout.js';
+import { createSeries } from '../src/series.js';
 import test from 'node:test';
 import { Quaternion, Vector3 } from 'three';
 import { armTip, canControlFighter, fighterPosition, newMatch, preparePhysics, RING, shoulderPosition, STEP } from '../src/physics.js';
@@ -115,7 +117,7 @@ test('a light player hit stays in first person and a hard hit can rebound off th
       const hit = match.step(state, false).find(report => report.type === 'hit' && report.defender === 0);
       assert.ok(hit);
       assert.equal(Boolean(hit.blocked), guarded);
-      assert.equal(match.techniques.charge, guarded ? 1 : 0);
+      assert.equal(match.techniques.charge, speed >= 8 && !guarded ? 4 : 1);
       assert.equal(hit.launched, speed > 4 && !guarded);
       assert.equal(hit.largeKnockback, speed === 14 && !guarded);
       assert.equal(canControlFighter(player), !hit.largeKnockback);
@@ -672,47 +674,64 @@ test('CPU approaches on planted fists and can start a fight', () => {
   }
 });
 
-test('a real glove contact can end a round and a fresh round restores both fighters', () => {
-  const match = newMatch(seeded());
-  try {
-    const [player, cpu] = match.fighters;
-    player.body.setTranslation({ x: 0, y: 0.86, z: -3 }, true);
-    cpu.body.setTranslation({ x: 0, y: 0.86, z: -5 }, true);
-    for (const fighter of match.fighters) {
-      for (const arm of fighter.arms) {
-        const shoulder = shoulderPosition(fighter, arm);
-        for (const [i, part] of arm.links.entries()) {
-          const t = i + 1;
-          part.link.setTranslation(shoulder.clone().add(
-            new Vector3(arm.side * t * 0.09, -0.11, (fighter.id === 0 ? -1 : 1) * t * 0.17)), true);
+test('both fighters can score a KO and the replay locks combat and reuses the same impact', () => {
+  const series = createSeries();
+  for (const winner of [0, 1, 1, 0, 0]) {
+    const match = newMatch(seeded());
+    try {
+      const [player, cpu] = match.fighters;
+      const attacker = match.fighters[winner];
+      const defender = match.fighters[1 - winner];
+      assert.deepEqual(match.fighters.map(fighter => fighter.hp), [100, 100]);
+      assert.deepEqual(match.gauges.map(gauge => gauge.charge), [0, 0]);
+      player.body.setTranslation({ x: 0, y: 0.86, z: -3 }, true);
+      cpu.body.setTranslation({ x: 0, y: 0.86, z: -5 }, true);
+      defender.hp = winner === 0 ? 10 : 1;
+      const speed = winner === 0 ? 14 : 4;
+      for (const fighter of match.fighters) {
+        for (const arm of fighter.arms) {
+          const shoulder = shoulderPosition(fighter, arm);
+          for (const [i, part] of arm.links.entries()) {
+            const t = i + 1;
+            part.link.setTranslation(shoulder.clone().add(
+              new Vector3(arm.side * t * 0.09, -0.11, (fighter.id === 0 ? -1 : 1) * t * 0.17)), true);
+          }
         }
       }
-    }
-    const arm = player.arms[0];
-    arm.extension = 0.75;
-    const shoulder = shoulderPosition(player, arm);
-    const target = new Vector3(0, 1.50, -4.30);
-    for (const [i, part] of arm.links.entries()) {
-      part.link.setTranslation(shoulder.clone().lerp(target, (i + 1) / arm.links.length), true);
-    }
-    armTip(arm).link.setLinvel({ x: 0, y: 0, z: -14 }, true);
-    cpu.hp = 10;
-    const reports = match.step(input(), false);
-    assert.ok(reports.some(report => report.type === 'hit' && report.defender === 1));
-    assert.equal(match.techniques.charge, 0);
-    assert.equal(match.winner, 0);
-    assert.equal(cpu.hp, 0);
-  } finally {
-    match.free();
+      const arm = attacker.arms[0];
+      arm.extension = 0.75;
+      const shoulder = shoulderPosition(attacker, arm);
+      const target = new Vector3(0, 1.50, winner === 0 ? -4.30 : -3.71);
+      for (const [i, part] of arm.links.entries()) {
+        part.link.setTranslation(shoulder.clone().lerp(target, (i + 1) / arm.links.length), true);
+      }
+      armTip(arm).link.setLinvel({ x: 0, y: 0, z: winner === 0 ? -speed : speed }, true);
+      const reports = match.step(input(), false);
+      assert.ok(reports.some(report => report === match.knockout));
+      assert.equal(match.gauges[winner].charge, 0);
+      assert.ok(match.gauges[defender.id].charge > 0);
+      assert.equal(match.winner, winner);
+      assert.equal(defender.hp, 0);
+      const clock = match.time;
+      const replay = createKnockoutReplay(match);
+      const first = replay.advance(0);
+      let second = first;
+      while (second.shot === 0) second = replay.advance(1 / 120);
+      assert.equal(second.time, 0);
+      assert.ok(first.poses[defender.id].position.equals(second.poses[defender.id].position));
+      assert.equal(match.time, clock);
+      assert.deepEqual(match.step({ ...input(), held: [true, true], special: true }, false), []);
+      assert.equal(match.time, clock);
+      assert.equal(match.beginSpecialIntro(0), false);
+      assert.equal(replay.advance(9).complete, true);
+      assert.equal(series.finishSet(winner), true);
+      assert.equal(series.finishSet(winner), false);
+      if (series.winner === null) assert.equal(series.nextSet(), true);
+    } finally { match.free(); }
   }
-
-  const rematch = newMatch(seeded());
-  try {
-    assert.deepEqual(rematch.fighters.map(fighter => fighter.hp), [100, 100]);
-    assert.equal(rematch.winner, null);
-  } finally {
-    rematch.free();
-  }
+  assert.deepEqual(series.scores, [3, 2]);
+  assert.equal(series.winner, 0);
+  assert.equal(series.nextSet(), false);
 });
 
 test('practice has one fighter and allows real floor movement without combat', () => {

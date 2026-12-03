@@ -4,8 +4,11 @@ import { playKnockout } from './knockout.js';
 import { clampViewPitch } from './input.js';
 import { GAUGE_MAX } from './techniques.js';
 
-export const LAN_VERSION = 1;
+export const LAN_VERSION = 2;
 export const LAN_PORT = 4173;
+export const LAN_HOST = 'boppainapo.local';
+export const LAN_PUBLIC_ORIGIN = 'https://rudokaku-ctrl.github.io';
+export const validRoomCode = code => typeof code === 'string' && /^[0-9]{4}$/.test(code);
 export const findCharacter = id => CHARACTERS.find(character => character.id === id);
 export const idleInput = (yaw = 0) => ({ yaw, pitch: 0, held: [false, false], special: false });
 export const cleanInput = input => Number.isFinite(input.yaw) && Number.isFinite(input.pitch)

@@ -1,47 +1,22 @@
 import { createServer } from 'node:http';
-import { randomInt } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
-import { networkInterfaces } from 'node:os';
-import { extname, resolve, sep } from 'node:path';
+import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer, WebSocket } from 'ws';
 import { newMatch, preparePhysics, STEP } from '../src/physics.js';
 import { createSeries } from '../src/series.js';
 import { createKnockoutReplay } from '../src/knockout.js';
 import { createVictory } from '../src/victory.js';
-import { cleanInput, encodeReplay, findCharacter, idleInput, LAN_PORT, LAN_VERSION, snapshot, traceLanInput } from '../src/lan-state.js';
+import { cleanInput, encodeReplay, findCharacter, idleInput, LAN_PORT, LAN_PUBLIC_ORIGIN, LAN_VERSION, snapshot, traceLanInput, validRoomCode } from '../src/lan-state.js';
+import { lanInterfaces, startDiscovery } from './lan-discovery.mjs';
 
-const dist = fileURLToPath(new URL('../dist/', import.meta.url));
-const mime = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript',
-  '.css': 'text/css', '.wasm': 'application/wasm', '.txt': 'text/plain; charset=utf-8' };
 const lead = 180;
 
 export async function startLanServer({ port = LAN_PORT, host = '0.0.0.0', makeMatch = newMatch, debug = false } = {}) {
   await preparePhysics();
-  const ips = [...new Set(Object.values(networkInterfaces()).flat().filter(entry => entry.family === 'IPv4' && !entry.internal)
-    .map(entry => entry.address))];
+  const ips = [...new Set(lanInterfaces().map(entry => entry.address))];
   const rooms = new Map();
   const wss = new WebSocketServer({ noServer: true, maxPayload: 2048 });
-  const server = createServer(async (request, response) => {
-    response.setHeader('X-Content-Type-Options', 'nosniff');
-    try {
-      if (request.method !== 'GET' && request.method !== 'HEAD') { response.writeHead(405).end(); return; }
-      const path = decodeURIComponent(new URL(request.url, 'http://localhost').pathname);
-      if (path === '/lan-info') {
-        response.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-        response.end(JSON.stringify({ version: LAN_VERSION, port: server.address().port, ips, ...(debug && { debug }) }));
-        return;
-      }
-      if (path !== '/' && path !== '/index.html' && !/^\/assets\/[a-f0-9]{12}\/(game|vendor)\/[\w.-]+$/.test(path)) {
-        response.writeHead(404).end(); return;
-      }
-      const file = resolve(dist, '.' + (path === '/' ? '/index.html' : path));
-      if (!file.startsWith(resolve(dist) + sep) || !mime[extname(file)]) { response.writeHead(404).end(); return; }
-      const data = await readFile(file);
-      response.writeHead(200, { 'Content-Type': mime[extname(file)], 'Cache-Control': path.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : 'no-store' });
-      response.end(request.method === 'HEAD' ? undefined : data);
-    } catch { response.writeHead(404).end(); }
-  });
+  const server = createServer((request, response) => response.writeHead(404).end());
 
   const send = (socket, message) => {
     if (socket?.readyState !== WebSocket.OPEN) return;
@@ -75,7 +50,8 @@ export async function startLanServer({ port = LAN_PORT, host = '0.0.0.0', makeMa
   }
   function disconnect(peer) {
     const room = peer.room;
-    if (!room || !rooms.delete(room.id)) return;
+    if (!room || rooms.get(room.id) !== room) return;
+    rooms.delete(room.id);
     room.match?.free();
     room.peers.forEach(other => {
       if (!other || other === peer) return;
@@ -85,11 +61,12 @@ export async function startLanServer({ port = LAN_PORT, host = '0.0.0.0', makeMa
   }
 
   server.on('upgrade', (request, socket, head) => {
-    const expectedOrigin = `http://${request.headers.host}`;
-    if (request.url !== '/lan' || request.headers.origin !== expectedOrigin || wss.clients.size >= 32) { socket.destroy(); return; }
-    wss.handleUpgrade(request, socket, head, ws => wss.emit('connection', ws));
+    const origin = request.headers.origin;
+    const allowedOrigin = origin === LAN_PUBLIC_ORIGIN || /^http:\/\/(localhost|127\.0\.0\.1):5173$/.test(origin ?? '');
+    if (request.url !== '/lan' || !allowedOrigin || wss.clients.size >= 32) { socket.destroy(); return; }
+    wss.handleUpgrade(request, socket, head, ws => wss.emit('connection', ws, request.socket.remoteAddress));
   });
-  wss.on('connection', socket => {
+  wss.on('connection', (socket, remoteAddress) => {
     const peer = { socket, ready: false, rematch: false, character: null, input: idleInput(), sequence: -1, alive: true };
     socket.lanPeer = peer;
     const fail = message => send(socket, { type: 'error', message });
@@ -109,24 +86,26 @@ export async function startLanServer({ port = LAN_PORT, host = '0.0.0.0', makeMa
       if (!peer.room) {
         if (!['create', 'join'].includes(message.type)) return;
         if (message.version !== LAN_VERSION) { fail('ゲームのバージョンが異なります。ページを開き直してください。'); return; }
+        const { id } = message;
+        if (!validRoomCode(id)) { fail('部屋番号は4桁の数字で入力してください。'); return; }
         let room;
         if (message.type === 'create') {
-          let id;
-          do { id = String(randomInt(100000, 1000000)); } while (rooms.has(id));
+          if (!['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(remoteAddress)) { fail('サーバーを起動したPCで部屋を作ってください。'); return; }
+          if (rooms.has(id)) { fail('この部屋番号は使用中です。別の4桁を選んでください。'); return; }
           room = { id, peers: [null, null], phase: 'lobby', eventId: 0 };
           rooms.set(id, room);
           peer.seat = 0;
         } else {
-          if (typeof message.id !== 'string' || !/^\d{6}$/.test(message.id)) { fail('部屋IDは6桁の数字で入力してください。'); return; }
-          room = rooms.get(message.id);
-          if (!room) { fail('部屋が見つかりません。ホストの接続URLと部屋IDを確認してください。'); return; }
+          room = rooms.get(id);
+          if (!room) { fail('部屋が見つかりません。ホストが決めた4桁の部屋番号を確認してください。'); return; }
           if (room.peers[1] || room.phase !== 'lobby') { fail('この部屋にはすでに2人が参加しています。'); return; }
           peer.seat = 1;
         }
         clearTimeout(handshake);
         peer.room = room;
         room.peers[peer.seat] = peer;
-        send(socket, { type: 'connected', seat: peer.seat, id: room.id });
+        send(socket, { type: 'connected', seat: peer.seat, id, ...(debug && { debug }),
+          ...(peer.seat === 0 && { ips, port: server.address().port }) });
         announceLobby(room);
         return;
       }
@@ -271,6 +250,7 @@ export async function startLanServer({ port = LAN_PORT, host = '0.0.0.0', makeMa
     wss.close();
     throw error;
   });
+  if (port === LAN_PORT && host === '0.0.0.0') server.once('close', startDiscovery());
   return { port: server.address().port, ips, close() {
     for (const socket of wss.clients) socket.terminate();
     wss.close();
@@ -283,8 +263,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('BOP_LAN_PORT: 1–65535');
   try {
     const server = await startLanServer({ port, debug: process.env.BOP_LAN_DEBUG === '1' });
-    console.log(`Host: http://127.0.0.1:${server.port}/`);
-    for (const ip of server.ips) console.log(`LAN:  http://${ip}:${server.port}/`);
+    console.log(`ホスト・ゲスト共通: ${LAN_PUBLIC_ORIGIN}/boppainapo/`);
+    console.log(`接続できない場合のホストIP: ${server.ips.join(', ') || '未検出'} (TCP ${server.port})`);
   } catch (error) {
     console.error(`LANサーバーを起動できませんでした (${error.code ?? error.message})。ポート ${port} を確認してください。`);
     process.exitCode = 1;

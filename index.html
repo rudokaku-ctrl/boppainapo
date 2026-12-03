@@ -70,16 +70,22 @@
         <h2 id="lan-heading">ローカル対戦</h2>
         <p id="lan-status" role="status"></p>
         <div id="lan-actions" hidden>
-          <button id="lan-host" type="button">ホストとして部屋を作る</button>
           <form id="lan-form" novalidate>
-            <label>接続URLまたはIPアドレス <input id="lan-address" inputmode="url" maxlength="200" placeholder="192.168.1.20:4173"></label>
-            <label>部屋ID <input id="lan-room" inputmode="numeric" maxlength="6" placeholder="6桁"></label>
-            <button type="submit">ゲストとして部屋に参加する</button>
+            <label>部屋番号 <input id="lan-room" inputmode="numeric" maxlength="4" placeholder="0123" autocomplete="off"></label>
+            <div class="lan-buttons">
+              <button type="submit">部屋に参加する</button>
+              <button id="lan-host" type="submit">ホストとして部屋を作る</button>
+            </div>
+            <details>
+              <summary>接続先を指定</summary>
+              <label>ホストのIPアドレス（必要な場合） <input id="lan-address" inputmode="url" maxlength="40" placeholder="192.168.1.20:4173" autocomplete="off"></label>
+            </details>
           </form>
         </div>
         <div id="lan-invite" hidden>
-          <p>部屋ID <strong id="lan-id"></strong> · ポート <strong id="lan-port"></strong></p>
-          <div id="lan-urls"></div>
+          <p>部屋番号 <strong id="lan-id"></strong></p>
+          <p>同じページを開き、この番号を入力して参加してもらってください。</p>
+          <p id="lan-host-address" hidden></p>
         </div>
         <button id="lan-back" class="menu-alt" type="button">タイトルへ</button>
       </div>
@@ -111,7 +117,7 @@
         <div id="actions">
           <button id="primary" type="button" disabled>読み込み中…</button>
           <button id="practice-start" class="menu-alt" type="button" disabled>テストプレイ</button>
-          <button id="lan-open" class="menu-alt" type="button" hidden>ローカル対戦</button>
+          <button id="lan-open" class="menu-alt" type="button" disabled>ローカル対戦</button>
           <button id="display-mode" class="menu-alt" type="button">ウィンドウ表示を使う</button>
           <button id="restart" class="menu-alt" type="button" hidden>リスタート</button>
           <button id="choose-again" class="menu-alt" type="button" hidden>キャラクター選択</button>

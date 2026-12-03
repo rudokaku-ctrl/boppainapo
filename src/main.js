@@ -243,6 +243,7 @@ function show(next) {
   lanRosterStatus.hidden = !network || next !== 'select';
   if (next !== 'victory' && next !== 'result') victoryTitle.hidden = true;
   practiceStart.hidden = next !== 'title';
+  select('lan-open').hidden = next !== 'title';
   controls.reticle.hidden = next !== 'play';
   syncOrientation();
   touch.setLocked(!canPlay());
@@ -286,6 +287,7 @@ function show(next) {
 }
 
 function syncStartButtons() {
+  select('lan-open').disabled = starting || leaving;
   practiceStart.disabled = restart.disabled = starting || leaving;
   primary.disabled = starting || leaving || (screen === 'pause' && pauseOwner === 'peer');
   selectStart.disabled = !selectedCharacter || starting || leaving || Boolean(network && lobby?.seats[localSeat]?.ready);
@@ -880,7 +882,6 @@ try {
   for (let n = 0; n < 48; n++) match.step(readControls(keys, buttons, look.yaw, look.pitch), false);
   show('title');
   syncStartButtons();
-  void lan.detect();
   requestAnimationFrame(render);
 } catch (error) {
   console.error(error);

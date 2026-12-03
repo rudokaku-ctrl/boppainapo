@@ -5,21 +5,32 @@ import { Vector3 } from 'three';
 import { startLanServer } from './lan-server.mjs';
 import { newMatch, armTip, shoulderPosition } from '../src/physics.js';
 import { readControls } from '../src/input.js';
-import { joinAddress } from '../src/lan-client.js';
-import { createReplica, decodeReplay, findCharacter, idleInput, LAN_VERSION } from '../src/lan-state.js';
+import { localServerOrigin } from '../src/lan-client.js';
+import { createReplica, decodeReplay, findCharacter, idleInput, LAN_HOST, LAN_PUBLIC_ORIGIN, LAN_VERSION, validRoomCode } from '../src/lan-state.js';
+import { addressAnswer } from './lan-discovery.mjs';
 import { createVictory } from '../src/victory.js';
 
-test('LAN invitation accepts a local origin and validates port and room code', () => {
-  assert.deepEqual(joinAddress('192.168.1.20', '123456'), { origin: 'http://192.168.1.20:4173', id: '123456' });
-  assert.deepEqual(joinAddress('http://192.168.1.20:5100/?room=654321', ''), { origin: 'http://192.168.1.20:5100', id: '654321' });
-  for (const value of ['999.11.11.11', '192.168.1.20:65536', 'https://192.168.1.20', 'example.com']) {
-    assert.throws(() => joinAddress(value, '123456'));
+test('LAN room codes preserve leading zeroes and optional endpoints stay local', () => {
+  assert.equal(localServerOrigin('192.168.1.20'), 'http://192.168.1.20:4173');
+  assert.equal(localServerOrigin('http://192.168.1.20:5100/'), 'http://192.168.1.20:5100');
+  for (const value of ['999.11.11.11', '192.168.1.20:65536', 'https://192.168.1.20', 'example.com', '8.8.8.8']) {
+    assert.throws(() => localServerOrigin(value));
   }
-  assert.throws(() => joinAddress('192.168.1.20', 'not-a-room'));
+  assert.equal(validRoomCode('0123'), true);
+  for (const code of ['123', '12345', 'ABCD', 1234, '１２３４']) assert.equal(validRoomCode(code), false);
 });
 
-function client(origin) {
-  const socket = new WebSocket(origin.replace('http', 'ws') + '/lan', { origin });
+test('mDNS discovers the game server address on the requester’s subnet', () => {
+  const query = { id: 23, questions: [{ name: LAN_HOST.toUpperCase(), type: 'A' }] };
+  const interfaces = [{ address: '192.168.1.10', netmask: '255.255.255.0' }, { address: '192.168.2.10', netmask: '255.255.255.0' }];
+  const response = addressAnswer(query, { address: '192.168.1.20', port: 49000 }, interfaces);
+  assert.deepEqual(response, { ...query, answers: [{ name: LAN_HOST, type: 'A', data: '192.168.1.10', ttl: 10 }] });
+  assert.equal(addressAnswer(query, { address: '192.168.3.20', port: 5353 }, interfaces), undefined);
+  assert.equal(addressAnswer({ questions: [{ name: 'other.local', type: 'A' }] }, { address: '192.168.1.20', port: 5353 }, interfaces), undefined);
+});
+
+function client(origin, pageOrigin) {
+  const socket = new WebSocket(origin.replace('http', 'ws') + '/lan', { origin: pageOrigin });
   const events = [];
   socket.on('message', data => events.push(JSON.parse(data)));
   const open = new Promise((resolve, reject) => { socket.once('open', resolve); socket.once('error', reject); });
@@ -75,17 +86,20 @@ test('two WebSocket peers share authoritative input, damage, intro, KO, three se
   const origin = `http://127.0.0.1:${server.port}`;
   const connections = [];
   const peer = async () => {
-    const connection = client(origin);
+    const connection = client(origin, LAN_PUBLIC_ORIGIN);
     connections.push(connection);
     await connection.open;
     return connection;
   };
   try {
     const host = await peer(), guest = await peer();
-    host.send('create', { version: LAN_VERSION });
+    host.send('create', { version: LAN_VERSION, id: '0123' });
     const { id } = await host.get('connected');
-    guest.send('join', { version: LAN_VERSION, id: '000000' });
-    await guest.get('error');
+    assert.equal(id, '0123');
+    guest.send('create', { version: LAN_VERSION, id });
+    await guest.get('error', event => event.message.includes('使用中'));
+    guest.send('join', { version: LAN_VERSION, id: '0000' });
+    await guest.get('error', event => event.message.includes('見つかりません'));
     guest.send('join', { version: LAN_VERSION, id });
     assert.equal((await guest.get('connected')).seat, 1);
     host.send('ready', { character: 'yellow-piner' });
@@ -185,7 +199,7 @@ test('two WebSocket peers share authoritative input, damage, intro, KO, three se
     guest.send('leave');
     assert.equal((await host.get('disconnected')).seat, 1);
     const nextHost = await peer(), nextGuest = await peer();
-    nextHost.send('create', { version: LAN_VERSION });
+    nextHost.send('create', { version: LAN_VERSION, id });
     const next = await nextHost.get('connected');
     nextGuest.send('join', { version: LAN_VERSION, id: next.id });
     await nextGuest.get('connected');

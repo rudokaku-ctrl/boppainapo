@@ -4,7 +4,7 @@ import { playKnockout } from './knockout.js';
 import { clampViewPitch } from './input.js';
 import { GAUGE_MAX } from './techniques.js';
 
-export const LAN_VERSION = 4;
+export const LAN_VERSION = 5;
 export const LAN_PORT = 4173;
 export const LAN_HOST = 'boppainapo.local';
 export const LAN_PUBLIC_ORIGIN = 'https://rudokaku-ctrl.github.io';

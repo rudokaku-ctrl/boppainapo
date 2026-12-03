@@ -24,6 +24,8 @@ const RETURN_FRICTION = 0.18;
 const GRIP_SPEED = 4.7;
 export const SUPER_FLY_DURATION = 3;
 const SUPER_FLY_HEIGHT = 3.15;
+const SUPER_FLY_SWEEP = -Math.PI * 2;
+const ARM_REACH = 2.96;
 const LINEAR_DRAG = 0.72;
 export const BODY_Y = 0.86;
 const UP = new Vector3(0, 1, 0);
@@ -123,7 +125,7 @@ function makeFighter(world, contacts, id, z, yaw, character) {
 
 function steerArm(fighter, arm, held, pose = {}) {
   const { yaw = fighter.yaw, pitch = fighter.pitch, loose = false, swing = 0, floor = false,
-    specialReach = null, returnToGuard = false, strikeDirection = null, strikeWeight = 1 } = pose;
+    specialReach = null, returnToGuard = false, strikeDirection = null, strikeWeight = 1, sweepRate = 0 } = pose;
   const previousExtension = arm.extension;
   const guidedReturn = !loose && (returnToGuard || (!held && !arm.grip && !specialReach
     && (previousExtension > 0 || arm.phase === 'return' || arm.phase === 'grip-release')));
@@ -141,11 +143,11 @@ function steerArm(fighter, arm, held, pose = {}) {
     tip.collider.setFrictionCombineRule(grip ? rule.Max : sliding || guidedReturn ? rule.Min : rule.Average);
     tip.link.setAngularDamping(grip ? 61 : 3.5);
   }
-  arm.extension = clamp(arm.extension + (held ? 5.9 * fighter.stats.extensionSpeed : -7.8) * fighter.stats.response * STEP, 0, 1);
+  arm.extension = sweepRate ? 1 : clamp(arm.extension + (held ? 5.9 * fighter.stats.extensionSpeed : -7.8) * fighter.stats.response * STEP, 0, 1);
   arm.extensionRate += (Math.max(0, (arm.extension - previousExtension) / STEP) - arm.extensionRate) * STEP * 15;
   const extension = arm.extension;
   const smooth = extension * (0.42 + 0.58 * extension * (3 - 2 * extension));
-  const reach = (1.11 + 1.85 * smooth) * fighter.stats.reach;
+  const reach = (1.11 + (ARM_REACH - 1.11) * smooth) * fighter.stats.reach;
   const shoulder = shoulderPosition(fighter, arm);
   const attackPitch = Math.max(pitch, -0.25 - smooth * 1.32);
   const aim = loose ? fighterRotation(fighter) : aimRotation(yaw, guidedReturn ? Math.max(-0.25, attackPitch) : attackPitch);
@@ -162,7 +164,7 @@ function steerArm(fighter, arm, held, pose = {}) {
   const bodyVelocity = from(fighter.body.linvel());
   const reaction = v();
   let settled = extension === 0;
-  const thrust = held && arm.attack === 'jab' && !floor ? (strikeDirection?.clone() ?? v(0, 0, -1).applyQuaternion(aim))
+  const thrust = held && arm.attack === 'jab' && !floor && !sweepRate ? (strikeDirection?.clone() ?? v(0, 0, -1).applyQuaternion(aim))
     .multiplyScalar(arm.extensionRate * 12) : v();
   let preceding = fighter.body;
   let anchor = shoulder;
@@ -197,6 +199,12 @@ function steerArm(fighter, arm, held, pose = {}) {
     const relativeVelocity = velocity.sub(bodyVelocity);
     if (guidedReturn) settled &&= relativeVelocity.lengthSq() < 1.65 ** 2;
     const acceleration = positionGoal.sub(position).multiplyScalar(stiffness).addScaledVector(relativeVelocity, -damping);
+    if (sweepRate) {
+      const radial = specialReach.clone().applyQuaternion(flatAim).multiplyScalar(t);
+      // Track a moving target while the rope and ring contacts still constrain the glove.
+      acceleration.addScaledVector(v().crossVectors(UP, radial), sweepRate * damping)
+        .addScaledVector(radial, -(sweepRate ** 2));
+    }
     if (grip && i === SEGMENTS - 1) {
       acceleration.x = acceleration.z = 0;
       acceleration.y = -27;
@@ -221,7 +229,7 @@ function steerArm(fighter, arm, held, pose = {}) {
       preceding.applyImpulseAtPoint(impulse.negate(), anchor, true);
     }
     const limitedVelocity = from(link.linvel());
-    const speedLimit = fighter.stats.armSpeedLimit;
+    const speedLimit = sweepRate ? 32 : fighter.stats.armSpeedLimit;
     if (limitedVelocity.lengthSq() > speedLimit ** 2) link.setLinvel(limitedVelocity.setLength(speedLimit), true);
     anchor = position;
     preceding = link;
@@ -595,6 +603,10 @@ export function newMatch(random = Math.random, { practice = false, character = D
       fighter.special.origin = fighterPosition(fighter);
       fighter.body.setBodyType(R.RigidBodyType.KinematicPositionBased, true);
       fighter.grounded = false;
+      for (const arm of fighter.arms) {
+        arm.holding = false;
+        arm.strikeDirection = null;
+      }
       specialPhase(fighter, 'rise');
     } else if (id === 'impact') {
       const arm = fighter.arms[1];
@@ -740,6 +752,10 @@ export function newMatch(random = Math.random, { practice = false, character = D
         const { x, y, z } = move.origin;
         fighter.body.setNextKinematicTranslation(v(x * (1 - travel), y + SUPER_FLY_HEIGHT * travel, z * (1 - travel)));
         fighter.body.setNextKinematicRotation(yawRotation(fighter.yaw));
+        const yaw = move.yaw + age * SUPER_FLY_SWEEP;
+        for (const arm of fighter.arms) {
+          steerArm(fighter, arm, true, { yaw, specialReach: v(arm.side * ARM_REACH * fighter.stats.reach), sweepRate: SUPER_FLY_SWEEP });
+        }
       }
     } else if (move.id === 'teleport') {
       if (age >= 0.22) fighter.special = null;
@@ -1048,8 +1064,8 @@ export function newMatch(random = Math.random, { practice = false, character = D
       const pickAim = () => aimed ??= aimPoint(player, player.yaw, player.pitch);
       player.arms.forEach((arm, i) => {
         if (player.special?.id === 'impact' && i === 1) return;
-        if (player.special?.phase === 'spin') return;
-        const free = !player.special || player.special.id === 'impact' || ['rise', 'fall'].includes(player.special.phase);
+        if (player.special?.phase === 'spin' || ascending(player)) return;
+        const free = !player.special || player.special.id === 'impact' || player.special.phase === 'fall';
         steerAimedArm(player, arm, winner === null && free && input.held[i], player.yaw, free ? player.pitch : 0,
           time, free && player.phase === 'ready', pickAim);
       });
@@ -1066,7 +1082,9 @@ export function newMatch(random = Math.random, { practice = false, character = D
       } else if (cpu.special) {
         stance(cpu, cpu.special.yaw);
         cpu.arms.forEach(arm => {
-          if (cpu.special.id === 'impact' && arm.side < 0) steerAimedArm(cpu, arm, false, cpu.yaw, 0, time, false);
+          if ((cpu.special.id === 'impact' && arm.side < 0) || (cpu.special.id === 'fly' && !ascending(cpu))) {
+            steerAimedArm(cpu, arm, false, cpu.yaw, 0, time, false);
+          }
         });
       } else if (winner === null && cpuActive) {
         driveCpu(cpu, player, time, ai, random);

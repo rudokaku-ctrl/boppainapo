@@ -309,6 +309,40 @@ test('a tackle damages an ascending Green Pple without interrupting Super Fly', 
   } finally { match.free(); }
 });
 
+test('Super Fly keeps both fists extended and sweeps them clockwise regardless of arm input', () => {
+  const match = newMatch(() => 0.16, { practice: true, character: CHARACTERS[1] });
+  const [player] = match.fighters;
+  try {
+    fillGauge(match);
+    prepareSpecial(match);
+    const previous = [null, null];
+    const sweep = [0, 0];
+    const frames = Math.round(SUPER_FLY_DURATION / STEP);
+    for (let i = 0; i < frames; i++) {
+      match.step({ ...idle, yaw: (i % 48) * 0.02, held: [i % 3 === 0, false] }, false);
+      for (const [index, arm] of player.arms.entries()) {
+        assert.equal(arm.extension, 1);
+        assert.equal(arm.phase, 'special');
+        if (i < 60) continue;
+        const fist = position(armTip(arm).link.translation()).sub(fighterPosition(player));
+        assert.ok(Math.hypot(fist.x, fist.z) > 2.9);
+        const angle = Math.atan2(fist.z, fist.x);
+        if (previous[index] !== null) {
+          const delta = angle - previous[index];
+          sweep[index] += Math.atan2(Math.sin(delta), Math.cos(delta));
+        }
+        previous[index] = angle;
+      }
+    }
+    // From above, +X to +Z is a clockwise turn.
+    assert.ok(sweep.every(angle => angle > Math.PI * 4));
+    assert.equal(player.special.phase, 'fall');
+    match.step({ ...idle, held: [true, false] }, false);
+    assert.equal(player.arms[0].extension, 1);
+    assert.ok(player.arms[1].extension < 1);
+  } finally { match.free(); }
+});
+
 test('big impact tucks, strikes straight ahead, respects guarding and restores the glove', () => {
   for (const target of ['open', 'guard', 'miss']) {
     const match = newMatch(() => 0.5);

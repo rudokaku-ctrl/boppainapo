@@ -80,16 +80,24 @@ export function playKnockout(hit, frames) {
   };
 }
 
-export function frameKnockoutCamera(camera, frame, { emphasis = 0, shake = 0 } = {}) {
+export function frameKnockoutCamera(camera, frame) {
   const victim = frame.poses[frame.hit.defender].position;
   const attacker = frame.poses[frame.hit.attacker].position;
   const close = frame.shot === 1;
-  const limit = RING - 0.28;
   const focus = victim.clone().lerp(attacker, close ? 0.24 : 0.5).addScaledVector(UP, 0.52);
+  const side = close ? frame.alternate : frame.side.clone().addScaledVector(frame.direction, -0.12).normalize();
+  const subjects = frame.poses.flatMap(pose => [
+    { point: pose.position.clone().addScaledVector(UP, 0.48), radius: 1.02 },
+    ...(pose.arms ?? []).flatMap(arm => arm.map(point => ({ point, radius: 0.30 }))),
+  ]);
+  frameRingShot(camera, { focus, side, subjects, preferredDistance: close ? 3.35 : 4.35,
+    preferredPitch: close ? 0.34 : 0.43, fov: close ? 52 : 55 });
+}
+
+export function frameRingShot(camera, { focus, side, subjects, preferredDistance, preferredPitch, fov, shake = 0 }) {
+  const limit = RING - 0.28;
   focus.x = MathUtils.clamp(focus.x, -limit, limit);
   focus.z = MathUtils.clamp(focus.z, -limit, limit);
-  const side = close ? frame.alternate : frame.side.clone().addScaledVector(frame.direction, -0.12).normalize();
-  const preferredDistance = close ? 3.35 - 0.38 * emphasis : 4.35;
   const offset = focus.clone().addScaledVector(side, preferredDistance);
   offset.set(MathUtils.clamp(offset.x, -limit, limit), focus.y, MathUtils.clamp(offset.z, -limit, limit)).sub(focus);
   // Turn inward smoothly when the preferred shot points into a corner.
@@ -103,13 +111,10 @@ export function frameKnockoutCamera(camera, frame, { emphasis = 0, shake = 0 } =
   offset.normalize();
 
   const aspect = Math.max(0.2, camera.aspect);
-  const vertical = Math.min(Math.tan(MathUtils.degToRad((close ? 52 : 55) / 2)), 1 / aspect);
+  const vertical = Math.min(Math.tan(MathUtils.degToRad(fov / 2)), 1 / aspect);
   camera.fov = MathUtils.radToDeg(2 * Math.atan(vertical));
   const right = new Vector3().crossVectors(UP, offset).normalize();
-  const subjects = frame.poses.flatMap(pose => [
-    { point: pose.position.clone().addScaledVector(UP, 0.48).sub(focus), radius: 1.02 },
-    ...(pose.arms ?? []).flatMap(arm => arm.map(point => ({ point: point.clone().sub(focus), radius: 0.30 }))),
-  ]);
+  const bounds = subjects.map(({ point, radius }) => ({ point: point.clone().sub(focus), radius }));
   const available = Math.min(...['x', 'z'].map(axis => Math.abs(offset[axis]) > 1e-6
     ? (Math.sign(offset[axis]) * limit - focus[axis]) / offset[axis] : Infinity));
   const direction = new Vector3();
@@ -117,15 +122,15 @@ export function frameKnockoutCamera(camera, frame, { emphasis = 0, shake = 0 } =
   function fit(pitch) {
     direction.copy(offset).multiplyScalar(Math.cos(pitch)).addScaledVector(UP, Math.sin(pitch));
     viewUp.crossVectors(direction, right);
-    let distance = preferredDistance / Math.cos(close ? 0.34 : 0.43);
-    for (const { point, radius } of subjects) {
+    let distance = preferredDistance / Math.cos(preferredPitch);
+    for (const { point, radius } of bounds) {
       const width = (Math.abs(point.dot(right)) + radius) / (vertical * aspect * 0.91);
       const height = (Math.abs(point.dot(viewUp)) + radius) / (vertical * 0.91);
       distance = Math.max(distance, point.dot(direction) + radius + Math.max(width, height));
     }
     return distance;
   }
-  let pitch = close ? 0.34 : 0.43;
+  let pitch = preferredPitch;
   let distance = fit(pitch);
   if (distance * Math.cos(pitch) > available) {
     let low = pitch, high = Math.PI / 2;

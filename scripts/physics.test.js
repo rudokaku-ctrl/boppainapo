@@ -813,17 +813,40 @@ test('KO shots near the corner keep both fighters in frame without an ultra-wide
       };
       frameKnockoutCamera(camera, frame);
       checkFraming();
-      if (shot === 1) {
-        const fov = camera.fov;
-        frameSetCamera(camera, frame, { elapsed: 0.49, age: 0.25 });
-        assert.equal(camera.fov, fov);
-        checkFraming();
+    }
+  }
+});
+
+test('the fruit burst stays close even when the winner and their arms are across the ring', () => {
+  const victim = new Vector3(5.37, 0.50, 5.35);
+  const hit = { attacker: 0, defender: 1 };
+  const fighters = [{ character: CHARACTERS[0] }, { character: CHARACTERS[3] }];
+  const outward = new Vector3(1, 0, 1).normalize();
+  const remoteWinner = new Vector3(-5, 0.86, -5);
+  const replay = { hit, shot: 1, alternate: outward, poses: [
+    { position: remoteWinner, arms: [[new Vector3(-5, 2, 2)]] }, { position: victim },
+  ] };
+  for (const aspect of [1, 16 / 9, 21 / 9]) {
+    const camera = new PerspectiveCamera(52, aspect, 0.045, 65);
+    const scene = createSetCelebration(replay, fighters, true);
+    const burst = scene.advance(0.49);
+    frameSetCamera(camera, replay, burst);
+    assert.ok(camera.fov <= 43.01 && camera.position.distanceTo(burst.origin) < 4.8);
+    assert.ok(Math.max(Math.abs(camera.position.x), Math.abs(camera.position.z)) < RING - 0.27);
+    const center = burst.origin.clone().project(camera);
+    assert.ok(Math.abs(center.x) < 0.18 && Math.abs(center.y) < 0.22);
+    const top = burst.origin.clone().add(new Vector3(0, 1, 0)).project(camera);
+    assert.ok(Math.abs(top.y - center.y) > 0.50, `burst too small at ${aspect}`);
+    for (const age of [0, 0.22, 0.47]) {
+      for (const piece of burst.particles) {
+        const ndc = setParticlePosition(new Vector3(), burst.origin, piece, age).project(camera);
+        assert.ok(Math.max(Math.abs(ndc.x), Math.abs(ndc.y), Math.abs(ndc.z)) < 1);
       }
     }
   }
 });
 
-test('all five set celebrations pop once, frame both sides, and contain the fruit pieces', () => {
+test('all five set celebrations pop once and contain the fruit pieces', () => {
   const palette = new Set();
   for (const [i, character] of CHARACTERS.entries()) {
     const loser = i % 2, winner = 1 - loser;
@@ -853,10 +876,8 @@ test('all five set celebrations pop once, frame both sides, and contain the frui
     for (const aspect of [16 / 9, 667 / 360, 1.15]) {
       const camera = new PerspectiveCamera(52, aspect);
       frameSetCamera(camera, replay, burst);
-      assert.ok(positions.every(position => {
-        const p = position.clone().add(new Vector3(0, 0.45, 0)).project(camera);
-        return Math.abs(p.x) < 1 && Math.abs(p.y) < 1;
-      }));
+      const center = burst.origin.clone().project(camera);
+      assert.ok(Math.abs(center.x) < 0.18 && Math.abs(center.y) < 0.30);
     }
     assert.equal(scene.advance(0.04).pop, false);
     const done = scene.advance(1);

@@ -1,6 +1,6 @@
 import { MathUtils, Vector3 } from 'three';
 import { RING } from './physics.js';
-import { frameKnockoutCamera } from './knockout.js';
+import { frameRingShot } from './knockout.js';
 
 export const SET_CELEBRATION_DURATION = 0.94;
 const POP_AT = 0.24;
@@ -57,8 +57,20 @@ export function setParticlePosition(target, origin, particle, age) {
 }
 
 export function frameSetCamera(camera, replayFrame, burst) {
-  frameKnockoutCamera(camera, replayFrame, {
-    emphasis: MathUtils.smoothstep(burst.elapsed, 0, 0.31),
+  const winner = replayFrame.poses[burst.winner].position;
+  const fromBurst = winner.clone().sub(burst.origin).setY(0);
+  const separation = fromBurst.length();
+  const move = MathUtils.smoothstep(burst.elapsed, 0, 0.31);
+  const focus = burst.origin.clone();
+  focus.y += 0.25 - 0.15 * move;
+  const subjects = [{ point: focus.clone(), radius: 0.92 }];
+  const side = replayFrame.alternate;
+  if (separation < 1.85) {
+    focus.addScaledVector(fromBurst, 0.20);
+    subjects.push({ point: winner.clone().add(new Vector3(0, 0.54, 0)), radius: 0.62 });
+  }
+  // The replay shows the whole fight; the fruit shot frames the burst itself.
+  frameRingShot(camera, { focus, side, subjects, preferredDistance: 3.25 - 0.35 * move, preferredPitch: 0.38, fov: 43,
     shake: burst.age >= 0 ? Math.sin(burst.age * 48) * 0.045 * Math.exp(-burst.age * 18) : 0,
   });
 }

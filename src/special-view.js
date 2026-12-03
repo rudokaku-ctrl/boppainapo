@@ -5,7 +5,7 @@ const vec = (x = 0, y = 0, z = 0) => new T.Vector3(x, y, z);
 const smooth = t => t * t * (3 - 2 * t);
 const poses = {
   impact: { lean: 0.13, twist: -0.38, bank: -0.08, crouch: 0.14, hands: [[-0.56, 1.29, -0.81], [0.76, 1.22, 0.02]], bend: 0.24, size: 1.53 },
-  ultra: { lean: 0.29, twist: 0.12, bank: 0.04, crouch: 0.29, hands: [[-0.86, 0.68, -0.36], [0.82, 0.72, -0.36]], bend: 0.18, size: 1 },
+  fly: { lean: 0.29, twist: 0.12, bank: 0.04, crouch: 0.29, hands: [[-0.86, 0.68, -0.36], [0.82, 0.72, -0.36]], bend: 0.18, size: 1 },
   tackle: { lean: 0.42, twist: -0.20, bank: 0.08, crouch: 0.34, hands: [[-0.36, 0.95, -0.48], [0.73, 1.00, -0.32]], bend: 0.25, size: 1 },
   teleport: { lean: 0.12, twist: 0.37, bank: -0.15, crouch: 0.18, hands: [[-0.22, 1.59, -0.63], [0.65, 1.21, -0.50]], bend: 0.16, size: 1 },
   spin: { lean: -0.14, twist: -0.59, bank: 0.12, crouch: 0.16, hands: [[-0.71, 1.43, -0.39], [0.70, 1.27, -0.45]], bend: 0.16, size: 1 },
@@ -108,9 +108,9 @@ export function createSpecialView() {
     const anticipation = Math.sin(Math.PI * frame.pose);
     const vibration = reduced ? 0 : Math.sin(frame.elapsed * 68) * strength;
     const [width, height, depth] = character.stats.size;
-    root.position.y = -pose.crouch * strength + (id === 'ultra' ? smooth((Math.max(0, frame.pose - 0.72)) / 0.28) * 0.49 : 0);
+    root.position.y = -pose.crouch * strength + (id === 'fly' ? smooth((Math.max(0, frame.pose - 0.72)) / 0.28) * 0.49 : 0);
     root.rotation.y = pose.twist * strength;
-    fruit.rotation.set(pose.lean * strength * (id === 'ultra' ? 1 - 1.4 * frame.pose ** 3 : 1),
+    fruit.rotation.set(pose.lean * strength * (id === 'fly' ? 1 - 1.4 * frame.pose ** 3 : 1),
       0, pose.bank * strength + vibration * (id === 'tackle' ? 0.023 : 0.010));
     fruit.scale.set(width * (1 + pose.crouch * strength * 0.30), height * (1 - pose.crouch * strength * 0.23), depth);
     crown.rotation.x = -pose.lean * strength * 0.5 + vibration * 0.034;
@@ -156,7 +156,7 @@ export function createSpecialView() {
       ring.rotation.set(id === 'impact' ? i * 0.82 + time : Math.PI / 2 + (id === 'spin' ? Math.sin(i + time) * 0.32 : 0),
         id === 'teleport' ? time * 1.8 + i : i * 0.9, 0);
       ring.position.set(id === 'tackle' ? (i - 1) * 0.42 : 0,
-        id === 'ultra' ? cycle * 1.8 - 0.92 : id === 'spin' ? (i - 1) * 0.18 - 0.64 : 0, 0);
+        id === 'fly' ? cycle * 1.8 - 0.92 : id === 'spin' ? (i - 1) * 0.18 - 0.64 : 0, 0);
       ring.visible = id !== 'tackle' || i === 0;
     }
     for (const [i, spark] of model.sparks.entries()) {
@@ -164,11 +164,11 @@ export function createSpecialView() {
       const cycle = (i * 0.123 + time * 1.44) % 1;
       const radius = id === 'impact' || id === 'teleport' ? 1.95 * (1 - cycle) + 0.24
         : id === 'spin' ? 0.47 + (1 - cycle) * 1.21 : 1.04 + cycle * 0.48;
-      spark.position.set(Math.cos(angle) * radius, id === 'ultra' ? cycle * 3.4 - 1.46 : Math.sin(i * 3.7) * 1.02,
+      spark.position.set(Math.cos(angle) * radius, id === 'fly' ? cycle * 3.4 - 1.46 : Math.sin(i * 3.7) * 1.02,
         Math.sin(angle) * radius);
       if (id === 'tackle') spark.position.set(Math.sin(i * 2.4) * 2.35, (i % 5) * 0.38 - 0.69, 2.7 - cycle * 5.4);
-      spark.scale.set(0.034 + cycle * 0.056, id === 'ultra' ? 0.23 : 0.07 + cycle * 0.055, 0.049);
-      spark.rotation.set(angle, i, id === 'ultra' ? 0 : angle);
+      spark.scale.set(0.034 + cycle * 0.056, id === 'fly' ? 0.23 : 0.07 + cycle * 0.055, 0.049);
+      spark.rotation.set(angle, i, id === 'fly' ? 0 : angle);
     }
     model.group.scale.setScalar(id === 'teleport' ? 1 - 0.12 * strength : 1);
     for (const [i, arrow] of (model.path ?? []).entries()) {
@@ -193,9 +193,9 @@ export function createSpecialView() {
     model.group.position.copy(origin);
     model.group.rotation.y = intro.yaw;
     const aspect = normal.aspect;
-    const distance = Math.max(intro.technique.id === 'ultra' ? 5.56 : 5.04, 4.02 / Math.max(aspect, 0.57));
+    const distance = Math.max(intro.technique.id === 'fly' ? 5.56 : 5.04, 4.02 / Math.max(aspect, 0.57));
     const angle = intro.yaw + style.angle + (reduced ? 0 : (frame.pose - 0.5) * 0.19);
-    focus.copy(origin).add(vec(0, (intro.technique.id === 'ultra' ? 1.76 : 1.60) * character.stats.size[1], 0));
+    focus.copy(origin).add(vec(0, (intro.technique.id === 'fly' ? 1.76 : 1.60) * character.stats.size[1], 0));
     offset.set(-Math.sin(angle) * distance, style.lift * distance + 0.36, -Math.cos(angle) * distance).add(focus);
     targetRotation.setFromRotationMatrix(aim.lookAt(offset, focus, T.Object3D.DEFAULT_UP));
     camera.position.copy(start.position).lerp(offset, frame.mix);

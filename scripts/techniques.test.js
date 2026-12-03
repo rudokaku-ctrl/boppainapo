@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Quaternion, Vector3 } from 'three';
-import { armTip, canAimFighter, fighterPosition, newMatch, preparePhysics, RING, shoulderPosition, STEP } from '../src/physics.js';
+import { armTip, canAimFighter, fighterPosition, newMatch, preparePhysics, RING, shoulderPosition, STEP, SUPER_FLY_DURATION } from '../src/physics.js';
 import { chargeForContact, createTechniqueGauge, GAUGE_MAX } from '../src/techniques.js';
 import { CHARACTERS } from '../src/characters.js';
 
@@ -240,42 +240,72 @@ for (const [character, action] of CHARACTERS.map((character, i) => [character, [
   });
 }
 
-test('ultra jump needs charge, spends it on takeoff, and lands with little sideways drift', () => {
+test('Super Fly needs charge and climbs to center over three seconds before falling', () => {
   const match = newMatch(() => 0.16, { practice: true, character: CHARACTERS[1] });
   const [player] = match.fighters;
   try {
-    stepFor(match, 0.50);
-    const ground = fighterPosition(player).y;
-    stepFor(match, 0.30, { ...idle, special: true });
+    slide(player, 4.3, -3.4);
+    stepFor(match, 0.5, { ...idle, special: true });
     assert.equal(player.special, null);
-    assert.ok(Math.abs(fighterPosition(player).y - ground) < 0.1);
-
     fillGauge(match);
-    const bodies = [player.body, ...player.arms.flatMap(arm => arm.links.map(part => part.link))];
-    for (const body of bodies) body.setTranslation(position(body.translation()).add(new Vector3(0, 0.6, 0)), true);
-    match.step(idle, false);
-    assert.equal(match.canActivateSpecial, false);
-    match.step({ ...idle, special: true }, false);
-    assert.equal(match.techniques.charge, GAUGE_MAX);
-    assert.equal(match.techniques.selected.id, 'ultra');
-    stepFor(match, 1);
+    assert.equal(match.techniques.selected.name, '\u30b9\u30fc\u30d1\u30fc\u30d5\u30e9\u30a4');
     const origin = fighterPosition(player);
     prepareSpecial(match);
-    let height = origin.y;
     const phases = [];
-    for (let frame = 0; frame < 260; frame++) {
-      const reports = match.step(idle, false);
-      assert.equal(match.techniques.charge, 0);
-      for (const report of reports) if (report.type === 'special') phases.push(report.phase);
+    const flightFrames = Math.round(SUPER_FLY_DURATION / STEP);
+    let height = origin.y;
+    for (let frame = 1; frame <= flightFrames; frame++) {
+      for (const report of match.step({ ...idle, held: [true, false], yaw: Math.PI / 2 }, false)) {
+        if (report.type === 'special') phases.push(report.phase);
+      }
       const point = fighterPosition(player);
-      height = Math.max(height, point.y);
-      assert.ok(Math.hypot(point.x - origin.x, point.z - origin.z) < 0.6);
-      if (frame > 0 && !player.special) break;
+      assert.ok(point.y >= height - 1e-4);
+      height = point.y;
+      if (frame === flightFrames / 2) {
+        assert.ok(Math.abs(point.x - origin.x / 2) < 0.03 && Math.abs(point.z - origin.z / 2) < 0.03);
+        assert.ok(point.y > origin.y + 1 && point.y < origin.y + 2);
+      }
+      assert.equal(player.special.phase, frame < flightFrames ? 'rise' : 'fall');
     }
-    assert.deepEqual(phases, ['rise', 'land']);
-    assert.ok(height - origin.y > 1.5);
+    assert.equal(match.techniques.charge, 0);
+    const top = fighterPosition(player);
+    assert.ok(top.y > origin.y + 3 && Math.hypot(top.x, top.z) < 0.005);
+    for (let frame = 0; frame < 250 && player.special; frame++) {
+      for (const report of match.step(idle, false)) if (report.type === 'special') phases.push(report.phase);
+    }
+    assert.deepEqual(phases, ['rise', 'fall', 'land']);
     assert.equal(player.special, null);
-    assert.equal(player.grounded, true);
+    assert.ok(player.grounded);
+  } finally { match.free(); }
+});
+
+test('a tackle damages an ascending Green Pple without interrupting Super Fly', () => {
+  const match = newMatch(() => 0.5, { character: CHARACTERS[2], opponent: CHARACTERS[1] });
+  const [player, opponent] = match.fighters;
+  const rival = { ...idle, yaw: Math.PI };
+  try {
+    slide(player, 0, -2.15);
+    slide(opponent, 0, -0.57);
+    for (let frame = 0; frame < 60; frame++) match.step(idle, false, rival);
+    match.gauges[1].fill();
+    match.step(idle, false, { ...rival, special: true });
+    finishIntro(match);
+    match.step(idle, false, rival);
+    const origin = fighterPosition(opponent);
+    match.gauges[0].fill();
+    prepareSpecial(match);
+    let hit;
+    for (let frame = 0; frame < 46 && !hit; frame++) {
+      hit = match.step(idle, false, rival).find(report => report.type === 'hit' && report.attack === 'tackle');
+    }
+    assert.ok(hit?.knockbackImmune && !hit.launched && opponent.hp < 100);
+    assert.equal(opponent.knockback, undefined);
+    assert.equal(opponent.phase, 'ready');
+    assert.equal(opponent.special.phase, 'rise');
+    for (let frame = 0; frame < 360 && opponent.special.phase === 'rise'; frame++) match.step(idle, false, rival);
+    const top = fighterPosition(opponent);
+    assert.ok(top.y > origin.y + 3 && Math.hypot(top.x, top.z) < 0.005);
+    assert.equal(opponent.special.phase, 'fall');
   } finally { match.free(); }
 });
 
@@ -396,25 +426,27 @@ test('big impact cannot keep the right arm locked against a corner', () => {
   } finally { match.free(); }
 });
 
-test('high jump responds to airborne input at a limited speed and lands', () => {
-  const match = newMatch(() => 0.25, { practice: true, character: CHARACTERS[1] });
-  const [player] = match.fighters;
-  try {
-    fillGauge(match);
-    prepareSpecial(match);
-    match.step(idle, false);
-    let topSpeed = 0;
-    const origin = fighterPosition(player);
-    for (let frame = 0; frame < 240 && player.special; frame++) {
-      match.step({ ...idle, held: [true, false], yaw: Math.PI / 2 }, false);
-      const { x, z } = player.body.linvel();
-      topSpeed = Math.max(topSpeed, Math.hypot(x, z));
-    }
-    assert.ok(origin.x - fighterPosition(player).x > 0.35);
-    assert.ok(topSpeed < 3.6, `air speed ${topSpeed}`);
-    assert.equal(player.special, null);
-    assert.equal(player.grounded, true);
-  } finally { match.free(); }
+test('Green Pple extends more slowly and limits the speed of a swung glove', () => {
+  const measure = character => {
+    const match = newMatch(() => 0.25, { practice: true, character });
+    const [player] = match.fighters;
+    try {
+      stepFor(match, 0.5);
+      const controls = { ...idle, held: [true, false] };
+      stepFor(match, 0.10, controls);
+      const arm = player.arms[0];
+      const extension = arm.extension;
+      stepFor(match, 0.36, controls);
+      const glove = armTip(arm);
+      glove.link.setLinvel({ x: 70, y: 0, z: 0 }, true);
+      match.step({ ...controls, yaw: 1.4 }, false);
+      return { extension, speed: glove.velocity.length() };
+    } finally { match.free(); }
+  };
+  const yellow = measure(CHARACTERS[0]);
+  const green = measure(CHARACTERS[1]);
+  assert.ok(green.extension < yellow.extension * 0.74);
+  assert.ok(green.speed <= 18.01 && yellow.speed > green.speed + 8);
 });
 
 test('teleport avoids a blocked wall landing, turns inward and restores arm control', () => {

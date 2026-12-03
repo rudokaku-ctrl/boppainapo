@@ -97,7 +97,7 @@ const techniqueViews = ['自分', 'CPU'].map((name, i) => {
   select(i ? 'cpu-technique-slot' : 'player-technique-slot').append(hud);
   return { hud, meter, segments, count: hud.querySelector('.technique-count'), status: hud.querySelector('.technique-status') };
 });
-const specialPhaseText = { strike: '攻撃', return: '拳を戻す', reset: '右腕を戻す', rise: 'ジャンプ',
+const specialPhaseText = { strike: '攻撃', return: '拳を戻す', reset: '右腕を戻す', rise: '上昇中', fall: '降下中',
   land: '着地', dash: '突進', recover: '復帰', warp: '転移', spin: '回転攻撃' };
 
 function syncControlVisibility() {

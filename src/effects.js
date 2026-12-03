@@ -87,7 +87,7 @@ export function createEffects(scene) {
       return;
     }
     const heat = { hook: 0x75f5ff, slam: 0xffab69, impact: 0xffca55, tackle: 0xff8755,
-      spin: 0xffedaa, teleport: 0x7645b8, ultra: 0x87fbd3 }[attack] ?? 0xffdf65;
+      spin: 0xffedaa, teleport: 0x7645b8, fly: 0x87fbd3 }[attack] ?? 0xffdf65;
     if (type === 'special') {
       const color = heat;
       emit('ring', point, color, 0.68 + strength * 1.10, 0.30, still);

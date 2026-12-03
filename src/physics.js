@@ -22,7 +22,8 @@ const GRIP_RELEASE_TIME = 0.21;
 const RETURN_CLEARANCE = 0.34;
 const RETURN_FRICTION = 0.18;
 const GRIP_SPEED = 4.7;
-const ULTRA_SPEED = 13.3;
+export const SUPER_FLY_DURATION = 3;
+const SUPER_FLY_HEIGHT = 3.15;
 const LINEAR_DRAG = 0.72;
 export const BODY_Y = 0.86;
 const UP = new Vector3(0, 1, 0);
@@ -46,7 +47,8 @@ const insideRing = (point, radius) => {
 export const fighterPosition = fighter => from(fighter.body.translation());
 export const canControlFighter = fighter => fighter.hp > 0 && (fighter.phase === 'ready' || fighter.knockback?.large === false);
 export const canAimFighter = fighter => canControlFighter(fighter)
-  && (!fighter.special || ['ultra', 'tackle'].includes(fighter.special.id));
+  && (!fighter.special || ['fly', 'tackle'].includes(fighter.special.id));
+const ascending = fighter => fighter.special?.phase === 'rise';
 export const armTip = arm => arm.links.at(-1);
 export const fighterRotation = fighter => {
   const { x, y, z, w } = fighter.body.rotation();
@@ -139,7 +141,7 @@ function steerArm(fighter, arm, held, pose = {}) {
     tip.collider.setFrictionCombineRule(grip ? rule.Max : sliding || guidedReturn ? rule.Min : rule.Average);
     tip.link.setAngularDamping(grip ? 61 : 3.5);
   }
-  arm.extension = clamp(arm.extension + (held ? 5.9 : -7.8) * fighter.stats.response * STEP, 0, 1);
+  arm.extension = clamp(arm.extension + (held ? 5.9 * fighter.stats.extensionSpeed : -7.8) * fighter.stats.response * STEP, 0, 1);
   arm.extensionRate += (Math.max(0, (arm.extension - previousExtension) / STEP) - arm.extensionRate) * STEP * 15;
   const extension = arm.extension;
   const smooth = extension * (0.42 + 0.58 * extension * (3 - 2 * extension));
@@ -219,7 +221,8 @@ function steerArm(fighter, arm, held, pose = {}) {
       preceding.applyImpulseAtPoint(impulse.negate(), anchor, true);
     }
     const limitedVelocity = from(link.linvel());
-    if (limitedVelocity.lengthSq() > 30 ** 2) link.setLinvel(limitedVelocity.setLength(30), true);
+    const speedLimit = fighter.stats.armSpeedLimit;
+    if (limitedVelocity.lengthSq() > speedLimit ** 2) link.setLinvel(limitedVelocity.setLength(speedLimit), true);
     anchor = position;
     preceding = link;
   }
@@ -330,15 +333,10 @@ function stance(fighter, targetYaw, recovering = false, idle = false) {
   return up.y;
 }
 
-function launchUltra(fighter, time) {
-  const body = fighter.body;
-  fighter.grounded = false;
-  const { x, z } = body.linvel();
-  body.applyImpulse(v(-x * 0.92, ULTRA_SPEED, -z * 0.92).multiplyScalar(body.mass()), true);
-  for (const arm of fighter.arms) {
-    arm.grip = null;
-    arm.nextGrip = time + 0.35;
-  }
+function stopSuperFly(fighter) {
+  fighter.body.setBodyType(R.RigidBodyType.Dynamic, true);
+  fighter.body.setLinvel(zero, true);
+  fighter.body.setAngvel(zero, true);
 }
 
 function scaleFist(arm, scale) {
@@ -546,8 +544,14 @@ export function newMatch(random = Math.random, { practice = false, character = D
     if (fighters[hit.defender].hp <= 0) {
       winner = hit.attacker;
       knockout = hit;
+      for (const fighter of fighters) {
+        if (!ascending(fighter)) continue;
+        stopSuperFly(fighter);
+        fighter.special = null;
+      }
       if (!hit.launched) {
         const victim = fighters[hit.defender];
+        if (hit.knockbackImmune) return;
         const travel = (hit.flightDirection ?? hit.direction).clone().setY(0).normalize();
         victim.body.setEnabledRotations(true, true, true, true);
         victim.body.applyTorqueImpulse(v().crossVectors(UP, travel).multiplyScalar(victim.body.mass() * 0.53), true);
@@ -587,8 +591,10 @@ export function newMatch(random = Math.random, { practice = false, character = D
       arm.grip = null;
       arm.wantsGrip = false;
     }
-    if (id === 'ultra') {
-      launchUltra(fighter, time);
+    if (id === 'fly') {
+      fighter.special.origin = fighterPosition(fighter);
+      fighter.body.setBodyType(R.RigidBodyType.KinematicPositionBased, true);
+      fighter.grounded = false;
       specialPhase(fighter, 'rise');
     } else if (id === 'impact') {
       const arm = fighter.arms[1];
@@ -709,7 +715,7 @@ export function newMatch(random = Math.random, { practice = false, character = D
     if (fighter.id === 0 || opponent) reports.push({ type: 'reorient', fighterId: fighter.id, yaw });
   }
 
-  function driveSpecial(fighter, input) {
+  function driveSpecial(fighter) {
     const move = fighter.special;
     if (!move) return;
     if (fighter.phase !== 'ready' || winner !== null) {
@@ -718,6 +724,7 @@ export function newMatch(random = Math.random, { practice = false, character = D
         driveImpact(fighter, move);
       } else {
         if (move.id === 'tackle' && move.phase === 'dash' && fighter.phase === 'ready') brakeTackle(fighter, move.direction, 0.8);
+        if (ascending(fighter)) stopSuperFly(fighter);
         fighter.special = null;
       }
       return;
@@ -725,13 +732,14 @@ export function newMatch(random = Math.random, { practice = false, character = D
     const age = time - move.since;
     if (move.id === 'impact') {
       driveImpact(fighter, move);
-    } else if (move.id === 'ultra') {
+    } else if (move.id === 'fly') {
       if (move.phase === 'land' && age >= 0.22) fighter.special = null;
-      if (move.phase === 'rise' && age > 0.10 && input.held.some(Boolean)) {
-        const direction = v(0, 0, -1).applyQuaternion(yawRotation(fighter.yaw));
-        const velocity = from(fighter.body.linvel()).setY(0);
-        const correction = direction.multiplyScalar(2.35).sub(velocity).clampLength(0, 4.2 * STEP);
-        fighter.body.applyImpulse(correction.multiplyScalar(fighter.body.mass()), true);
+      if (move.phase === 'rise') {
+        const progress = clamp((age + STEP) / SUPER_FLY_DURATION, 0, 1);
+        const travel = progress ** 2 * (3 - 2 * progress);
+        const { x, y, z } = move.origin;
+        fighter.body.setNextKinematicTranslation(v(x * (1 - travel), y + SUPER_FLY_HEIGHT * travel, z * (1 - travel)));
+        fighter.body.setNextKinematicRotation(yawRotation(fighter.yaw));
       }
     } else if (move.id === 'teleport') {
       if (age >= 0.22) fighter.special = null;
@@ -816,12 +824,13 @@ export function newMatch(random = Math.random, { practice = false, character = D
           move.hit = true;
           const damage = tackle ? 34 : spin ? 30 : 39;
           cpu.hp = Math.max(0, cpu.hp - damage);
-          launch(cpu, direction.clone().setY(0).normalize(), point, tackle ? 0.94 : spin ? 0.75 : 1, time, move.id);
+          const knockbackImmune = ascending(cpu);
+          if (!knockbackImmune) launch(cpu, direction.clone().setY(0).normalize(), point, tackle ? 0.94 : spin ? 0.75 : 1, time, move.id);
           cpu.tilt.copy(direction);
           cpu.wobble = 1.1;
           reportHit({ type: 'hit', attackId: move.attackId, special: true, attackSize: impact ? player.arms[1].fistScale : 1,
             attack: move.id, attacker: player.id, defender: cpu.id, direction,
-            strength: 1, launched: true, largeKnockback: cpu.knockback.large, point, damage,
+            strength: 1, launched: !knockbackImmune, largeKnockback: !knockbackImmune && cpu.knockback.large, knockbackImmune, point, damage,
             piercesGuard: tackle || spin, guardContact: Boolean(guardContact) });
           break;
         }
@@ -936,10 +945,11 @@ export function newMatch(random = Math.random, { practice = false, character = D
       const open = (defender.arms[0].extension + defender.arms[1].extension) / 2;
       const force = impact * (0.87 + open * 0.26 + bonus * 0.54) * (target.kind === 'head' ? 1.14 : 1)
         * (blocked ? 0.45 : 1) * attacker.fighter.stats.knockback;
-      const launched = force >= 8.0 * defender.stats.resistance && damage >= 12;
+      const knockbackImmune = ascending(defender);
+      const launched = !knockbackImmune && force >= 8.0 * defender.stats.resistance && damage >= 12;
       if (launched) {
         launch(defender, horizontal, point, clamp((force - 7) / 8, 0.2, 1), time, attack);
-      } else {
+      } else if (!knockbackImmune) {
         const push = horizontal.clone().multiplyScalar(damage * 0.145);
         if (attack === 'slam') push.y = -damage * 0.11;
         defender.body.applyImpulse(push.multiplyScalar(defender.body.mass() * 0.42 / defender.stats.resistance), true);
@@ -950,7 +960,7 @@ export function newMatch(random = Math.random, { practice = false, character = D
       attacker.link.applyImpulse(bounce, true);
       reportHit({ type: 'hit', attackId: arm.attackAttempt.attackId, attacker: attacker.fighter.id, defender: defender.id,
         point, damage, strength: Math.min(damage / 26, 1),
-        blocked, launched, force, attackSize: arm.fistScale, largeKnockback: launched && defender.knockback.large,
+        blocked, launched, force, attackSize: arm.fistScale, largeKnockback: launched && defender.knockback.large, knockbackImmune,
         attack, flightDirection: horizontal, direction: relative.normalize() });
       if (knockout) return;
     }
@@ -1039,13 +1049,13 @@ export function newMatch(random = Math.random, { practice = false, character = D
       player.arms.forEach((arm, i) => {
         if (player.special?.id === 'impact' && i === 1) return;
         if (player.special?.phase === 'spin') return;
-        const free = !player.special || player.special.id === 'impact' || player.special.phase === 'rise';
+        const free = !player.special || player.special.id === 'impact' || ['rise', 'fall'].includes(player.special.phase);
         steerAimedArm(player, arm, winner === null && free && input.held[i], player.yaw, free ? player.pitch : 0,
           time, free && player.phase === 'ready', pickAim);
       });
     }
     drivePlayer(player, input);
-    driveSpecial(player, input);
+    driveSpecial(player);
     if (cpu) {
       if (rivalInput) {
         drivePlayer(cpu, rivalInput);
@@ -1064,7 +1074,7 @@ export function newMatch(random = Math.random, { practice = false, character = D
         stance(cpu, cpu.yaw, false, true);
         cpu.arms.forEach(arm => steerAimedArm(cpu, arm, false, cpu.yaw, 0, time, false));
       }
-      driveSpecial(cpu, rivalInput ?? { held: [false, false] });
+      driveSpecial(cpu);
     }
     for (const fighter of fighters) {
       fighter.velocity = from(fighter.body.linvel());
@@ -1139,11 +1149,10 @@ export function newMatch(random = Math.random, { practice = false, character = D
           }
         }
       }
-      const airborneJump = fighter.special?.phase === 'rise';
-      if (fighter.phase === 'ready' && (airborneJump || fighter.arms.some(arm => arm.grip))) {
+      if (fighter.phase === 'ready' && fighter.arms.some(arm => arm.grip)) {
         const velocity = from(fighter.body.linvel());
         const planar = velocity.clone().setY(0);
-        const maxSpeed = airborneJump ? 2.85 : GRIP_SPEED * fighter.stats.move;
+        const maxSpeed = GRIP_SPEED * fighter.stats.move;
         if (planar.lengthSq() > maxSpeed ** 2) fighter.body.setLinvel(planar.setLength(maxSpeed).setY(velocity.y), true);
       }
       reportWallImpact(fighter);
@@ -1185,7 +1194,7 @@ export function newMatch(random = Math.random, { practice = false, character = D
         reports.push({ type: 'floor', point: v(x, 0.037, z), strength: clamp(-fighter.velocity.y / 8, 0.40, 1), hard: true, heavy: true });
       }
       if (!wasGrounded && fighter.grounded && fighter.velocity.y < 0
-        && fighter.special?.id === 'ultra' && fighter.special.phase === 'rise') {
+        && fighter.special?.phase === 'fall') {
         specialPhase(fighter, 'land');
       }
       updateLeaves(fighter);
@@ -1194,6 +1203,12 @@ export function newMatch(random = Math.random, { practice = false, character = D
     processSpecialContact(player, cpu);
     if (cpu) processSpecialContact(cpu, player);
     if (winner === null) processContacts();
+    for (const fighter of fighters) {
+      if (ascending(fighter) && time - fighter.special.since + STEP >= SUPER_FLY_DURATION - 1e-8) {
+        stopSuperFly(fighter);
+        specialPhase(fighter, 'fall');
+      }
+    }
     return reports;
   }
 

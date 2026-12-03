@@ -22,7 +22,7 @@ body { margin: 0; overflow: hidden; }
 #game[data-special=teleport] #flash { background: radial-gradient(ellipse, #8a48b255, #1e0e35f2 90%); }
 #game[data-intro] :is(.vignette,#flash,#callout) { visibility: hidden; }
 #game[data-intro=impact] { --intro-bright: #ffcf69; --intro-edge: #57233a; --intro-rule: skewX(-12deg); }
-#game[data-intro=ultra] { --intro-bright: #aaffed; --intro-edge: #164867; --intro-rule: scaleY(.6); }
+#game[data-intro=fly] { --intro-bright: #aaffed; --intro-edge: #164867; --intro-rule: scaleY(.6); }
 #game[data-intro=tackle] { --intro-bright: #ffc0a7; --intro-edge: #702a28; --intro-rule: skewX(-24deg); }
 #game[data-intro=teleport] { --intro-bright: #dcbdff; --intro-edge: #392357; --intro-rule: scaleY(.35); }
 #game[data-intro=spin] { --intro-bright: #fff0b0; --intro-edge: #59447a; --intro-rule: scaleY(.65); }

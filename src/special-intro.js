@@ -7,7 +7,7 @@ const smooth = x => {
 
 export const SPECIAL_INTROS = {
   impact: { hold: 0.91, angle: 0.50, lift: 0.10, ink: 0x39132b, color: 0xffac37, light: 0xffdc80, notes: [116, 175, 349], wave: 'triangle' },
-  ultra: { hold: 0.83, angle: -0.34, lift: 0.04, ink: 0x083855, color: 0x59f1d0, light: 0xd5ffff, notes: [207, 311, 623], wave: 'sine' },
+  fly: { hold: 0.83, angle: -0.34, lift: 0.04, ink: 0x083855, color: 0x59f1d0, light: 0xd5ffff, notes: [207, 311, 623], wave: 'sine' },
   tackle: { hold: 0.90, angle: -0.62, lift: -0.29, ink: 0x371424, color: 0xff593c, light: 0xffaa74, notes: [76, 102, 153], wave: 'triangle' },
   teleport: { hold: 0.87, angle: 0.17, lift: 0.24, ink: 0x170d2e, color: 0xa47bff, light: 0xd4afff, notes: [294, 164, 440], wave: 'sine' },
   spin: { hold: 0.96, angle: -0.29, lift: 0.32, ink: 0x31275b, color: 0xffdc87, light: 0xfff4ca, notes: [262, 392, 659], wave: 'sine' },

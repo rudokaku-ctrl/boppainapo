@@ -7,6 +7,7 @@ import { armMesh, fadeShadow, pineapple, poseHolyFace, poseLeg, poseShadow, upda
 import { createSpecialView } from './special-view.js';
 import { frameKnockoutCamera } from './knockout.js';
 import { frameVictoryCamera } from './victory.js';
+import { frameSetCamera, setParticlePosition } from './set-celebration.js';
 
 const color = (value, options = {}) => new T.MeshStandardMaterial({ color: value, roughness: 0.78, ...options });
 const vec = (x = 0, y = 0, z = 0) => new T.Vector3(x, y, z);
@@ -173,6 +174,17 @@ export function createView(canvas) {
   const camera = new T.PerspectiveCamera(SCENE_FOV, 1, 0.045, 65);
   const combatCamera = createCombatCamera();
   const specialView = createSpecialView();
+  const fruitPieces = new T.Group();
+  fruitPieces.visible = false;
+  scene.add(fruitPieces);
+  const pieceShapes = {
+    flesh: new T.IcosahedronGeometry(1), leaf: new T.OctahedronGeometry(1), juice: new T.SphereGeometry(1, 7, 5),
+  };
+  const pieces = Array.from({ length: 36 }, () => {
+    const piece = new T.Mesh(pieceShapes.flesh, color(0xffffff));
+    fruitPieces.add(piece);
+    return piece;
+  });
   const makeModel = ({ palette, stats }) => {
     const model = pineapple(scene, palette);
     if (model.aura) scene.add(model.aura.root);
@@ -297,7 +309,7 @@ export function createView(canvas) {
     return image;
   }
 
-  function render(match, screen, input, dt, shake, replay, victory, local = 0) {
+  function render(match, screen, input, dt, shake, replay, victory, local = 0, setBurst = null) {
     const title = screen === 'title';
     const end = Boolean(victory);
     const player = match.fighters[local];
@@ -319,6 +331,7 @@ export function createView(canvas) {
       const heavy = fighter.character.id === 'red-palun';
       const holy = fighter.character.id === 'white-nappoi';
       const pose = (replay ?? victory)?.poses[fighter.id];
+      const bursting = setBurst?.loser === fighter.id;
       const dance = pose?.dance;
       const defeated = end && !dance;
       if (victorySmile) {
@@ -331,7 +344,7 @@ export function createView(canvas) {
       root.position.copy(position);
       root.quaternion.copy(pose?.rotation ?? fighterRotation(fighter));
       up.set(0, 1, 0).applyQuaternion(root.quaternion);
-      root.visible = fighter.id !== local || end || Boolean(replay) || blend > 0.26;
+      root.visible = !(bursting && setBurst.hidden) && (fighter.id !== local || end || Boolean(replay) || blend > 0.26);
       shadow.visible = root.visible;
       shadow.position.set(position.x, 0.019, position.z);
       const shadowSize = 1 + Math.max(0, position.y - BODY_Y) * 0.25;
@@ -405,8 +418,14 @@ export function createView(canvas) {
         fruit.position.y = -BODY_Y * height;
         crown.rotation.set(dance ? Math.sin(visualTime * 5) * 0.028 : 0, 0, 0);
       }
+      if (bursting && !setBurst.hidden) {
+        const squash = setBurst.squash;
+        fruit.scale.x *= 1 + 0.13 * squash;
+        fruit.scale.y *= 1 - 0.21 * squash;
+        fruit.scale.z *= 1 + 0.13 * squash;
+      }
       if (aura) {
-        aura.root.visible = !title && !defeated;
+        aura.root.visible = !title && !defeated && !(bursting && setBurst.hidden);
         fruit.getWorldPosition(aura.root.position);
         fruit.getWorldQuaternion(aura.root.quaternion);
         aura.root.scale.copy(fruit.scale);
@@ -427,7 +446,7 @@ export function createView(canvas) {
       }
       fighter.arms.forEach((physical, i) => {
         const visual = arms[i];
-        visual.tube.visible = visual.fist.visible = !title || fighter.id === 1;
+        visual.tube.visible = visual.fist.visible = !(bursting && setBurst.hidden) && (!title || fighter.id === 1);
         if (!visual.tube.visible) return;
         const anchor = physical.anchor;
         fruit.localToWorld(visual.points[0].set(anchor.x * 0.83 / width, BODY_Y + anchor.y / height, anchor.z / depth));
@@ -468,13 +487,31 @@ export function createView(canvas) {
         effects.reset();
         effects.burst(replay.hit);
       }
-      frameKnockoutCamera(camera, replay);
+      if (setBurst) frameSetCamera(camera, replay, setBurst);
+      else frameKnockoutCamera(camera, replay);
     } else if (title) {
       updateViewFov(camera);
       camera.position.set(1.24, 1.93, 1.90);
       camera.lookAt(-Math.min(camera.aspect * 1.29, 1.85), 1.31, -2.15);
     }
-    effects.update(camera, replay?.effectDt ?? dt);
+    fruitPieces.visible = Boolean(setBurst?.hidden);
+    if (fruitPieces.visible) {
+      const { particles, origin, age } = setBurst;
+      for (const [i, piece] of pieces.entries()) {
+        const particle = particles[i];
+        piece.visible = Boolean(particle && age < particle.life);
+        if (!piece.visible) continue;
+        const { kind, color: tint, size, life } = particle;
+        piece.geometry = pieceShapes[kind];
+        piece.material.color.setHex(tint);
+        piece.material.roughness = kind === 'juice' ? 0.24 : 0.76;
+        setParticlePosition(piece.position, origin, particle, age * (0.64 + age * 0.48));
+        const scale = size * (1 - T.MathUtils.smoothstep(age, life - 0.19, life));
+        piece.scale.set(scale, scale * (kind === 'flesh' ? 0.83 : 1.72), scale * (kind === 'leaf' ? 0.34 : 0.9));
+        piece.rotation.set(i + age * 5, i * 2.4 + age * 4, i * 0.7 + age * 6);
+      }
+    }
+    effects.update(camera, setBurst ? dt : replay?.effectDt ?? dt);
     renderer.render(scene, camera);
     return blend;
   }
@@ -484,6 +521,7 @@ export function createView(canvas) {
     render, renderSelection, portrait, burst: effects.burst, reset() {
       combatCamera.reset();
       specialView.reset();
+      fruitPieces.visible = false;
       effects.reset();
       for (const model of playerModels.values()) {
         for (const arm of model.arms) arm.wristReady = false;

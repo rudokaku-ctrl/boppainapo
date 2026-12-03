@@ -456,6 +456,10 @@ dd { margin: 0; font-size: .9rem; font-weight: 700; }
 #ko-result strong { display: block; font: italic 950 clamp(65px, min(25vw, 33dvh), 184px)/.88 system-ui, sans-serif;
   color: #ffdb65; -webkit-text-stroke: 2px #321731; text-shadow: 0 5px 0 #321731; }
 #set-result { margin: .65em 0 0; color: #fff6de; font-weight: 900; font-size: clamp(.83rem, 2.4vw, 1.45rem); }
+#ko-presentation[data-scene=set] { align-items: start; padding-top: max(12px, env(safe-area-inset-top)); }
+#ko-presentation[data-scene=set] #ko-result { width: fit-content; padding: 7px 16px; border-radius: 6px; }
+#ko-presentation[data-scene=set] #ko-result strong { display: none; }
+#ko-presentation[data-scene=set] #set-result { margin: 0; }
 #game[data-portrait-blocked] #ko-presentation { visibility: hidden; }
 #victory-title { position: absolute; inset: max(8px, calc(env(safe-area-inset-top) + 4px)) 0 auto; text-align: center;
   pointer-events: none; color: var(--victory-color, #ffe14c); }

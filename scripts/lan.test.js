@@ -9,6 +9,7 @@ import { localServerOrigin } from '../src/lan-client.js';
 import { createReplica, decodeReplay, findCharacter, idleInput, LAN_HOST, LAN_PUBLIC_ORIGIN, LAN_VERSION, validRoomCode } from '../src/lan-state.js';
 import { addressAnswer } from './lan-discovery.mjs';
 import { createVictory } from '../src/victory.js';
+import { SET_CELEBRATION_DURATION } from '../src/set-celebration.js';
 
 test('LAN room codes preserve leading zeroes and optional endpoints stay local', () => {
   assert.equal(localServerOrigin('192.168.1.20'), 'http://192.168.1.20:4173');
@@ -169,8 +170,11 @@ test('two WebSocket peers share authoritative input, damage, intro, KO, three se
       assert.equal(decodeReplay(ko.replay).advance(0).poses.length, 2);
       const score = await host.get('score', e => e.scores[1] === set);
       assert.deepEqual(await guest.get('score', e => e.eventId === score.eventId), score);
+      assert.ok(Math.abs(score.startAt - ko.startAt - decodeReplay(ko.replay).duration * 1000) < 0.001);
+      assert.equal(score.final, set === 3);
       if (set < 3) {
         const reset = await host.get('start', e => e.set === set + 1);
+        assert.ok(reset.startAt >= score.startAt + SET_CELEBRATION_DURATION * 1000);
         assert.deepEqual(reset.state.fighters.map(fighter => [fighter.hp, fighter.charge]), [[100, 0], [100, 0]]);
         const fresh = e => e.state.time > 0.03 && e.state.fighters[0].hp === 100 && e.state.fighters[1].hp === 100;
         const { eventId: resetId } = reset;
@@ -187,6 +191,9 @@ test('two WebSocket peers share authoritative input, damage, intro, KO, three se
     const victory = await host.get('victory');
     assert.deepEqual(await guest.get('victory'), victory);
     assert.deepEqual(victory.scores, [0, 3]);
+    const scores = host.events.filter(event => event.type === 'score');
+    assert.equal(scores.length, 3);
+    assert.ok(Math.abs(victory.startAt - scores.at(-1).startAt - SET_CELEBRATION_DURATION * 1000) < 0.001);
     const replay = decodeReplay(ko.replay);
     const frame = replay.advance(replay.duration);
     const rendered = createReplica(start.characters.map(findCharacter));

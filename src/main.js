@@ -8,6 +8,7 @@ import { CHARACTERS, DEFAULT_CHARACTER } from './characters.js';
 import { createSeries } from './series.js';
 import { createKnockoutReplay } from './knockout.js';
 import { createVictory } from './victory.js';
+import { createSetCelebration } from './set-celebration.js';
 import { createLanSession } from './lan-session.js';
 import { findCharacter } from './lan-state.js';
 
@@ -60,8 +61,8 @@ const buttons = [false, false];
 const look = { yaw: 0, pitch: 0 };
 let match, view, audio, screen = 'title', starting = false, leaving = false, fallback = false;
 let timeBank = 0, previousFrame = 0, shake = 0, flash = 0, callUntil = 0, roundIntro = 0;
-let series = createSeries(), knockoutReplay = null, victory = null;
-let network = false, localSeat = 0, lobby, pauseOwner, cutAt = 0, cutElapsed = 0, finalKo;
+let series = createSeries(), knockoutReplay = null, setCelebration = null, victory = null;
+let network = false, localSeat = 0, lobby, pauseOwner, cutAt = 0, cutElapsed = 0;
 const own = () => match.fighters[localSeat];
 const opponentIndex = () => 1 - localSeat;
 const rivalLabel = () => network ? match.fighters[opponentIndex()].character.name : 'CPU';
@@ -178,9 +179,11 @@ function sound(type, strength) {
   const osc = audio.createOscillator();
   const volume = audio.createGain();
   const guard = type === 'guard';
-  osc.type = guard ? 'triangle' : 'sine';
-  osc.frequency.setValueAtTime(guard ? 420 : 178 + strength * 100, start);
-  osc.frequency.exponentialRampToValueAtTime(guard ? 190 : 56, start + 0.11);
+  const fruit = type === 'fruit-pop';
+  osc.type = guard || fruit ? 'triangle' : 'sine';
+  osc.frequency.setValueAtTime(fruit ? 590 : guard ? 420 : 178 + strength * 100, start);
+  if (fruit) osc.frequency.exponentialRampToValueAtTime(780, start + 0.025);
+  osc.frequency.exponentialRampToValueAtTime(fruit ? 118 : guard ? 190 : 56, start + 0.11);
   volume.gain.setValueAtTime(0.04 + strength * 0.11, start);
   volume.gain.exponentialRampToValueAtTime(0.001, start + 0.17);
   osc.connect(volume).connect(audio.destination);
@@ -226,6 +229,7 @@ function newRound(practice = false, character = DEFAULT_CHARACTER, keepSeries = 
 function resetRoundView(practice, character, keepSeries) {
   if (!keepSeries) series = createSeries();
   knockoutReplay = null;
+  setCelebration = null;
   victory = null;
   victoryTitle.hidden = true;
   koPresentation.hidden = koResult.hidden = true;
@@ -475,7 +479,7 @@ async function quitMatch() {
   lan.stop();
   network = false;
   localSeat = 0;
-  lobby = pauseOwner = finalKo = null;
+  lobby = pauseOwner = null;
   newRound();
   for (let n = 0; n < 48; n++) match.step(readControls(keys, buttons, look.yaw, look.pitch), false);
   show('title');
@@ -677,6 +681,8 @@ function handleReports(reports) {
 
 function beginReplay(replay, startAt = 0) {
   knockoutReplay = replay;
+  delete koPresentation.dataset.scene;
+  setResult.textContent = '';
   cutAt = startAt;
   cutElapsed = 0;
   shake = flash = 0;
@@ -727,7 +733,6 @@ const lan = createLanSession({
     localSeat = seat;
     match = replica;
     pauseOwner = null;
-    finalKo = null;
     series = { scores: message.scores, setNumber: message.set };
     resetRoundView(false, own().character, true);
     if (document.pointerLockElement !== canvas) fallback = true;
@@ -736,13 +741,18 @@ const lan = createLanSession({
   },
   onCombat(report) { if (screen === 'play') handleReports([report]); },
   onIntro() { cutElapsed = 0; syncSpecialIntro(); },
-  onKo(replay, startAt) { finalKo = replay; beginReplay(replay, startAt); },
-  onScore({ scores }) { series.scores = scores; },
+  onKo: beginReplay,
+  onScore({ scores, startAt, final }) {
+    series.scores = scores;
+    finishKnockout(knockoutReplay.advance(knockoutReplay.duration), final, startAt);
+  },
   onVictory({ winner, scores, startAt }) {
     series.scores = scores;
     knockoutReplay = null;
+    const frame = setCelebration.finish;
+    setCelebration = null;
     koPresentation.hidden = true;
-    presentVictory(winner, scores, finalKo.advance(finalKo.duration), startAt);
+    presentVictory(winner, scores, frame, startAt);
   },
   onPause(owner) {
     pauseOwner = owner;
@@ -753,7 +763,7 @@ const lan = createLanSession({
   onDisconnect() {
     network = false;
     localSeat = 0;
-    lobby = pauseOwner = finalKo = null;
+    lobby = pauseOwner = null;
     newRound();
     show('lan');
   },
@@ -773,20 +783,40 @@ function renderKnockout(dt) {
     sound('hit', frame.hit.strength * 0.66);
   }
   replayAngle.hidden = frame.title;
-  if (frame.title && (network || series.finishSet(match.winner))) {
-    updateSetScore();
-    const name = match.winner === localSeat ? own().character.name : rivalLabel();
-    setResult.textContent = `セット ${series.setNumber}　${name}の勝利　${localScores().join(' – ')}`;
-    updateHud();
-    renderTechniques();
-  }
   koResult.hidden = !frame.title;
-  if (network) return;
-  if (!frame.complete) return;
+  if (!network && frame.complete && series.finishSet(match.winner)) finishKnockout(frame, series.winner !== null);
+}
+
+function finishKnockout(frame, final, startAt = 0) {
   knockoutReplay = null;
+  setCelebration = createSetCelebration(frame, match.fighters, final);
+  cutAt = startAt;
+  cutElapsed = 0;
+  replayAngle.hidden = true;
+  koResult.hidden = false;
+  koPresentation.dataset.scene = 'set';
+  const name = match.winner === localSeat ? own().character.name : rivalLabel();
+  setResult.textContent = `セット ${series.setNumber}　${name}の勝利　${localScores().join(' – ')}`;
+  updateSetScore();
+  updateHud();
+  renderTechniques();
+  view.clearEffects();
+}
+
+function renderSetCelebration(dt) {
+  const frame = setCelebration.advance(cinematicDelta(dt));
+  koPresentation.hidden = rotationBlocked;
+  if (frame.pop && !rotationBlocked) {
+    sound('fruit-pop', 0.65);
+    view.burst({ type: 'victory', point: frame.origin, color: frame.juice, strength: 0.46 });
+  }
+  view.render(match, 'replay', look, rotationBlocked ? 0 : dt, 0, setCelebration.pose, null, localSeat, frame);
+  if (network || !frame.complete) return;
+  const finish = setCelebration.finish;
+  setCelebration = null;
   koPresentation.hidden = true;
   if (series.winner !== null) {
-    presentVictory(series.winner, series.scores, frame);
+    presentVictory(series.winner, series.scores, finish);
   }
   else {
     series.nextSet();
@@ -813,6 +843,11 @@ function render(now) {
   previousFrame = now;
   if (knockoutReplay) {
     renderKnockout(dt);
+    requestAnimationFrame(render);
+    return;
+  }
+  if (setCelebration) {
+    renderSetCelebration(dt);
     requestAnimationFrame(render);
     return;
   }

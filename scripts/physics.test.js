@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { createKnockoutReplay } from '../src/knockout.js';
 import { createSeries } from '../src/series.js';
 import { createVictory, frameVictoryCamera } from '../src/victory.js';
+import { createSetCelebration, frameSetCamera, setParticlePosition, SET_CELEBRATION_DURATION } from '../src/set-celebration.js';
 import test from 'node:test';
 import { PerspectiveCamera, Quaternion, Vector3 } from 'three';
 import { armTip, canControlFighter, fighterPosition, newMatch, preparePhysics, RING, shoulderPosition, STEP } from '../src/physics.js';
@@ -765,6 +766,49 @@ test('both fighters can score a KO and the replay locks combat and reuses the sa
   assert.deepEqual(series.scores, [3, 2]);
   assert.equal(series.winner, 0);
   assert.equal(series.nextSet(), false);
+});
+
+test('all five set celebrations pop once, frame both sides, and contain the fruit pieces', () => {
+  const palette = new Set();
+  for (const [i, character] of CHARACTERS.entries()) {
+    const loser = i % 2, winner = 1 - loser;
+    const fighters = [{ character }, { character }];
+    const positions = [new Vector3(RING - 0.24, 0.44, RING - 0.28), new Vector3(-2.0, 0.86, 0.7)];
+    if (loser) positions.reverse();
+    const replay = { hit: { attacker: winner, defender: loser }, poses: positions.map(position => ({ position })), shot: 1,
+      alternate: new Vector3(1, 0, 1).normalize() };
+    const scene = createSetCelebration(replay, fighters, i === 4);
+    assert.equal(scene.finish, replay);
+    const before = scene.advance(0.12);
+    assert.equal(before.hidden, false);
+    assert.equal(before.pop, false);
+    assert.ok(before.squash > 0);
+    const burst = scene.advance(0.16);
+    assert.equal(burst.loser, loser);
+    assert.equal(burst.winner, winner);
+    assert.ok(burst.pop && burst.hidden);
+    assert.equal(burst.particles.length, i === 4 ? 36 : 26);
+    assert.deepEqual(new Set(burst.particles.map(particle => particle.kind)), new Set(['leaf', 'juice', 'flesh']));
+    assert.deepEqual(createSetCelebration(replay, fighters, i === 4).advance(0.28).particles, burst.particles);
+    palette.add(burst.juice);
+    for (const particle of burst.particles) {
+      const p = setParticlePosition(new Vector3(), burst.origin, particle, particle.life);
+      assert.ok(p.y >= particle.size && Math.abs(p.x) < RING && Math.abs(p.z) < RING);
+    }
+    for (const aspect of [16 / 9, 667 / 360, 1.15]) {
+      const camera = new PerspectiveCamera(52, aspect);
+      frameSetCamera(camera, replay, burst);
+      assert.ok(positions.every(position => {
+        const p = position.clone().add(new Vector3(0, 0.45, 0)).project(camera);
+        return Math.abs(p.x) < 1 && Math.abs(p.y) < 1;
+      }));
+    }
+    assert.equal(scene.advance(0.04).pop, false);
+    const done = scene.advance(1);
+    assert.ok(done.complete && !done.pop);
+    assert.equal(done.elapsed, SET_CELEBRATION_DURATION);
+  }
+  assert.equal(palette.size, 5);
 });
 
 test('all five victory dances use the final KO position and hold a distinct finish on either side', () => {

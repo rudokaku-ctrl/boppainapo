@@ -6,6 +6,7 @@ import { newMatch, preparePhysics, STEP } from '../src/physics.js';
 import { createSeries } from '../src/series.js';
 import { createKnockoutReplay } from '../src/knockout.js';
 import { createVictory } from '../src/victory.js';
+import { SET_CELEBRATION_DURATION } from '../src/set-celebration.js';
 import { cleanInput, encodeReplay, findCharacter, idleInput, LAN_PORT, LAN_PUBLIC_ORIGIN, LAN_VERSION, snapshot, traceLanInput, validRoomCode } from '../src/lan-state.js';
 import { lanInterfaces, startDiscovery } from './lan-discovery.mjs';
 
@@ -172,8 +173,13 @@ export async function startLanServer({ port = LAN_PORT, host = '0.0.0.0', makeMa
         room.bank = 0;
         room.peers.forEach((peer, i) => { peer.input = idleInput(match.fighters[i].yaw); });
       }
-      if (room.phase === 'ko') {
-        if (now >= room.titleAt && room.series.finishSet(match.winner)) event(room, 'score', { scores: scores(room), winner: match.winner });
+      if (room.phase === 'ko' && now >= room.until && room.series.finishSet(match.winner)) {
+        const startAt = room.until;
+        room.phase = 'set-result';
+        room.until = startAt + SET_CELEBRATION_DURATION * 1000;
+        event(room, 'score', { startAt, scores: scores(room), winner: match.winner, final: room.series.winner !== null });
+      }
+      if (room.phase === 'set-result') {
         if (now >= room.until) {
           if (room.series.winner === null) {
             room.series.nextSet();
@@ -225,7 +231,6 @@ export async function startLanServer({ port = LAN_PORT, host = '0.0.0.0', makeMa
           const state = snapshot(match);
           room.replay = createKnockoutReplay(match);
           const startAt = now + lead;
-          room.titleAt = startAt + room.replay.titleAt * 1000;
           room.until = startAt + room.replay.duration * 1000;
           event(room, 'ko', { startAt, state, replay: encodeReplay(room.replay) });
         }

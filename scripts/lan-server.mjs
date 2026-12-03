@@ -9,14 +9,14 @@ import { newMatch, preparePhysics, STEP } from '../src/physics.js';
 import { createSeries } from '../src/series.js';
 import { createKnockoutReplay } from '../src/knockout.js';
 import { createVictory } from '../src/victory.js';
-import { cleanInput, encodeReplay, findCharacter, idleInput, LAN_PORT, LAN_VERSION, snapshot } from '../src/lan-state.js';
+import { cleanInput, encodeReplay, findCharacter, idleInput, LAN_PORT, LAN_VERSION, snapshot, traceLanInput } from '../src/lan-state.js';
 
 const dist = fileURLToPath(new URL('../dist/', import.meta.url));
 const mime = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript',
   '.css': 'text/css', '.wasm': 'application/wasm', '.txt': 'text/plain; charset=utf-8' };
 const lead = 180;
 
-export async function startLanServer({ port = LAN_PORT, host = '0.0.0.0', makeMatch = newMatch } = {}) {
+export async function startLanServer({ port = LAN_PORT, host = '0.0.0.0', makeMatch = newMatch, debug = false } = {}) {
   await preparePhysics();
   const ips = [...new Set(Object.values(networkInterfaces()).flat().filter(entry => entry.family === 'IPv4' && !entry.internal)
     .map(entry => entry.address))];
@@ -29,7 +29,7 @@ export async function startLanServer({ port = LAN_PORT, host = '0.0.0.0', makeMa
       const path = decodeURIComponent(new URL(request.url, 'http://localhost').pathname);
       if (path === '/lan-info') {
         response.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-        response.end(JSON.stringify({ version: LAN_VERSION, port: server.address().port, ips }));
+        response.end(JSON.stringify({ version: LAN_VERSION, port: server.address().port, ips, ...(debug && { debug }) }));
         return;
       }
       if (path !== '/' && path !== '/index.html' && !/^\/assets\/[a-f0-9]{12}\/(game|vendor)\/[\w.-]+$/.test(path)) {
@@ -64,7 +64,7 @@ export async function startLanServer({ port = LAN_PORT, host = '0.0.0.0', makeMa
     room.lastSnapshot = -Infinity;
     room.effects = [];
     room.pausedBy = null;
-    room.peers.forEach((peer, i) => { peer.input = idleInput(i * Math.PI); peer.inputAt = 0; });
+    room.peers.forEach((peer, i) => { peer.input = idleInput(i * Math.PI); peer.inputAt = 0; peer.appliedInput = null; });
     event(room, 'start', { startAt, characters: room.peers.map(peer => peer.character.id),
       scores: scores(room), set: room.series.setNumber, state: snapshot(room.match) });
   }
@@ -165,9 +165,11 @@ export async function startLanServer({ port = LAN_PORT, host = '0.0.0.0', makeMa
         room.pausedBy = null;
         room.bank = 0;
         event(room, 'resume');
-      } else if (message.type === 'input' && room.pausedBy === null && Number.isSafeInteger(message.sequence) && message.sequence > peer.sequence) {
+      } else if (message.type === 'input' && room.pausedBy === null && now >= room.startAt
+        && Number.isSafeInteger(message.sequence) && message.sequence > peer.sequence) {
         const input = cleanInput(message);
         if (!input) return;
+        if (debug && traceLanInput(message.sequence, input)) console.debug('[LAN] input received', { seat: peer.seat, sequence: message.sequence, ...input });
         input.special ||= peer.input.special;
         peer.sequence = message.sequence;
         peer.input = input;
@@ -215,7 +217,14 @@ export async function startLanServer({ port = LAN_PORT, host = '0.0.0.0', makeMa
       room.bank += elapsed;
       while (room.bank >= STEP && room.phase === 'play') {
         room.bank -= STEP;
-        const controls = room.peers.map((peer, i) => now - (peer.inputAt ?? 0) < 450 ? { ...peer.input } : idleInput(match.fighters[i].yaw));
+        const controls = room.peers.map((peer, i) => {
+          if (now - peer.inputAt >= 450) return idleInput(match.fighters[i].yaw);
+          if (debug && peer.appliedInput !== peer.sequence && traceLanInput(peer.sequence, peer.input)) {
+            peer.appliedInput = peer.sequence;
+            console.debug('[LAN] input applied', { seat: i, sequence: peer.sequence, ...peer.input });
+          }
+          return { ...peer.input };
+        });
         room.peers.forEach(peer => { peer.input.special = false; });
         for (const report of match.step(controls[0], false, controls[1])) {
           if (report.type === 'reorient') {
@@ -244,7 +253,8 @@ export async function startLanServer({ port = LAN_PORT, host = '0.0.0.0', makeMa
       }
       if (room.phase === 'play' && now - room.lastSnapshot >= 32) {
         room.lastSnapshot = now;
-        broadcast(room, { type: 'state', state: snapshot(match), effects: room.effects });
+        broadcast(room, { type: 'state', state: snapshot(match), effects: room.effects,
+          ...(debug && { appliedInputs: room.peers.map(peer => peer.appliedInput) }) });
         room.effects = [];
       }
     }
@@ -272,7 +282,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const port = Number(process.env.BOP_LAN_PORT ?? LAN_PORT);
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('BOP_LAN_PORT: 1–65535');
   try {
-    const server = await startLanServer({ port });
+    const server = await startLanServer({ port, debug: process.env.BOP_LAN_DEBUG === '1' });
     console.log(`Host: http://127.0.0.1:${server.port}/`);
     for (const ip of server.ips) console.log(`LAN:  http://${ip}:${server.port}/`);
   } catch (error) {

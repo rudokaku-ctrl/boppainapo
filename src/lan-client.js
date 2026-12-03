@@ -1,4 +1,4 @@
-import { LAN_PORT, LAN_VERSION } from './lan-state.js';
+import { LAN_PORT, LAN_VERSION, traceLanInput } from './lan-state.js';
 
 export function joinAddress(value, room) {
   const text = value.trim();
@@ -18,7 +18,7 @@ export function joinAddress(value, room) {
   return { origin: url.origin, id };
 }
 
-export function connectLan(origin, id, receive, onClose) {
+export function connectLan(origin, id, receive, onClose, debug = false) {
   const socket = new WebSocket(origin.replace(/^http:/, 'ws:') + '/lan');
   let sequence = 0;
   let eventId = 0;
@@ -58,7 +58,12 @@ export function connectLan(origin, id, receive, onClose) {
     if (!closing) onClose(connected);
   });
   return {
-    send, input(input) { send('input', { ...input, sequence: sequence++ }); },
+    send,
+    input({ yaw, pitch, held, special = false }) {
+      const input = { yaw, pitch, held, special, sequence: sequence++ };
+      send('input', input);
+      if (debug && traceLanInput(input.sequence, input)) console.debug('[LAN] input sent', input);
+    },
     now: () => Date.now() + offset,
     close() { closing = true; send('leave'); socket.close(); },
   };

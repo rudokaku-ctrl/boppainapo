@@ -253,6 +253,7 @@ function show(next) {
   if (next === 'play') {
     primary.blur();
     practiceStart.blur();
+    if (network && !touchMode) canvas.focus({ preventScroll: true });
     renderTechniques();
     return;
   }

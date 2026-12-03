@@ -9,9 +9,12 @@ export const LAN_PORT = 4173;
 export const findCharacter = id => CHARACTERS.find(character => character.id === id);
 export const idleInput = (yaw = 0) => ({ yaw, pitch: 0, held: [false, false], special: false });
 export const cleanInput = input => Number.isFinite(input.yaw) && Number.isFinite(input.pitch)
-  && typeof input.held?.[0] === 'boolean' && typeof input.held?.[1] === 'boolean' && typeof input.special === 'boolean'
+  && Array.isArray(input.held) && typeof input.held[0] === 'boolean' && typeof input.held[1] === 'boolean'
+  && (input.special === undefined || typeof input.special === 'boolean')
   ? { yaw: Math.atan2(Math.sin(input.yaw), Math.cos(input.yaw)), pitch: clampViewPitch(input.pitch),
-      held: input.held.slice(0, 2), special: input.special } : null;
+      held: input.held.slice(0, 2), special: input.special === true } : null;
+
+export const traceLanInput = (sequence, input) => sequence % 15 === 0 || input.special;
 
 const vector = value => new Vector3(value.x, value.y, value.z);
 const quaternion = value => Array.isArray(value) ? new Quaternion().fromArray(value) : new Quaternion(value.x, value.y, value.z, value.w);

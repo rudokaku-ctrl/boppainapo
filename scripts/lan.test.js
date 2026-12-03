@@ -4,6 +4,7 @@ import { WebSocket } from 'ws';
 import { Vector3 } from 'three';
 import { startLanServer } from './lan-server.mjs';
 import { newMatch, armTip, shoulderPosition } from '../src/physics.js';
+import { readControls } from '../src/input.js';
 import { joinAddress } from '../src/lan-client.js';
 import { createReplica, decodeReplay, findCharacter, idleInput, LAN_VERSION } from '../src/lan-state.js';
 import { createVictory } from '../src/victory.js';
@@ -97,11 +98,15 @@ test('two WebSocket peers share authoritative input, damage, intro, KO, three se
     assert.deepEqual(start.characters, ['yellow-piner', 'yellow-piner']);
 
     await host.get('state', e => e.state.time > 0.09);
-    guest.send('input', { ...idleInput(2.8), held: [true, false], sequence: 1, hp: 0 });
-    const moved = await host.get('state', e => e.state.fighters[1].arms[0].extension > 0.2);
+    host.send('input', { ...readControls(new Set(['KeyD']), [false, false], 0.24, -0.48), sequence: 1, fighterId: 1 });
+    guest.send('input', { ...readControls(new Set(), [true, false], 2.8, -0.32), sequence: 1, fighterId: 0, hp: 0 });
+    const moved = await host.get('state', e => e.state.fighters[0].arms[1].extension > 0.2 && e.state.fighters[1].arms[0].extension > 0.2);
     assert.deepEqual(await guest.get('state', e => e.state.time === moved.state.time), moved);
+    assert.ok(Math.abs(moved.state.fighters[0].yaw - 0.24) < 1e-9);
     assert.equal(moved.state.fighters[1].hp, 100);
     assert.equal(moved.state.fighters[1].yaw, 2.8);
+    assert.deepEqual(moved.state.fighters.map(fighter => fighter.pitch), [-0.48, -0.32]);
+    assert.ok(moved.state.fighters[0].arms[0].extension < 0.1 && moved.state.fighters[1].arms[1].extension < 0.1);
     guest.send('pause');
     await host.get('pause');
     const frozen = match.time;
@@ -110,7 +115,7 @@ test('two WebSocket peers share authoritative input, damage, intro, KO, three se
     guest.send('resume');
     await host.get('resume');
 
-    let sequence = 2;
+    let sequence = 2, hostSequence = 2;
     async function setup(speed, options = {}) {
       guest.send('pause');
       const pause = await host.get('pause', e => e.eventId > (setup.last ?? 0));
@@ -153,7 +158,15 @@ test('two WebSocket peers share authoritative input, damage, intro, KO, three se
       if (set < 3) {
         const reset = await host.get('start', e => e.set === set + 1);
         assert.deepEqual(reset.state.fighters.map(fighter => [fighter.hp, fighter.charge]), [[100, 0], [100, 0]]);
-        await host.get('state', e => e.state.time > 0.03 && e.state.fighters[0].hp === 100 && e.state.fighters[1].hp === 100);
+        const fresh = e => e.state.time > 0.03 && e.state.fighters[0].hp === 100 && e.state.fighters[1].hp === 100;
+        const { eventId: resetId } = reset;
+        const stateAfterReset = (peer, predicate) => peer.get('state', e => predicate(e) && peer.events.indexOf(e)
+          > peer.events.findIndex(message => message.eventId === resetId));
+        await stateAfterReset(host, fresh);
+        host.send('input', { ...readControls(new Set(['KeyA']), [false, false], 0.1, 0), sequence: hostSequence++ });
+        guest.send('input', { ...readControls(new Set(['KeyD']), [false, false], 3, 0), sequence: sequence++ });
+        const firstMoves = await stateAfterReset(host, e => e.state.fighters[0].arms[0].extension > 0.2 && e.state.fighters[1].arms[1].extension > 0.2);
+        assert.deepEqual(await stateAfterReset(guest, e => e.state.time === firstMoves.state.time), firstMoves);
         await new Promise(resolve => setTimeout(resolve, 240));
       }
     }

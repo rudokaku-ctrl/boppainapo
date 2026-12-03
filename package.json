@@ -1,7 +1,8 @@
 {
   "dependencies": {
     "@dimforge/rapier3d-compat": "0.21.0",
-    "three": "0.187.0"
+    "three": "0.187.0",
+    "ws": "8.23.1"
   },
   "devDependencies": {
     "vite": "7.3.8"
@@ -12,6 +13,7 @@
     "dev": "vite",
     "build": "node scripts/build.mjs",
     "preview": "vite preview",
-    "test": "node --test"
+    "test": "node --test",
+    "lan-server": "npm run build && node scripts/lan-server.mjs"
   }
 }

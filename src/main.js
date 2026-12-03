@@ -8,6 +8,8 @@ import { CHARACTERS, DEFAULT_CHARACTER } from './characters.js';
 import { createSeries } from './series.js';
 import { createKnockoutReplay } from './knockout.js';
 import { createVictory } from './victory.js';
+import { createLanSession } from './lan-session.js';
+import { findCharacter } from './lan-state.js';
 
 const select = id => document.getElementById(id);
 const game = select('game');
@@ -55,6 +57,12 @@ const look = { yaw: 0, pitch: 0 };
 let match, view, audio, screen = 'title', starting = false, leaving = false, fallback = false;
 let timeBank = 0, previousFrame = 0, shake = 0, flash = 0, callUntil = 0, roundIntro = 0;
 let series = createSeries(), knockoutReplay = null, victory = null;
+let network = false, localSeat = 0, lobby, pauseOwner, cutAt = 0, cutElapsed = 0, finalKo;
+const own = () => match.fighters[localSeat];
+const opponentIndex = () => 1 - localSeat;
+const rivalLabel = () => network ? match.fighters[opponentIndex()].character.name : 'CPU';
+const localScores = () => [series.scores[localSeat], series.scores[opponentIndex()]];
+const lanRosterStatus = select('lan-roster-status');
 let selectedCharacter = null;
 let selectingPractice = false;
 let previewAge = 0;
@@ -107,7 +115,7 @@ function setTouchMode(value) {
 
 function canPlay() {
   return screen === 'play' && !rotationBlocked && match.winner === null && !match.specialIntro
-    && canControlFighter(match.fighters[0]);
+    && (!network || lan.started()) && canControlFighter(own());
 }
 
 function syncOrientation() {
@@ -117,6 +125,7 @@ function syncOrientation() {
     clearInput();
     timeBank = 0;
     touch.setLocked(!canPlay());
+    if (network && blocked && screen === 'play') lan.send('pause');
   }
   rotatePrompt.hidden = !blocked;
   game.toggleAttribute('data-portrait-blocked', blocked);
@@ -140,7 +149,7 @@ async function changeDisplay() {
 
 function handleFullscreenChange() {
   const full = display.active();
-  if (wasFullscreen && !full && !touchMode && screen === 'play' && !starting) show('pause');
+  if (wasFullscreen && !full && !touchMode && screen === 'play' && !starting && !network) show('pause');
   if (full && touchMode && !document.fullscreenElement) void display.lockLandscape();
   wasFullscreen = full;
   syncDisplayLabel();
@@ -197,8 +206,12 @@ function clearInput() {
 }
 
 function newRound(practice = false, character = DEFAULT_CHARACTER, keepSeries = false) {
-  match?.free();
+  match?.free?.();
   match = newMatch(Math.random, { practice, character });
+  resetRoundView(practice, character, keepSeries);
+}
+
+function resetRoundView(practice, character, keepSeries) {
   if (!keepSeries) series = createSeries();
   knockoutReplay = null;
   victory = null;
@@ -208,8 +221,11 @@ function newRound(practice = false, character = DEFAULT_CHARACTER, keepSeries = 
   updateSetScore();
   hideSpecialIntro();
   select('player-name').textContent = character.name;
+  select('rival-name').textContent = network ? rivalLabel() : 'CPU';
+  techniqueViews[1].meter.setAttribute('aria-label', network ? '相手のスペシャル技ゲージ' : 'CPUのスペシャル技ゲージ');
   view.reset();
-  look.yaw = look.pitch = 0;
+  look.yaw = localSeat * Math.PI;
+  look.pitch = 0;
   shake = flash = timeBank = callUntil = 0;
   flashElement.style.opacity = '0';
   callout.textContent = '';
@@ -219,10 +235,12 @@ function newRound(practice = false, character = DEFAULT_CHARACTER, keepSeries = 
 
 function show(next) {
   screen = next;
-  overlay.hidden = ['play', 'select', 'replay', 'victory'].includes(next);
+  overlay.hidden = ['play', 'select', 'replay', 'victory', 'lan'].includes(next);
   overlay.dataset.screen = next;
   selection.hidden = next !== 'select';
   game.toggleAttribute('data-selecting', next === 'select');
+  game.toggleAttribute('data-lan-select', network && next === 'select');
+  lanRosterStatus.hidden = !network || next !== 'select';
   if (next !== 'victory' && next !== 'result') victoryTitle.hidden = true;
   practiceStart.hidden = next !== 'title';
   controls.reticle.hidden = next !== 'play';
@@ -230,7 +248,7 @@ function show(next) {
   touch.setLocked(!canPlay());
   syncDisplayLabel();
   displayMode.hidden = next === 'result';
-  restart.hidden = next !== 'pause';
+  restart.hidden = next !== 'pause' || network;
   chooseAgain.hidden = next !== 'result';
   if (next === 'play') {
     primary.blur();
@@ -242,7 +260,7 @@ function show(next) {
   if (next !== 'replay' && document.pointerLockElement === canvas) document.exitPointerLock();
   callout.textContent = '';
   status.textContent = '';
-  if (next === 'select' || next === 'replay' || next === 'victory') return;
+  if (next === 'select' || next === 'replay' || next === 'victory' || next === 'lan') return;
   secondary.hidden = next === 'title';
   secondary.textContent = next === 'result' ? 'タイトルへ' : '終了';
   select('controls').hidden = select('touch-guide').hidden = next === 'result';
@@ -254,19 +272,22 @@ function show(next) {
       return span;
     }));
     subtitle.textContent = '伸ばして、振って、パインを飛ばせ。';
-    primary.textContent = 'ゲームスタート';
+    primary.textContent = '1人用';
   } else if (next === 'pause') {
     headline.textContent = 'ポーズ';
-    subtitle.textContent = 'リングに戻る準備はいい？';
+    subtitle.textContent = pauseOwner === 'peer' ? '相手がポーズ中です。' : 'リングに戻る準備はいい？';
     primary.textContent = match.practice ? 'テストプレイに戻る' : '対戦に戻る';
+    primary.disabled = pauseOwner === 'peer';
   } else {
     primary.textContent = '再戦';
+    primary.disabled = false;
   }
 }
 
 function syncStartButtons() {
-  primary.disabled = practiceStart.disabled = restart.disabled = starting || leaving;
-  selectStart.disabled = !selectedCharacter || starting || leaving;
+  practiceStart.disabled = restart.disabled = starting || leaving;
+  primary.disabled = starting || leaving || (screen === 'pause' && pauseOwner === 'peer');
+  selectStart.disabled = !selectedCharacter || starting || leaving || Boolean(network && lobby?.seats[localSeat]?.ready);
 }
 
 function openSelection(practice) {
@@ -275,8 +296,8 @@ function openSelection(practice) {
   selectingPractice = practice;
   previewAge = 0;
   showCharacterDetails(DEFAULT_CHARACTER);
-  select('select-mode').textContent = practice ? 'テストプレイ' : '対戦';
-  selectStart.textContent = practice ? 'テストプレイ開始' : '対戦開始';
+  select('select-mode').textContent = network ? 'ローカル対戦' : practice ? 'テストプレイ' : '1人用';
+  selectStart.textContent = network ? '準備完了' : practice ? 'テストプレイ開始' : '対戦開始';
   for (const slot of roster.children) slot.setAttribute('aria-pressed', 'false');
   show('select');
   syncStartButtons();
@@ -304,11 +325,12 @@ function populateRoster() {
     name.textContent = character.name;
     slot.append(image, name);
     slot.addEventListener('click', () => {
-      if (starting) return;
+      if (starting || (network && lobby?.seats[localSeat]?.ready)) return;
       selectedCharacter = character;
       showCharacterDetails(character);
       previewAge = 0;
       for (const other of roster.children) other.setAttribute('aria-pressed', String(other === slot));
+      if (network) lan.send('select', { character: character.id });
       syncStartButtons();
     });
     return slot;
@@ -382,20 +404,39 @@ landscape.addEventListener('change', () => {
 document.addEventListener('fullscreenchange', handleFullscreenChange);
 document.addEventListener('webkitfullscreenchange', handleFullscreenChange);
 displayMode.addEventListener('click', changeDisplay);
-touchPause.addEventListener('click', () => { if (screen === 'play') show('pause'); });
+touchPause.addEventListener('click', () => { if (screen === 'play') requestPause(); });
+select('lan-open').addEventListener('click', () => { show('lan'); lan.show(); });
+select('lan-back').addEventListener('click', quitMatch);
 primary.addEventListener('click', () => {
   if (screen === 'title') openSelection(false);
+  else if (network && screen === 'result') lan.send('rematch');
+  else if (network && screen === 'pause') {
+    if (!touchMode) void lockPointer().catch(() => { fallback = true; });
+    lan.send('resume');
+  }
   else void startFromClick();
 });
-chooseAgain.addEventListener('click', () => openSelection(false));
+chooseAgain.addEventListener('click', () => { if (network) lan.send('roster'); else openSelection(false); });
 practiceStart.addEventListener('click', () => openSelection(true));
 select('select-back').addEventListener('click', () => {
   if (starting) return;
+  if (network) { void quitMatch(); return; }
   show('title');
   (selectingPractice ? practiceStart : primary).focus({ preventScroll: true });
 });
 selectStart.addEventListener('click', () => {
   if (!selectedCharacter || starting || screen !== 'select') return;
+  if (network) {
+    if (lobby.seats[localSeat]?.ready) return;
+    try {
+      const AudioContextClass = window.AudioContext ?? window.webkitAudioContext;
+      if (AudioContextClass) { audio ??= new AudioContextClass(); audio.resume().catch(() => {}); }
+    } catch { /* Audio is optional. */ }
+    if (!touchMode) void lockPointer().catch(() => { fallback = true; });
+    if (display.preferred && !display.active()) void display.enter(touchMode);
+    lan.send('ready', { character: selectedCharacter.id });
+    return;
+  }
   if (!reducedMotion.matches) {
     game.classList.add('selection-confirmed');
     game.addEventListener('animationend', () => game.classList.remove('selection-confirmed'), { once: true });
@@ -407,6 +448,10 @@ restart.addEventListener('click', () => { void startFromClick({ reset: true }); 
 async function quitMatch() {
   leaving = true;
   syncStartButtons();
+  lan.stop();
+  network = false;
+  localSeat = 0;
+  lobby = pauseOwner = finalKo = null;
   newRound();
   for (let n = 0; n < 48; n++) match.step(readControls(keys, buttons, look.yaw, look.pitch), false);
   show('title');
@@ -420,13 +465,16 @@ select('rotate-exit').addEventListener('click', quitMatch);
 touchSpecial.addEventListener('click', useSpecialControl);
 document.addEventListener('pointerlockchange', () => {
   if (document.pointerLockElement === canvas) fallback = false;
-  else if (screen === 'play' && !touchMode && !fallback && !starting) show('pause');
+  else if (screen === 'play' && !touchMode && !fallback && !starting) {
+    if (network) fallback = true;
+    else show('pause');
+  }
 });
 window.addEventListener('blur', () => {
-  if (screen === 'play' && !rotationBlocked && !starting) show('pause');
+  if (screen === 'play' && !rotationBlocked && !starting) { clearInput(); if (!network) show('pause'); }
 });
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden && screen === 'play' && !rotationBlocked && !starting) show('pause');
+  if (document.hidden && screen === 'play' && !rotationBlocked && !starting) { clearInput(); if (!network) show('pause'); }
 });
 document.addEventListener('keydown', event => {
   if (event.code === 'Escape' && screen === 'select') {
@@ -435,7 +483,7 @@ document.addEventListener('keydown', event => {
   }
   if (event.code === 'Escape' && screen === 'play' && !rotationBlocked) {
     event.preventDefault();
-    show('pause');
+    requestPause();
   }
   if (screen !== 'play' || !GAME_KEYS.has(event.code) || event.ctrlKey || event.metaKey) return;
   event.preventDefault();
@@ -460,7 +508,7 @@ window.addEventListener('mouseup', event => {
   if (index >= 0) buttons[index] = false;
 });
 document.addEventListener('mousemove', event => {
-  if (touchMode || !canPlay() || !canAimFighter(match.fighters[0]) || (!fallback && document.pointerLockElement !== canvas)) return;
+  if (touchMode || !canPlay() || !canAimFighter(own()) || (!fallback && document.pointerLockElement !== canvas)) return;
   if (fallback && event.target !== canvas) return;
   turn(Math.max(-260, Math.min(260, event.movementX)), event.movementY, 0.0032, 0.0028);
 });
@@ -468,6 +516,7 @@ canvas.addEventListener('contextmenu', event => event.preventDefault());
 
 function useSpecialControl() {
   if (!canPlay()) return;
+  if (network) { lan.input({ ...readMatchInput(), special: true }, true); return; }
   if (match.fillPracticeGauge()) {
     renderTechniques();
     return;
@@ -487,10 +536,10 @@ function syncSpecialIntro() {
 }
 
 function renderTechniques() {
-  const { charge, selected } = match.techniques;
-  const active = match.fighters[0].special;
+  const { charge, selected } = match.gauges[localSeat];
+  const active = own().special;
   for (const [i, gauge] of match.gauges.entries()) {
-    const technique = techniqueViews[i];
+    const technique = techniqueViews[i === localSeat ? 0 : 1];
     const count = `${gauge.charge} / ${GAUGE_MAX}`;
     if (technique.count.textContent !== count) {
       technique.count.textContent = count;
@@ -499,18 +548,18 @@ function renderTechniques() {
     }
     technique.hud.toggleAttribute('data-ready', Boolean(gauge.selected));
   }
-  const cpuGauge = match.gauges[1];
-  const cpuMove = match.fighters[1]?.special;
+  const cpuGauge = match.gauges[opponentIndex()];
+  const cpuMove = match.fighters[opponentIndex()]?.special;
   const cpuStatus = screen === 'result' ? '' : cpuMove?.name ?? (cpuGauge?.selected ? `${cpuGauge.selected.name}　準備完了` : '');
   const enemyStatus = techniqueViews[1].status;
   if (enemyStatus.textContent !== cpuStatus) enemyStatus.textContent = cpuStatus;
 
   const playable = canPlay();
-  const ready = playable && match.canActivateSpecial;
+  const ready = playable && (network ? Boolean(selected && !active && own().phase === 'ready' && (!selected.grounded || own().grounded)) : match.canActivateSpecial);
   const chargeable = playable && match.practice && charge < GAUGE_MAX;
   touchSpecial.disabled = !ready && !chargeable;
   touchSpecial.toggleAttribute('data-charge', chargeable);
-  const icon = match.fighters[0].character.special.icon;
+  const icon = own().character.special.icon;
   if (specialIcon.textContent !== icon) specialIcon.textContent = icon;
   const buttonText = chargeable ? 'チャージ' : 'スペシャル';
   if (specialButtonText.textContent !== buttonText) specialButtonText.textContent = buttonText;
@@ -524,7 +573,7 @@ function renderTechniques() {
   else if (active) message = `${active.name}　${specialPhaseText[active.phase]}`;
   else if (selected) {
     const prompt = ready ? (touchMode ? '発動可能' : 'Spaceで発動')
-      : match.fighters[0].phase === 'ready' ? '着地後に発動' : '復帰後に発動';
+      : own().phase === 'ready' ? '着地後に発動' : '復帰後に発動';
     message = `${selected.name}　${prompt}`;
   } else if (chargeable) message = touchMode ? '中央ボタンでゲージを充填' : 'Spaceでゲージを充填';
   const playerStatus = techniqueViews[0].status;
@@ -532,30 +581,44 @@ function renderTechniques() {
 }
 
 function updateSetScore() {
-  setScore.textContent = series.scores.join(' – ');
-  setScore.setAttribute('aria-label', `獲得セット数 自分 ${series.scores[0]}、CPU ${series.scores[1]}`);
+  const [left, right] = localScores();
+  setScore.textContent = `${left} – ${right}`;
+  setScore.setAttribute('aria-label', `獲得セット数 自分 ${left}、${network ? '相手' : 'CPU'} ${right}`);
   setNumber.textContent = `セット ${series.setNumber}`;
 }
 
 function updateHud() {
   for (const fighter of match.fighters) {
-    controls.bars[fighter.id].style.width = fighter.hp + '%';
-    controls.hp[fighter.id].textContent = Math.ceil(fighter.hp);
+    const index = fighter.id === localSeat ? 0 : 1;
+    controls.bars[index].style.width = fighter.hp + '%';
+    controls.hp[index].textContent = Math.ceil(fighter.hp);
   }
-  match.fighters[0].arms.forEach((arm, i) => {
+  own().arms.forEach((arm, i) => {
     controls.reach[i].style.width = arm.extension * 100 + '%';
     controls.reach[i].closest('.grip').toggleAttribute('data-planted', arm.planted);
   });
 }
 
 function updateMatch() {
+  handleReports(match.step(readMatchInput()));
+  if (match.knockout) { beginReplay(createKnockoutReplay(match)); return; }
+  if (match.specialIntro) syncSpecialIntro();
+  touch.setLocked(!canPlay());
+}
+
+function readMatchInput() {
   const input = readControls(keys, buttons, look.yaw, look.pitch);
   if (touchMode) {
     const touched = touch.held();
     input.held = input.held.map((held, index) => held || touched[index]);
   }
-  for (const report of match.step(input)) {
+  return input;
+}
+
+function handleReports(reports) {
+  for (const report of reports) {
     if (report.type === 'reorient') {
+      if (report.fighterId !== localSeat) continue;
       look.yaw = report.yaw;
       look.pitch = 0;
       touch.consumeLook();
@@ -575,57 +638,131 @@ function updateMatch() {
     }
     if (report.type !== 'hit' && report.type !== 'guard') continue;
     sound(report.type, report.strength);
-    if (report.defender === 0 && report.type === 'hit' && !report.largeKnockback) shake = 0;
+    if (report.defender === localSeat && report.type === 'hit' && !report.largeKnockback) shake = 0;
     else if (report.type === 'guard' || report.largeKnockback) {
-      shake = Math.max(shake, report.strength * (report.defender === 0 ? 1 : 0.48));
+      shake = Math.max(shake, report.strength * (report.defender === localSeat ? 1 : 0.48));
     }
-    if (report.type === 'hit' && report.defender === 0) flash = Math.max(flash, 0.37 + report.strength * 0.42);
+    if (report.type === 'hit' && report.defender === localSeat) flash = Math.max(flash, 0.37 + report.strength * 0.42);
     if (report.type === 'hit' && report.blocked) continue;
     const guard = report.type === 'guard';
     callout.classList.toggle('small', guard);
     callout.textContent = report.piercesGuard ? 'ガード貫通!' : guard ? 'GUARD' : report.launched ? 'BOP!' : 'HIT!';
     callUntil = match.time + 0.27;
   }
-  if (match.knockout) {
-    knockoutReplay = createKnockoutReplay(match);
-    shake = flash = 0;
-    flashElement.style.opacity = '0';
-    if (document.pointerLockElement !== canvas && !touchMode) fallback = true;
-    show('replay');
-    return;
-  }
-  if (match.specialIntro) syncSpecialIntro();
-  touch.setLocked(!canPlay());
+}
+
+function beginReplay(replay, startAt = 0) {
+  knockoutReplay = replay;
+  cutAt = startAt;
+  cutElapsed = 0;
+  shake = flash = 0;
+  flashElement.style.opacity = '0';
+  if (document.pointerLockElement !== canvas && !touchMode) fallback = true;
+  show('replay');
+}
+
+function cinematicDelta(dt, startAt = cutAt) {
+  if (!network) return rotationBlocked ? 0 : dt;
+  const elapsed = Math.max(cutElapsed, (lan.now() - startAt) / 1000);
+  const delta = elapsed - cutElapsed;
+  cutElapsed = elapsed;
+  return delta;
+}
+
+function presentVictory(winner, scores, frame, startAt = 0) {
+  cutAt = startAt;
+  cutElapsed = 0;
+  victory = createVictory({ winner, scores, fighters: match.fighters, hit: frame.hit, poses: frame.poses,
+    facing: frame.alternate, reducedMotion: reducedMotion.matches, perspective: localSeat, timed: network });
+  victoryTitle.style.setProperty('--victory-color', match.fighters[winner].character.accent);
+  select('victory-heading').textContent = victory.result;
+  const name = winner === localSeat ? own().character.name : rivalLabel();
+  victoryScore.textContent = `${localScores().join(' – ')}　${name}の勝利`;
+  view.clearEffects();
+  show('victory');
+}
+
+const lan = createLanSession({
+  onLobby(message, seat) {
+    network = true;
+    localSeat = seat;
+    lobby = message;
+    if (screen === 'result') {
+      if (message.rematch[seat]) primary.textContent = '相手を待っています…';
+      return;
+    }
+    if (screen !== 'select') openSelection(false);
+    const rival = message.seats[1 - seat];
+    lanRosterStatus.textContent = `接続しました · 部屋 ${message.id} · 相手 ${findCharacter(rival.character)?.name ?? '選択中'}${rival.ready ? '（準備完了）' : ''}`;
+    if (message.seats[seat].ready) selectStart.textContent = '相手の準備を待っています…';
+    syncStartButtons();
+  },
+  onStart(replica, message, seat) {
+    match?.free?.();
+    network = true;
+    localSeat = seat;
+    match = replica;
+    pauseOwner = null;
+    finalKo = null;
+    series = { scores: message.scores, setNumber: message.set };
+    resetRoundView(false, own().character, true);
+    if (document.pointerLockElement !== canvas) fallback = true;
+    show('play');
+    updateHud();
+  },
+  onCombat(report) { if (screen === 'play') handleReports([report]); },
+  onIntro() { cutElapsed = 0; syncSpecialIntro(); },
+  onKo(replay, startAt) { finalKo = replay; beginReplay(replay, startAt); },
+  onScore({ scores }) { series.scores = scores; },
+  onVictory({ winner, scores, startAt }) {
+    series.scores = scores;
+    knockoutReplay = null;
+    koPresentation.hidden = true;
+    presentVictory(winner, scores, finalKo.advance(finalKo.duration), startAt);
+  },
+  onPause(owner) {
+    pauseOwner = owner;
+    if (!owner && document.pointerLockElement !== canvas) fallback = true;
+    show(owner ? 'pause' : 'play');
+  },
+  onRoster() { openSelection(false); },
+  onDisconnect() {
+    network = false;
+    localSeat = 0;
+    lobby = pauseOwner = finalKo = null;
+    newRound();
+    show('lan');
+  },
+});
+
+function requestPause() {
+  if (network) lan.send('pause');
+  else show('pause');
 }
 
 function renderKnockout(dt) {
-  const frame = knockoutReplay.advance(rotationBlocked ? 0 : dt);
-  view.render(match, 'replay', look, frame.effectDt, 0, frame);
+  const frame = knockoutReplay.advance(cinematicDelta(dt));
+  view.render(match, 'replay', look, frame.effectDt, 0, frame, null, localSeat);
   koPresentation.hidden = rotationBlocked;
   if (frame.rebegun) {
     replayAngle.textContent = frame.shot === 0 ? 'リプレイ 1 / 2　全体' : 'リプレイ 2 / 2　クローズアップ';
     sound('hit', frame.hit.strength * 0.66);
   }
   replayAngle.hidden = frame.title;
-  if (frame.title && series.finishSet(match.winner)) {
+  if (frame.title && (network || series.finishSet(match.winner))) {
     updateSetScore();
-    const name = match.winner === 0 ? match.fighters[0].character.name : 'CPU';
-    setResult.textContent = `セット ${series.setNumber}　${name}の勝利　${series.scores.join(' – ')}`;
+    const name = match.winner === localSeat ? own().character.name : rivalLabel();
+    setResult.textContent = `セット ${series.setNumber}　${name}の勝利　${localScores().join(' – ')}`;
     updateHud();
     renderTechniques();
   }
   koResult.hidden = !frame.title;
+  if (network) return;
   if (!frame.complete) return;
   knockoutReplay = null;
   koPresentation.hidden = true;
   if (series.winner !== null) {
-    victory = createVictory({ winner: series.winner, scores: series.scores, fighters: match.fighters, hit: frame.hit,
-      poses: frame.poses, facing: frame.alternate, reducedMotion: reducedMotion.matches });
-    victoryTitle.style.setProperty('--victory-color', match.fighters[series.winner].character.accent);
-    select('victory-heading').textContent = victory.result;
-    victoryScore.textContent = `${victory.scores.join(' – ')}　${series.winner === 0 ? match.fighters[0].character.name : 'CPU'}の勝利`;
-    view.clearEffects();
-    show('victory');
+    presentVictory(series.winner, series.scores, frame);
   }
   else {
     series.nextSet();
@@ -636,8 +773,8 @@ function renderKnockout(dt) {
 }
 
 function renderVictory(dt) {
-  const frame = victory.advance(rotationBlocked ? 0 : dt);
-  view.render(match, 'victory', look, rotationBlocked ? 0 : dt, 0, null, frame);
+  const frame = victory.advance(cinematicDelta(dt));
+  view.render(match, 'victory', look, rotationBlocked ? 0 : dt, 0, null, frame, localSeat);
   victoryTitle.hidden = !frame.showResult || rotationBlocked;
   if (frame.beat !== undefined && match.fighters[frame.winner].character.id === 'red-palun') sound('hit', 0.24);
   if (frame.resultBeat) introSound({ style: { notes: [262, 392, 523], wave: 'triangle' } }, true);
@@ -674,7 +811,7 @@ function render(now) {
   if (intro) {
     const playing = screen === 'play' && !rotationBlocked;
     const previous = intro.frame();
-    const frame = intro.advance(playing ? dt : 0);
+    const frame = intro.advance(network ? cinematicDelta(dt, intro.startAt) : playing ? dt : 0);
     if (previous.phase === 'enter' && frame.phase === 'show') introSound(intro);
     if (previous.pose < 0.75 && frame.pose >= 0.75) introSound(intro, true);
     specialTitle.hidden = !playing || frame.title < 0.01;
@@ -683,7 +820,8 @@ function render(now) {
     specialVeil.hidden = frame.veil < 0.01;
     specialVeil.style.opacity = frame.veil * 0.97;
     view.renderSpecial(match.fighters[intro.fighterId], intro, frame, reducedMotion.matches);
-    if (frame.complete && match.finishSpecialIntro()) {
+    if (frame.complete && (network || match.finishSpecialIntro())) {
+      if (network) match.specialIntro = null;
       hideSpecialIntro();
       syncControlVisibility();
       clearInput();
@@ -694,9 +832,13 @@ function render(now) {
   if (screen === 'play' && !rotationBlocked) {
     if (touchMode) {
       const delta = touch.consumeLook();
-      if (canPlay() && canAimFighter(match.fighters[0])) turn(delta.x, delta.y, 0.006, 0.005);
+      if (canPlay() && canAimFighter(own())) turn(delta.x, delta.y, 0.006, 0.005);
     }
-    timeBank += dt;
+    if (network) {
+      lan.sync(now);
+      if (lan.started()) lan.input(readMatchInput());
+      touch.setLocked(!canPlay());
+    } else timeBank += dt;
     while (timeBank >= STEP && screen === 'play' && !match.specialIntro) {
       updateMatch();
       timeBank -= STEP;
@@ -716,14 +858,14 @@ function render(now) {
     if (roundIntro <= 0 && callUntil <= match.time) callout.textContent = '';
     updateHud();
     renderTechniques();
-    if (touchMode && screen === 'play') touchPad.render(!canPlay(), match.fighters[0].arms.map(arm => arm.planted));
+    if (touchMode && screen === 'play') touchPad.render(!canPlay(), own().arms.map(arm => arm.planted));
   }
   if (screen !== 'pause') {
     shake *= Math.exp(-dt * 11);
     flash *= Math.exp(-dt * 7);
     flashElement.style.opacity = String(screen === 'play' ? flash : 0);
   }
-  const cameraBlend = view.render(match, screen, look, screen === 'pause' || rotationBlocked ? 0 : dt, shake);
+  const cameraBlend = view.render(match, screen, look, screen === 'pause' || rotationBlocked ? 0 : dt, shake, null, null, localSeat);
   controls.reticle.hidden = screen !== 'play' || rotationBlocked || cameraBlend > 0.06 || match.winner !== null;
   requestAnimationFrame(render);
 }
@@ -737,6 +879,7 @@ try {
   for (let n = 0; n < 48; n++) match.step(readControls(keys, buttons, look.yaw, look.pitch), false);
   show('title');
   syncStartButtons();
+  void lan.detect();
   requestAnimationFrame(render);
 } catch (error) {
   console.error(error);

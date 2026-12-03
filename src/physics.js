@@ -488,7 +488,7 @@ export async function preparePhysics() {
   await R.init();
 }
 
-export function newMatch(random = Math.random, { practice = false, character = DEFAULT_CHARACTER } = {}) {
+export function newMatch(random = Math.random, { practice = false, character = DEFAULT_CHARACTER, opponent = null } = {}) {
   const world = new R.World({ x: 0, y: -9.81, z: 0 });
   world.timestep = STEP;
   world.numSolverIterations = 12;
@@ -512,7 +512,7 @@ export function newMatch(random = Math.random, { practice = false, character = D
     inward: v(Math.sign(-x), 0, Math.sign(-z)),
   }));
   const fighters = [makeFighter(world, contacts, 0, practice ? 0 : 2.15, 0, character)];
-  if (!practice) fighters.push(makeFighter(world, contacts, 1, -2.15, Math.PI, CPU_CHARACTER));
+  if (!practice) fighters.push(makeFighter(world, contacts, 1, -2.15, Math.PI, opponent ?? CPU_CHARACTER));
   const ai = { start: 0, attack: 0, recover: 0.55, guard: 0, side: 0, error: 0, height: 0, move: 0, stroke: null, walkingSide: 0 };
   let time = 0;
   let winner = null;
@@ -587,7 +587,7 @@ export function newMatch(random = Math.random, { practice = false, character = D
       });
       specialPhase(fighter, 'strike');
     } else {
-      if (id === 'teleport') teleport(fighter, fighter.special, fighters[1]);
+      if (id === 'teleport') teleport(fighter, fighter.special, fighters[1 - fighter.id]);
       else specialPhase(fighter, id === 'tackle' ? 'dash' : 'spin');
     }
   }
@@ -691,7 +691,7 @@ export function newMatch(random = Math.random, { practice = false, character = D
       }
     }
     specialPhase(fighter, 'warp');
-    if (fighter.id === 0) reports.push({ type: 'reorient', yaw });
+    if (fighter.id === 0 || opponent) reports.push({ type: 'reorient', fighterId: fighter.id, yaw });
   }
 
   function driveSpecial(fighter, input) {
@@ -968,10 +968,17 @@ export function newMatch(random = Math.random, { practice = false, character = D
     return true;
   }
 
-  function step(input, cpuActive = true) {
-    if (knockout || specialIntro || (!preparedSpecial && input.special && beginSpecialIntro(input.yaw, input.pitch))) return [];
+  function step(input, cpuActive = true, rivalInput = null) {
+    if (knockout || specialIntro) return [];
     const [player, cpu] = fighters;
-    if (cpuActive && cpu && canActivateSpecial(cpu) && time >= ai.recover && player.phase === 'ready') {
+    if (!preparedSpecial) {
+      const first = rivalInput?.special && !input.special ? 1 : 0;
+      for (const id of [first, 1 - first]) {
+        const control = id === 0 ? input : rivalInput;
+        if (control?.special && beginSpecialIntro(control.yaw, control.pitch, fighters[id])) return [];
+      }
+    }
+    if (cpuActive && !rivalInput && cpu && canActivateSpecial(cpu) && time >= ai.recover && player.phase === 'ready') {
       const delta = fighterPosition(player).sub(fighterPosition(cpu));
       const range = Math.hypot(delta.x, delta.z);
       if (range > 1.10 && range < 2.85 && beginSpecialIntro(Math.atan2(-delta.x, -delta.z), 0, cpu)) return [];
@@ -987,7 +994,7 @@ export function newMatch(random = Math.random, { practice = false, character = D
     for (const fighter of fighters) {
       if (fighter.phase !== 'ready') {
         driveRecoveringBody(fighter, time);
-        if (fighter.phase !== 'ready' && (fighter !== player || !canControlFighter(player))) {
+        if (fighter.phase !== 'ready' && ((fighter.id === 1 && !rivalInput) || !canControlFighter(fighter))) {
           const bracing = fighter.phase === 'recover' && fighter.hp > 0 && time - fighter.phaseSince > 0.12;
           for (const arm of fighter.arms) {
             if (fighter.special?.id === 'impact' && arm.side > 0) continue;
@@ -1000,7 +1007,8 @@ export function newMatch(random = Math.random, { practice = false, character = D
         }
       }
     }
-    if (player.phase === 'ready' || canControlFighter(player)) {
+    function drivePlayer(player, input) {
+      if (player.phase !== 'ready' && !canControlFighter(player)) return;
       if (winner === null) {
         if (canAimFighter(player) && player.special?.id !== 'tackle') {
           if (Number.isFinite(input.yaw)) player.yaw = input.yaw;
@@ -1020,9 +1028,12 @@ export function newMatch(random = Math.random, { practice = false, character = D
           time, free && player.phase === 'ready', pickAim);
       });
     }
+    drivePlayer(player, input);
     driveSpecial(player, input);
     if (cpu) {
-      if (cpu.phase !== 'ready') {
+      if (rivalInput) {
+        drivePlayer(cpu, rivalInput);
+      } else if (cpu.phase !== 'ready') {
         ai.attack = 0;
         ai.stroke = null;
         ai.recover = time + 0.24;
@@ -1037,7 +1048,7 @@ export function newMatch(random = Math.random, { practice = false, character = D
         stance(cpu, cpu.yaw);
         cpu.arms.forEach(arm => steerAimedArm(cpu, arm, false, cpu.yaw, 0, time, false));
       }
-      driveSpecial(cpu, { held: [false, false] });
+      driveSpecial(cpu, rivalInput ?? { held: [false, false] });
     }
     for (const fighter of fighters) {
       fighter.velocity = from(fighter.body.linvel());
@@ -1096,12 +1107,12 @@ export function newMatch(random = Math.random, { practice = false, character = D
         const planar = from(tip.link.linvel()).setY(0);
         const slip = planar.length();
         if (settled && arm.wantsGrip && arm.extension > 0.28 && time >= arm.nextGrip && !arm.usedGrip) {
-          arm.grip = { point, until: time + (fighter === player ? PLAYER_GRIP_TIME : GRIP_TIME) * fighter.stats.grip, releasing: false };
+          arm.grip = { point, until: time + (fighter === player || rivalInput ? PLAYER_GRIP_TIME : GRIP_TIME) * fighter.stats.grip, releasing: false };
           arm.strikeDirection = null;
           arm.usedGrip = true;
           reports.push({ type: 'floor', point: point.clone().setY(0.07), strength: clamp(-tip.velocity.y / 10, 0.25, 0.7) });
         }
-        const gripFriction = fighter === player ? 4.5 : 3.6;
+        const gripFriction = fighter === player || rivalInput ? 4.5 : 3.6;
         const friction = returning ? RETURN_FRICTION : arm.grip ? gripFriction
           : settled && slip < 2 ? FIST_GRIP : rebounding ? 0.53 : FIST_SLIDE;
         tip.collider.setFriction(friction * fighter.stats.grip);

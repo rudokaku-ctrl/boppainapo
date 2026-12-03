@@ -53,7 +53,7 @@ const dances = {
     } },
 };
 
-export function createVictory({ winner, scores, fighters, hit, poses, facing, reducedMotion = false }) {
+export function createVictory({ winner, scores, fighters, hit, poses, facing, reducedMotion = false, perspective = 0, timed = false }) {
   const win = fighters[winner];
   const loser = 1 - winner;
   const dance = dances[win.character.id];
@@ -94,12 +94,12 @@ export function createVictory({ winner, scores, fighters, hit, poses, facing, re
   const downRotation = down.rotation.clone().invert().premultiply(floorRotation);
   const floorArms = down.arms.map(arm => arm.map(p => stayInRing(p.clone().sub(down.position)
     .applyQuaternion(downRotation).add(fallen).setY(0.26), 0.26)));
-  const result = winner === 0 ? 'YOU WIN' : 'YOU LOSE';
+  const result = winner === perspective ? 'YOU WIN' : 'YOU LOSE';
   const finalScores = [...scores];
-  const duration = reducedMotion ? 0.85 : dance.duration;
+  const duration = reducedMotion && !timed ? 0.85 : dance.duration;
   let elapsed = 0;
 
-  return { winner, loser, impact, origin, scores: finalScores, result, advance(dt) {
+  return { winner, loser, impact, origin, scores: finalScores, result, duration, advance(dt) {
     const previous = elapsed;
     elapsed = Math.min(duration + 0.95, elapsed + Math.max(0, dt));
     const time = Math.min(elapsed, duration);

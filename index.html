@@ -30,7 +30,7 @@
       </div>
       <div class="round"><b id="set-score" aria-label="獲得セット数">0 – 0</b><span id="set-number">セット 1</span><small>3セット先取</small></div>
       <div class="fighter rival">
-        <div class="fighter-label"><span>CPU</span><b id="hp-cpu">100</b></div>
+        <div class="fighter-label"><span id="rival-name">CPU</span><b id="hp-cpu">100</b></div>
         <div class="track"><div id="bar-cpu"></div></div>
         <div id="cpu-technique-slot"></div>
       </div>
@@ -65,6 +65,25 @@
       <span id="special-icon" aria-hidden="true">✦</span><span id="special-button-text">スペシャル</span>
     </button>
     <button id="touch-pause" class="touch-key" type="button" aria-label="ポーズ" hidden><span aria-hidden="true"></span></button>
+    <section id="lan-menu" aria-labelledby="lan-heading" hidden>
+      <div class="lan-card">
+        <h2 id="lan-heading">ローカル対戦</h2>
+        <p id="lan-status" role="status"></p>
+        <div id="lan-actions" hidden>
+          <button id="lan-host" type="button">ホストとして部屋を作る</button>
+          <form id="lan-form" novalidate>
+            <label>接続URLまたはIPアドレス <input id="lan-address" inputmode="url" maxlength="200" placeholder="192.168.1.20:4173"></label>
+            <label>部屋ID <input id="lan-room" inputmode="numeric" maxlength="6" placeholder="6桁"></label>
+            <button type="submit">ゲストとして部屋に参加する</button>
+          </form>
+        </div>
+        <div id="lan-invite" hidden>
+          <p>部屋ID <strong id="lan-id"></strong> · ポート <strong id="lan-port"></strong></p>
+          <div id="lan-urls"></div>
+        </div>
+        <button id="lan-back" class="menu-alt" type="button">タイトルへ</button>
+      </div>
+    </section>
     <section id="character-select" aria-labelledby="character-title" hidden>
       <header class="select-header">
         <button id="select-back" class="select-back" type="button">‹ 戻る</button>
@@ -82,6 +101,7 @@
         <button id="select-start" type="button" disabled></button>
       </footer>
     </section>
+    <p id="lan-roster-status" role="status" hidden></p>
     <section id="overlay" data-screen="title">
       <div class="shade"></div>
       <div class="sheet">
@@ -91,6 +111,7 @@
         <div id="actions">
           <button id="primary" type="button" disabled>読み込み中…</button>
           <button id="practice-start" class="menu-alt" type="button" disabled>テストプレイ</button>
+          <button id="lan-open" class="menu-alt" type="button" hidden>ローカル対戦</button>
           <button id="display-mode" class="menu-alt" type="button">ウィンドウ表示を使う</button>
           <button id="restart" class="menu-alt" type="button" hidden>リスタート</button>
           <button id="choose-again" class="menu-alt" type="button" hidden>キャラクター選択</button>

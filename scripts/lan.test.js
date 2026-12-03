@@ -1,0 +1,185 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { WebSocket } from 'ws';
+import { Vector3 } from 'three';
+import { startLanServer } from './lan-server.mjs';
+import { newMatch, armTip, shoulderPosition } from '../src/physics.js';
+import { joinAddress } from '../src/lan-client.js';
+import { createReplica, decodeReplay, findCharacter, idleInput, LAN_VERSION } from '../src/lan-state.js';
+import { createVictory } from '../src/victory.js';
+
+test('LAN invitation accepts a local origin and validates port and room code', () => {
+  assert.deepEqual(joinAddress('192.168.1.20', '123456'), { origin: 'http://192.168.1.20:4173', id: '123456' });
+  assert.deepEqual(joinAddress('http://192.168.1.20:5100/?room=654321', ''), { origin: 'http://192.168.1.20:5100', id: '654321' });
+  for (const value of ['999.11.11.11', '192.168.1.20:65536', 'https://192.168.1.20', 'example.com']) {
+    assert.throws(() => joinAddress(value, '123456'));
+  }
+  assert.throws(() => joinAddress('192.168.1.20', 'not-a-room'));
+});
+
+function client(origin) {
+  const socket = new WebSocket(origin.replace('http', 'ws') + '/lan', { origin });
+  const events = [];
+  socket.on('message', data => events.push(JSON.parse(data)));
+  const open = new Promise((resolve, reject) => { socket.once('open', resolve); socket.once('error', reject); });
+  return { socket, open, events, send: (type, data) => socket.send(JSON.stringify({ type, ...data })),
+    async get(type, predicate = () => true) {
+      for (let i = 0; i < 1600; i++) {
+        const found = events.find(event => event.type === type && predicate(event));
+        if (found) return found;
+        await new Promise(resolve => setTimeout(resolve, 10));
+      }
+      assert.fail(`Missing ${type}: ${events.slice(-8).map(event => event.type).join(', ')}`);
+    } };
+}
+
+function contact(match, speed, { guard = false, lethal = false } = {}) {
+  const [player, cpu] = match.fighters;
+  for (const [i, fighter] of match.fighters.entries()) {
+    fighter.phase = 'ready';
+    fighter.immuneUntil = 0;
+    fighter.body.setRotation({ x: 0, y: i, z: 0, w: 1 - i }, true);
+    fighter.body.setAngvel(new Vector3(), true);
+    fighter.body.setTranslation({ x: 0, y: 0.86, z: i === 0 ? 5 : 3 }, true);
+    fighter.body.setLinvel(new Vector3(), true);
+    for (const arm of fighter.arms) {
+      arm.extension = 0;
+      arm.grip = null;
+      arm.attackAttempt = null;
+      arm.guardContacts.clear();
+      const shoulder = shoulderPosition(fighter, arm);
+      for (const [i, part] of arm.links.entries()) {
+        const t = i + 1;
+        part.link.setTranslation(shoulder.clone().add(new Vector3(arm.side * t * (guard ? -0.035 : 0.09), -0.11,
+          (fighter.id === 0 ? -1 : 1) * t * 0.17)), true);
+      }
+    }
+  }
+  const arm = cpu.arms[0];
+  arm.extension = 0.75;
+  const shoulder = shoulderPosition(cpu, arm);
+  for (const [i, part] of arm.links.entries()) {
+    part.link.setTranslation(shoulder.clone().lerp(new Vector3(0, 1.50, 4.26), (i + 1) / arm.links.length), true);
+  }
+  armTip(arm).link.setLinvel({ x: 0, y: 0, z: speed }, true);
+  if (lethal) player.hp = 1;
+}
+
+test('two WebSocket peers share authoritative input, damage, intro, KO, three sets and exits', { timeout: 35_000 }, async () => {
+  let match;
+  const server = await startLanServer({ port: 0, host: '127.0.0.1', makeMatch(random, options) {
+    match = newMatch(random, options);
+    return match;
+  } });
+  const origin = `http://127.0.0.1:${server.port}`;
+  const connections = [];
+  const peer = async () => {
+    const connection = client(origin);
+    connections.push(connection);
+    await connection.open;
+    return connection;
+  };
+  try {
+    const host = await peer(), guest = await peer();
+    host.send('create', { version: LAN_VERSION });
+    const { id } = await host.get('connected');
+    guest.send('join', { version: LAN_VERSION, id: '000000' });
+    await guest.get('error');
+    guest.send('join', { version: LAN_VERSION, id });
+    assert.equal((await guest.get('connected')).seat, 1);
+    host.send('ready', { character: 'yellow-piner' });
+    guest.send('select', { character: 'red-palun' });
+    await host.get('lobby', e => e.seats[0]?.ready && e.seats[1]?.character === 'red-palun');
+    assert.equal(host.events.some(e => e.type === 'start'), false);
+    guest.send('ready', { character: 'yellow-piner' });
+    const start = await host.get('start');
+    assert.deepEqual(await guest.get('start'), start);
+    assert.deepEqual(start.characters, ['yellow-piner', 'yellow-piner']);
+
+    await host.get('state', e => e.state.time > 0.09);
+    guest.send('input', { ...idleInput(2.8), held: [true, false], sequence: 1, hp: 0 });
+    const moved = await host.get('state', e => e.state.fighters[1].arms[0].extension > 0.2);
+    assert.deepEqual(await guest.get('state', e => e.state.time === moved.state.time), moved);
+    assert.equal(moved.state.fighters[1].hp, 100);
+    assert.equal(moved.state.fighters[1].yaw, 2.8);
+    guest.send('pause');
+    await host.get('pause');
+    const frozen = match.time;
+    host.send('resume');
+    assert.equal(match.time, frozen);
+    guest.send('resume');
+    await host.get('resume');
+
+    let sequence = 2;
+    async function setup(speed, options = {}) {
+      guest.send('pause');
+      const pause = await host.get('pause', e => e.eventId > (setup.last ?? 0));
+      setup.last = pause.eventId;
+      contact(match, speed, options);
+      guest.send('resume');
+      guest.send('input', { ...idleInput(Math.PI), sequence: sequence++ });
+    }
+    await setup(14, { guard: true });
+    const guard = await host.get('combat', e => e.report.type === 'guard');
+    assert.deepEqual(await guest.get('combat', e => e.eventId === guard.eventId), guard);
+    const guarded = await host.get('state', e => e.state.fighters[0].charge === 1);
+    assert.equal(guarded.state.fighters[1].charge, 0);
+    await host.get('state', e => e.state.time > guarded.state.time + 0.30);
+    await setup(14);
+    const strong = await host.get('state', e => e.state.fighters[0].charge >= 4);
+    assert.deepEqual(await guest.get('state', e => e.state.time === strong.state.time), strong);
+    assert.equal(strong.state.fighters[0].charge, 5);
+    assert.ok(strong.state.fighters[0].hp < 100);
+
+    match.gauges[1].fill();
+    guest.send('input', { ...idleInput(Math.PI), sequence: sequence++, special: true });
+    const intro = await host.get('intro');
+    assert.deepEqual(await guest.get('intro'), intro);
+    assert.equal(intro.seat, 1);
+    assert.equal(intro.state.fighters[1].charge, 0);
+    await host.get('combat', e => e.report.type === 'special' && e.report.phase === 'reset');
+
+    let ko;
+    for (let set = 1; set <= 3; set++) {
+      match.fighters[0].phase = 'ready';
+      match.fighters[0].immuneUntil = 0;
+      await setup(14, { lethal: true });
+      ko = await host.get('ko', e => !ko || e.eventId > ko.eventId);
+      assert.deepEqual(await guest.get('ko', e => e.eventId === ko.eventId), ko);
+      assert.equal(ko.state.winner, 1);
+      assert.equal(decodeReplay(ko.replay).advance(0).poses.length, 2);
+      const score = await host.get('score', e => e.scores[1] === set);
+      assert.deepEqual(await guest.get('score', e => e.eventId === score.eventId), score);
+      if (set < 3) {
+        const reset = await host.get('start', e => e.set === set + 1);
+        assert.deepEqual(reset.state.fighters.map(fighter => [fighter.hp, fighter.charge]), [[100, 0], [100, 0]]);
+        await host.get('state', e => e.state.time > 0.03 && e.state.fighters[0].hp === 100 && e.state.fighters[1].hp === 100);
+        await new Promise(resolve => setTimeout(resolve, 240));
+      }
+    }
+    const victory = await host.get('victory');
+    assert.deepEqual(await guest.get('victory'), victory);
+    assert.deepEqual(victory.scores, [0, 3]);
+    const replay = decodeReplay(ko.replay);
+    const frame = replay.advance(replay.duration);
+    const rendered = createReplica(start.characters.map(findCharacter));
+    rendered.push(ko.state, 0, true);
+    const sides = rendered.render(0).fighters;
+    const scene = { ...victory, fighters: sides, hit: frame.hit, poses: frame.poses, facing: frame.alternate };
+    assert.equal(createVictory(scene).result, 'YOU LOSE');
+    assert.equal(createVictory({ ...scene, perspective: 1 }).result, 'YOU WIN');
+
+    guest.send('leave');
+    assert.equal((await host.get('disconnected')).seat, 1);
+    const nextHost = await peer(), nextGuest = await peer();
+    nextHost.send('create', { version: LAN_VERSION });
+    const next = await nextHost.get('connected');
+    nextGuest.send('join', { version: LAN_VERSION, id: next.id });
+    await nextGuest.get('connected');
+    nextHost.send('leave');
+    assert.equal((await nextGuest.get('disconnected')).seat, 0);
+  } finally {
+    for (const { socket } of connections) socket.terminate();
+    await server.close();
+  }
+});

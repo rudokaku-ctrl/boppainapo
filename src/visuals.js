@@ -182,11 +182,12 @@ export function createView(canvas) {
     return { ...model, arms, motion, shadow: shadowMesh(scene), up: vec() };
   };
   const playerModels = new Map();
-  function getPlayerModel(character) {
-    if (!playerModels.has(character.id)) playerModels.set(character.id, makeModel(character));
-    return playerModels.get(character.id);
+  function getPlayerModel(character, seat) {
+    const key = `${seat}:${character.id}:${character.palette}`;
+    if (!playerModels.has(key)) playerModels.set(key, makeModel(character));
+    return playerModels.get(key);
   }
-  const models = [getPlayerModel(DEFAULT_CHARACTER), makeModel(CPU_CHARACTER)];
+  const models = [getPlayerModel(DEFAULT_CHARACTER, 0), getPlayerModel(CPU_CHARACTER, 1)];
   const previewScene = new T.Scene();
   lightFighters(previewScene);
   const previewCamera = new T.OrthographicCamera(-1, 1, 1, -1, 0.1, 40);
@@ -296,22 +297,19 @@ export function createView(canvas) {
     return image;
   }
 
-  function render(match, screen, input, dt, shake, replay, victory) {
+  function render(match, screen, input, dt, shake, replay, victory, local = 0) {
     const title = screen === 'title';
     const end = Boolean(victory);
-    const [player, cpu] = match.fighters;
-    const playerModel = getPlayerModel(player.character);
-    if (models[0] !== playerModel) {
-      const previous = models[0];
+    const player = match.fighters[local];
+    const cpu = match.fighters[1 - local];
+    for (const [id, previous] of models.entries()) {
+      const fighter = match.fighters[id];
+      const next = fighter && getPlayerModel(fighter.character, id);
+      if (next === previous) continue;
       previous.root.visible = previous.shadow.visible = false;
       if (previous.aura) previous.aura.root.visible = false;
       for (const { tube, fist } of previous.arms) tube.visible = fist.visible = false;
-      models[0] = playerModel;
-    }
-    if (!cpu) {
-      const rival = models[1];
-      rival.root.visible = rival.shadow.visible = false;
-      for (const { tube, fist } of rival.arms) tube.visible = fist.visible = false;
+      if (next) models[id] = next;
     }
     const visualTime = match.time + (replay?.time ?? victory?.elapsed ?? 0);
     const blend = title || end || replay ? 0 : combatCamera.update(camera, player, cpu, input, dt, match.time, shake);
@@ -333,7 +331,7 @@ export function createView(canvas) {
       root.position.copy(position);
       root.quaternion.copy(pose?.rotation ?? fighterRotation(fighter));
       up.set(0, 1, 0).applyQuaternion(root.quaternion);
-      root.visible = fighter.id === 1 || end || Boolean(replay) || blend > 0.26;
+      root.visible = fighter.id !== local || end || Boolean(replay) || blend > 0.26;
       shadow.visible = root.visible;
       shadow.position.set(position.x, 0.019, position.z);
       const shadowSize = 1 + Math.max(0, position.y - BODY_Y) * 0.25;
@@ -487,7 +485,7 @@ export function createView(canvas) {
       combatCamera.reset();
       specialView.reset();
       effects.reset();
-      for (const model of [...playerModels.values(), models[1]]) {
+      for (const model of playerModels.values()) {
         for (const arm of model.arms) arm.wristReady = false;
         if (model.motion) {
           model.motion.velocity.set(0, 0, 0);

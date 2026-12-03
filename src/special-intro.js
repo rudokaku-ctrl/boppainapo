@@ -27,7 +27,7 @@ export function createSpecialIntro(technique, yaw) {
       title: mix >= 0.74 ? smooth((mix - 0.74) / 0.18) : 0,
       veil: smooth(1 - Math.abs(mix - 0.74) / 0.21) };
   }
-  return { technique, yaw, style, frame, advance(dt) {
+  return { technique, yaw, style, duration, frame, advance(dt) {
     elapsed = Math.min(duration, elapsed + Math.max(0, dt));
     return frame();
   } };

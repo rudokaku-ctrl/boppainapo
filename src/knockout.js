@@ -33,6 +33,11 @@ export function createKnockoutReplay(match) {
     match.advanceKnockout();
     frames.push(match.fighters.map(captureFighterPose));
   }
+  return playKnockout(hit, frames);
+}
+
+export function playKnockout(hit, frames) {
+  const count = frames.length - 1;
   const speed = hit.launched ? 0.44 : 0.52;
   const shotLength = IMPACT_HOLD + count * CAPTURE_INTERVAL / speed;
   const titleAt = shotLength * 2;
@@ -58,7 +63,7 @@ export function createKnockoutReplay(match) {
   let currentShot = -1;
   let previousTime = 0;
   return {
-    hit,
+    hit, frames, duration: titleAt + TITLE_HOLD, titleAt,
     advance(dt) {
       elapsed = Math.min(elapsed + Math.max(0, dt), titleAt + TITLE_HOLD);
       const shot = elapsed < shotLength ? 0 : 1;

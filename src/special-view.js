@@ -1,5 +1,5 @@
 import * as T from 'three';
-import { armMesh, pineapple, poseLeg, updateAura, updateTube } from './fighter-model.js';
+import { armMesh, fadeShadow, pineapple, poseLeg, poseShadow, updateAura, updateTube } from './fighter-model.js';
 
 const vec = (x = 0, y = 0, z = 0) => new T.Vector3(x, y, z);
 const smooth = t => t * t * (3 - 2 * t);
@@ -89,6 +89,7 @@ export function createSpecialView() {
     model.sparks = Array.from({ length: 25 }, () => new T.Mesh(sparkShape, glow));
     model.fx.add(...model.rings, ...model.sparks);
     if (character.special.id === 'teleport') {
+      model.shadowParts = [model.root, ...model.arms.flatMap(({ fist, tube }) => [fist, tube])];
       model.path = Array.from({ length: 3 }, () => new T.Mesh(arrowShape, glow.clone()));
       for (const arrow of model.path) arrow.material.side = T.DoubleSide;
       group.add(...model.path);
@@ -100,7 +101,7 @@ export function createSpecialView() {
   }
 
   function animate(model, character, intro, frame, reduced) {
-    const { root, fruit, crown, arms, eyes, brows, aura } = model;
+    const { root, fruit, crown, arms, eyes, brows, aura, shadowStyle } = model;
     const id = intro.technique.id;
     const pose = poses[id];
     const strength = smooth(frame.pose);
@@ -114,11 +115,15 @@ export function createSpecialView() {
     fruit.scale.set(width * (1 + pose.crouch * strength * 0.30), height * (1 - pose.crouch * strength * 0.23), depth);
     crown.rotation.x = -pose.lean * strength * 0.5 + vibration * 0.034;
     for (const [i, eye] of eyes.entries()) {
-      eye.scale.y = 1 - strength * (id === 'impact' ? 0.29 : id === 'teleport' ? 0.48 : 0.14);
+      eye.scale.y = 1 - strength * (id === 'impact' ? 0.29 : id === 'teleport' ? 0.25 : 0.14);
       brows[i].rotation.z = (i ? 1 : -1) * strength * (id === 'impact' ? 0.32 : 0.14);
     }
     for (const [i, leg] of model.legs.entries()) poseLeg(leg, fruit, (i ? 1 : -1) * pose.crouch * strength * 0.68);
-    updateAura(aura, frame.elapsed * (id === 'teleport' ? 2.7 : 1));
+    if (shadowStyle) {
+      poseShadow(shadowStyle, frame.elapsed, strength * 0.70, -0.70, strength);
+      fadeShadow(shadowStyle, model.shadowParts, T.MathUtils.smoothstep(frame.pose, 0.38, 0.99) * 0.95);
+    }
+    updateAura(aura, frame.elapsed * (id === 'teleport' ? 1.9 : 1), false, id === 'teleport' ? strength : 0);
     root.updateMatrixWorld(true);
     model.group.updateMatrixWorld(true);
     for (const [i, arm] of arms.entries()) {
@@ -143,7 +148,7 @@ export function createSpecialView() {
     const time = frame.elapsed;
     for (const [i, ring] of model.rings.entries()) {
       const cycle = (time * 1.4 + i / 3) % 1;
-      const radius = id === 'impact' ? 0.46 + (1 - cycle) * 0.93 : 0.58 + cycle * 0.96;
+      const radius = id === 'impact' || id === 'teleport' ? 0.46 + (1 - cycle) * 0.93 : 0.58 + cycle * 0.96;
       ring.scale.setScalar(radius);
       ring.rotation.set(id === 'impact' ? i * 0.82 + time : Math.PI / 2 + (id === 'spin' ? Math.sin(i + time) * 0.32 : 0),
         id === 'teleport' ? time * 1.8 + i : i * 0.9, 0);
@@ -154,7 +159,7 @@ export function createSpecialView() {
     for (const [i, spark] of model.sparks.entries()) {
       const angle = i * 2.4 + time * (id === 'teleport' ? -3.3 : 1.25);
       const cycle = (i * 0.123 + time * 1.44) % 1;
-      const radius = id === 'impact' ? 1.95 * (1 - cycle) + 0.24 : 1.04 + cycle * 0.48;
+      const radius = id === 'impact' || id === 'teleport' ? 1.95 * (1 - cycle) + 0.24 : 1.04 + cycle * 0.48;
       spark.position.set(Math.cos(angle) * radius, id === 'ultra' ? cycle * 3.4 - 1.46 : Math.sin(i * 3.7) * 1.02,
         Math.sin(angle) * radius);
       if (id === 'tackle') spark.position.set(Math.sin(i * 2.4) * 2.35, (i % 5) * 0.38 - 0.69, 2.7 - cycle * 5.4);

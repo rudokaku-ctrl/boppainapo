@@ -650,6 +650,7 @@ export function newMatch(random = Math.random, { practice = false, character = D
     }
     const yaw = Math.atan2(-inward.x, -inward.z);
     const rotation = yawRotation(yaw);
+    reports.push({ type: 'shadow-vanish', point: origin.add(v(0, 0.18, 0)) });
     fighter.body.setTranslation(point, true);
     fighter.body.setRotation(rotation, true);
     fighter.body.setLinvel(zero, true);
@@ -1087,7 +1088,8 @@ export function newMatch(random = Math.random, { practice = false, character = D
           const sting = arm.attack !== 'jab' || arm.extensionRate > 0.9;
           if (sting) {
             arm.nextTrail = time + (arm.attack === 'hook' ? 0.033 : 0.048);
-            reports.push({ type: 'swing', point, direction: tip.velocity.clone().normalize(), attack: arm.attack, strength: clamp(speed / 15, 0.19, 1) });
+            reports.push({ type: 'swing', point, direction: tip.velocity.clone().normalize(), attack: arm.attack,
+              strength: clamp(speed / 15, 0.19, 1), shadow: fighter.character.id === 'black-papo' });
           }
         }
       }

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Box3, Scene, Vector3 } from 'three';
-import { armMesh, pineapple, poseLeg, updateTube } from '../src/fighter-model.js';
+import { armMesh, fadeShadow, pineapple, poseLeg, poseShadow, updateAura, updateTube } from '../src/fighter-model.js';
 import { CHARACTERS } from '../src/characters.js';
 
 test('straight arm keeps its facets aligned from shoulder to wrist', () => {
@@ -88,4 +88,30 @@ test('Red Palun has a wider stance and keeps its armored fists on the simulated 
   updateTube(heavy.arm);
   assert.ok(heavy.arm.fist.position.equals(heavy.arm.points.at(-1)));
   assert.ok(heavy.arm.positions.every(Number.isFinite));
+});
+
+test('Black Papo can dissolve and reassemble without changing another fighter or moving the glove', () => {
+  const [yellow, , , black] = CHARACTERS;
+  const scene = new Scene();
+  const standard = pineapple(scene, yellow.palette);
+  const model = pineapple(scene, black.palette);
+  const arm = armMesh(scene, black.palette, 1, black.stats.armWidth);
+  const materials = [model.fruit.children[0].material, arm.tube.material];
+  const roots = [model.root, arm.tube, arm.fist];
+  for (const [i, point] of arm.points.entries()) point.set(i * 0.06, 1 - i * 0.11, -i * 0.16);
+  updateTube(arm);
+  const idleRadius = Math.hypot(model.aura.motes[0].position.x, model.aura.motes[0].position.z);
+  updateAura(model.aura, 0, false, 1);
+  poseShadow(model.shadowStyle, 0.6, 1, 0.5, 1);
+  assert.ok(Math.hypot(model.aura.motes[0].position.x, model.aura.motes[0].position.z) < idleRadius);
+  assert.ok(model.shadowStyle.iris.emissiveIntensity > 1);
+  fadeShadow(model.shadowStyle, roots, 0.85);
+  assert.notEqual(model.fruit.children[0].material, materials[0]);
+  assert.equal(standard.fruit.children[0].material, materials[0]);
+  assert.equal(materials[0].opacity, 1);
+  assert.ok(arm.tube.material.alphaHash);
+  assert.ok(arm.fist.position.equals(arm.points.at(-1)));
+  fadeShadow(model.shadowStyle, roots, 0);
+  assert.equal(model.fruit.children[0].material, materials[0]);
+  assert.equal(arm.tube.material, materials[1]);
 });

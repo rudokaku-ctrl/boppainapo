@@ -522,7 +522,7 @@ function updateMatch() {
     if (report.type === 'hit' && match.fighters[report.attacker]?.character.id === 'red-palun') {
       view.burst({ ...report, heavy: true });
     } else view.burst(report);
-    if (report.type === 'special' && report.attack === 'teleport') flash = Math.max(flash, 0.9);
+    if (report.type === 'special' && report.attack === 'teleport' && report.phase === 'warp') flash = Math.max(flash, 0.28);
     if (report.type === 'special' && report.strength > 0.8) {
       sound('guard', 0.74);
       shake = Math.max(shake, 0.48);

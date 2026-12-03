@@ -13,12 +13,13 @@ test('floor, combat and wall effects use sharp pooled billboards and expire', ()
     const camera = new PerspectiveCamera(60, 1.5);
     const point = new Vector3(0, 0, -3);
     const direction = new Vector3(1, -1, 0).normalize();
-    for (const [type, attack] of [
+    for (const [type, attack, phase] of [
       ['floor'], ['slide'], ['swing', 'jab'], ['swing', 'hook'], ['swing', 'slam'],
-      ['guard'], ['hit', 'hook'], ['flight'], ['wall'], ['special', 'impact'],
+      ['guard'], ['hit', 'hook'], ['flight'], ['wall'], ['special', 'impact'], ['shadow-trail'],
+      ['shadow-vanish'], ['special', 'teleport', 'warp'],
     ]) {
       effects.reset();
-      effects.burst({ type, attack, point, direction, strength: 0.8, hard: true, launched: true });
+      effects.burst({ type, attack, phase, point, direction, strength: 0.8, hard: true, launched: true });
       const visible = sprites.filter(sprite => sprite.visible);
       assert.ok(visible.length > 0, type);
       assert.ok(visible.every(sprite => sprite.isSprite && sprite.material.map.magFilter === NearestFilter));

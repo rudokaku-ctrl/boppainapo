@@ -57,14 +57,32 @@ export function createEffects(scene) {
     p.sprite.visible = true;
   }
 
-  function burst({ type, point, strength, attack, direction, hard, launched, blocked, heavy }) {
+  function burst({ type, point, strength, attack, direction, hard, launched, blocked, heavy, phase, shadow }) {
     const travel = direction ?? still;
+    if (type === 'shadow-trail' || (type === 'swing' && shadow)) {
+      emit('line', point, 0x8855cf, 0.38 + strength * 0.65, 0.13, still, travel);
+      emit('dust', point, 0x493062, 0.23 + strength * 0.48, 0.16, spread.copy(travel).multiplyScalar(-1.8));
+      if (type === 'shadow-trail') return;
+    }
+    if (type === 'shadow-vanish' || (type === 'special' && attack === 'teleport' && phase === 'warp')) {
+      const arriving = type === 'special';
+      emit('ring', point, 0xa971ff, 1.40, 0.27, still);
+      for (let i = 0; i < 12; i++) {
+        const angle = i * 2.4;
+        const height = (i % 6 - 2.5) * 0.18;
+        const radial = spread.set(Math.cos(angle) * 0.64, height, Math.sin(angle) * 0.64);
+        const particle = point.clone().addScaledVector(radial, arriving ? 1.10 : 0.24);
+        emit(i % 4 ? 'pixel' : 'dust', particle, i % 2 ? 0xb777ff : 0x321b52,
+          0.28 + i % 3 * 0.11, 0.19 + i % 4 * 0.025, radial.multiplyScalar(arriving ? -3.9 : 6.6));
+      }
+      return;
+    }
     const heat = { hook: 0x75f5ff, slam: 0xffab69, impact: 0xffca55, tackle: 0xff8755,
       spin: 0xffedaa, teleport: 0x7645b8, ultra: 0x87fbd3 }[attack] ?? 0xffdf65;
     if (type === 'special') {
       const color = heat;
       emit('ring', point, color, 0.68 + strength * 1.10, 0.30, still);
-      emit('star', point, attack === 'teleport' ? 0x352050 : 0xfff9d8, 0.45 + strength * 0.54, 0.19, still);
+      emit('star', point, 0xfff9d8, 0.45 + strength * 0.54, 0.19, still);
       for (let i = 0; i < 5; i++) {
         spread.set(Math.cos(i * 1.26), 0.5, Math.sin(i * 1.26)).multiplyScalar(2 * strength);
         emit('pixel', point, color, 0.31, 0.19 + i * 0.015, spread);

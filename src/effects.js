@@ -57,8 +57,17 @@ export function createEffects(scene) {
     p.sprite.visible = true;
   }
 
-  function burst({ type, point, strength, attack, direction, hard, launched, blocked, heavy, phase, shadow }) {
+  function burst({ type, point, strength, attack, direction, hard, launched, blocked, heavy, phase, shadow, color: accent }) {
     const travel = direction ?? still;
+    if (type === 'victory') {
+      emit('ring', point, accent, 0.52 + strength * 1.24, 0.29, still);
+      for (let i = 0; i < (strength >= 1 ? 9 : 5); i++) {
+        const angle = i * 2.4;
+        spread.set(Math.cos(angle) * 2.2, 0.55 + i % 3 * 0.61, Math.sin(angle) * 2.2);
+        emit(i % 2 ? 'star' : 'pixel', point, accent, 0.23 + 0.13 * strength, 0.25 + i % 3 * 0.05, spread);
+      }
+      return;
+    }
     if (type === 'shadow-trail' || (type === 'swing' && shadow)) {
       emit('line', point, 0x8855cf, 0.38 + strength * 0.65, 0.13, still, travel);
       emit('dust', point, 0x493062, 0.23 + strength * 0.48, 0.16, spread.copy(travel).multiplyScalar(-1.8));

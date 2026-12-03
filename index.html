@@ -18,6 +18,10 @@
       <p id="replay-angle"></p>
       <div id="ko-result" hidden><strong>KO</strong><p id="set-result" role="status"></p></div>
     </section>
+    <section id="victory-title" hidden aria-labelledby="victory-heading">
+      <h2 id="victory-heading"></h2>
+      <p id="victory-score"></p>
+    </section>
     <header id="hud" hidden aria-label="対戦状況">
       <div class="fighter you">
         <div class="fighter-label"><span id="player-name">YOU</span><b id="hp-you">100</b></div>
@@ -89,6 +93,7 @@
           <button id="practice-start" class="menu-alt" type="button" disabled>テストプレイ</button>
           <button id="display-mode" class="menu-alt" type="button">ウィンドウ表示を使う</button>
           <button id="restart" class="menu-alt" type="button" hidden>リスタート</button>
+          <button id="choose-again" class="menu-alt" type="button" hidden>キャラクター選択</button>
           <button id="secondary" class="menu-alt" type="button" hidden>終了</button>
         </div>
         <p id="status" role="status"></p>

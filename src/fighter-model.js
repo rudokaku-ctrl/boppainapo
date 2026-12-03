@@ -522,6 +522,18 @@ export function pineapple(scene, id) {
     ball(smile, line, [0, 0, -0.013], [0.137, 0.067, 0.033]);
     ball(smile, white, [0, 0.019, -0.039], [0.104, 0.024, 0.015]);
   }
+  let victorySmile = null;
+  if (id <= 1) {
+    const shape = new T.Shape();
+    shape.moveTo(-0.142, 0.029);
+    shape.quadraticCurveTo(0, -0.032, 0.142, 0.029);
+    shape.quadraticCurveTo(0.090, -0.082, 0, -0.078);
+    shape.quadraticCurveTo(-0.090, -0.082, -0.142, 0.029);
+    victorySmile = mesh(smile, new T.ShapeGeometry(shape), line, [0, 0, -0.052], [1, 1, 1]);
+    victorySmile.rotation.y = Math.PI;
+    ball(victorySmile, white, [0, -0.015, 0.004], [0.085, 0.012, 0.007]);
+    victorySmile.visible = false;
+  }
 
   const crown = new T.Group();
   crown.position.y = heavy ? redFruit.center + redFruit.height - 0.02 : swift ? 1.98 : holy ? 1.92 : 1.93;
@@ -562,7 +574,7 @@ export function pineapple(scene, id) {
     poseLeg(leg, fruit, 0);
     return leg;
   });
-  return { root, fruit, crown, legs, eyes, brows, aura: makeAura(fruit, id), shadowStyle: swift ? { scarf: makeScarf(fruit), iris } : null };
+  return { root, fruit, crown, legs, eyes, brows, smile, victorySmile, aura: makeAura(fruit, id), shadowStyle: swift ? { scarf: makeScarf(fruit), iris } : null };
 }
 
 const TUBE_ROWS = 27;

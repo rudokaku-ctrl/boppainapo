@@ -7,6 +7,7 @@ import { GAUGE_MAX } from './techniques.js';
 import { CHARACTERS, DEFAULT_CHARACTER } from './characters.js';
 import { createSeries } from './series.js';
 import { createKnockoutReplay } from './knockout.js';
+import { createVictory } from './victory.js';
 
 const select = id => document.getElementById(id);
 const game = select('game');
@@ -26,6 +27,9 @@ const characterStage = select('character-stage');
 const selectStart = select('select-start');
 const secondary = select('secondary');
 const restart = select('restart');
+const chooseAgain = select('choose-again');
+const victoryTitle = select('victory-title');
+const victoryScore = select('victory-score');
 const displayMode = select('display-mode');
 const rotatePrompt = select('rotate-prompt');
 const landscape = window.matchMedia('(orientation: landscape)');
@@ -50,7 +54,7 @@ const buttons = [false, false];
 const look = { yaw: 0, pitch: 0 };
 let match, view, audio, screen = 'title', starting = false, leaving = false, fallback = false;
 let timeBank = 0, previousFrame = 0, shake = 0, flash = 0, callUntil = 0, roundIntro = 0;
-let series = createSeries(), knockoutReplay = null;
+let series = createSeries(), knockoutReplay = null, victory = null;
 let selectedCharacter = null;
 let selectingPractice = false;
 let previewAge = 0;
@@ -84,7 +88,7 @@ function syncControlVisibility() {
   game.classList.toggle('is-touch', touchMode);
   const playing = screen === 'play';
   const regular = playing && !match?.specialIntro && !knockoutReplay;
-  controls.hud.hidden = screen === 'title' || screen === 'select' || !match || match.practice || Boolean(match.specialIntro) || Boolean(knockoutReplay);
+  controls.hud.hidden = !['play', 'pause'].includes(screen) || !match || match.practice || Boolean(match.specialIntro);
   practiceIndicator.hidden = !regular || !match?.practice;
   controls.grips.hidden = !regular || touchMode;
   touchSurface.hidden = touchPause.hidden = touchSpecial.hidden = !regular || !touchMode || rotationBlocked;
@@ -107,7 +111,7 @@ function canPlay() {
 }
 
 function syncOrientation() {
-  const blocked = touchMode && (screen === 'play' || screen === 'replay') && !landscape.matches;
+  const blocked = touchMode && ['play', 'replay', 'victory'].includes(screen) && !landscape.matches;
   if (rotationBlocked !== blocked) {
     rotationBlocked = blocked;
     clearInput();
@@ -197,6 +201,8 @@ function newRound(practice = false, character = DEFAULT_CHARACTER, keepSeries = 
   match = newMatch(Math.random, { practice, character });
   if (!keepSeries) series = createSeries();
   knockoutReplay = null;
+  victory = null;
+  victoryTitle.hidden = true;
   koPresentation.hidden = koResult.hidden = true;
   select(practice ? 'practice-technique-slot' : 'player-technique-slot').append(techniqueViews[0].hud);
   updateSetScore();
@@ -213,10 +219,11 @@ function newRound(practice = false, character = DEFAULT_CHARACTER, keepSeries = 
 
 function show(next) {
   screen = next;
-  overlay.hidden = next === 'play' || next === 'select' || next === 'replay';
+  overlay.hidden = ['play', 'select', 'replay', 'victory'].includes(next);
   overlay.dataset.screen = next;
   selection.hidden = next !== 'select';
   game.toggleAttribute('data-selecting', next === 'select');
+  if (next !== 'victory' && next !== 'result') victoryTitle.hidden = true;
   practiceStart.hidden = next !== 'title';
   controls.reticle.hidden = next !== 'play';
   syncOrientation();
@@ -224,6 +231,7 @@ function show(next) {
   syncDisplayLabel();
   displayMode.hidden = next === 'result';
   restart.hidden = next !== 'pause';
+  chooseAgain.hidden = next !== 'result';
   if (next === 'play') {
     primary.blur();
     practiceStart.blur();
@@ -234,8 +242,9 @@ function show(next) {
   if (next !== 'replay' && document.pointerLockElement === canvas) document.exitPointerLock();
   callout.textContent = '';
   status.textContent = '';
-  if (next === 'select' || next === 'replay') return;
+  if (next === 'select' || next === 'replay' || next === 'victory') return;
   secondary.hidden = next === 'title';
+  secondary.textContent = next === 'result' ? 'タイトルへ' : '終了';
   select('controls').hidden = select('touch-guide').hidden = next === 'result';
   select('landscape-hint').hidden = next === 'result';
   if (next === 'title') {
@@ -251,10 +260,7 @@ function show(next) {
     subtitle.textContent = 'リングに戻る準備はいい？';
     primary.textContent = match.practice ? 'テストプレイに戻る' : '対戦に戻る';
   } else {
-    const win = series.winner === 0;
-    headline.textContent = win ? 'WIN' : 'LOSE';
-    subtitle.textContent = `${series.scores.join(' – ')}　${win ? 'パイン対決、勝利！' : 'CPUの勝利'}`;
-    primary.textContent = 'もう一度';
+    primary.textContent = '再戦';
   }
 }
 
@@ -381,6 +387,7 @@ primary.addEventListener('click', () => {
   if (screen === 'title') openSelection(false);
   else void startFromClick();
 });
+chooseAgain.addEventListener('click', () => openSelection(false));
 practiceStart.addEventListener('click', () => openSelection(true));
 select('select-back').addEventListener('click', () => {
   if (starting) return;
@@ -612,8 +619,13 @@ function renderKnockout(dt) {
   knockoutReplay = null;
   koPresentation.hidden = true;
   if (series.winner !== null) {
-    show('result');
-    renderTechniques();
+    victory = createVictory({ winner: series.winner, scores: series.scores, fighters: match.fighters, hit: frame.hit,
+      poses: frame.poses, facing: frame.alternate, reducedMotion: reducedMotion.matches });
+    victoryTitle.style.setProperty('--victory-color', match.fighters[series.winner].character.accent);
+    select('victory-heading').textContent = victory.result;
+    victoryScore.textContent = `${victory.scores.join(' – ')}　${series.winner === 0 ? match.fighters[0].character.name : 'CPU'}の勝利`;
+    view.clearEffects();
+    show('victory');
   }
   else {
     series.nextSet();
@@ -623,11 +635,28 @@ function renderKnockout(dt) {
   }
 }
 
+function renderVictory(dt) {
+  const frame = victory.advance(rotationBlocked ? 0 : dt);
+  view.render(match, 'victory', look, rotationBlocked ? 0 : dt, 0, null, frame);
+  victoryTitle.hidden = !frame.showResult || rotationBlocked;
+  if (frame.beat !== undefined && match.fighters[frame.winner].character.id === 'red-palun') sound('hit', 0.24);
+  if (frame.resultBeat) introSound({ style: { notes: [262, 392, 523], wave: 'triangle' } }, true);
+  if (frame.actions && screen === 'victory') {
+    show('result');
+    primary.focus({ preventScroll: true });
+  }
+}
+
 function render(now) {
   const dt = Math.min((now - (previousFrame || now)) / 1000, 0.057);
   previousFrame = now;
   if (knockoutReplay) {
     renderKnockout(dt);
+    requestAnimationFrame(render);
+    return;
+  }
+  if (screen === 'victory' || screen === 'result') {
+    renderVictory(dt);
     requestAnimationFrame(render);
     return;
   }

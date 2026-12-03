@@ -7,7 +7,7 @@ const TITLE_HOLD = 0.83;
 const vector = ({ x, y, z }) => new Vector3(x, y, z);
 const UP = new Vector3(0, 1, 0);
 
-function capture(fighter) {
+function captureFighterPose(fighter) {
   return {
     position: fighterPosition(fighter), rotation: fighterRotation(fighter),
     leaves: fighter.leaves.clone(), grounded: fighter.grounded, wobble: fighter.wobble, landing: fighter.landing,
@@ -26,12 +26,12 @@ function blendPose(a, b, weight) {
 
 export function createKnockoutReplay(match) {
   const hit = match.knockout;
-  const frames = [match.fighters.map(capture)];
+  const frames = [match.fighters.map(captureFighterPose)];
   const count = hit.launched ? 43 : 31;
   for (let i = 0; i < count; i++) {
     match.advanceKnockout();
     match.advanceKnockout();
-    frames.push(match.fighters.map(capture));
+    frames.push(match.fighters.map(captureFighterPose));
   }
   const speed = hit.launched ? 0.44 : 0.52;
   const shotLength = IMPACT_HOLD + count * CAPTURE_INTERVAL / speed;

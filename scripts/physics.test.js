@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { createKnockoutReplay } from '../src/knockout.js';
 import { createSeries } from '../src/series.js';
+import { createVictory, frameVictoryCamera } from '../src/victory.js';
 import test from 'node:test';
-import { Quaternion, Vector3 } from 'three';
+import { PerspectiveCamera, Quaternion, Vector3 } from 'three';
 import { armTip, canControlFighter, fighterPosition, newMatch, preparePhysics, RING, shoulderPosition, STEP } from '../src/physics.js';
 import { CHARACTERS } from '../src/characters.js';
 import { centerAimDirection, directionToAim, firstPersonPosition } from '../src/aim.js';
@@ -732,6 +733,45 @@ test('both fighters can score a KO and the replay locks combat and reuses the sa
   assert.deepEqual(series.scores, [3, 2]);
   assert.equal(series.winner, 0);
   assert.equal(series.nextSet(), false);
+});
+
+test('all five victory dances use the final KO position and hold a distinct finish on either side', () => {
+  const finishes = new Set();
+  for (const character of CHARACTERS) {
+    for (const winner of [0, 1]) {
+      const fighters = [0, 1].map(id => ({ character: id === winner ? character : CHARACTERS[0],
+        stats: (id === winner ? character : CHARACTERS[0]).stats }));
+      const poses = [0, 1].map(i => ({ position: new Vector3(0.4, 0.86, i === winner ? -1 : 2.9),
+        rotation: new Quaternion(), leaves: new Vector3(), arms: [[], []] }));
+      const impact = new Vector3(0.9, 1.24, 0.34);
+      const scores = winner === 0 ? [3, 2] : [2, 3];
+      const scene = createVictory({ winner, scores, fighters, hit: { point: impact }, poses, facing: new Vector3(0, 0, 1) });
+      assert.equal(scene.result, winner === 0 ? 'YOU WIN' : 'YOU LOSE');
+      assert.deepEqual(scene.scores, scores);
+      assert.ok(scene.impact.equals(impact));
+      assert.deepEqual([scene.origin.x, scene.origin.z], [impact.x, impact.z]);
+      assert.equal(scene.advance(0).showResult, false);
+      const dance = scene.advance(1.48);
+      const finish = scene.advance(3);
+      const hold = scene.advance(2);
+      assert.notDeepEqual(dance.poses[winner].dance.arms, finish.poses[winner].dance.arms);
+      assert.deepEqual(dance.poses[1 - winner], finish.poses[1 - winner]);
+      assert.deepEqual(finish.poses, hold.poses);
+      assert.equal(finish.resultBeat, true);
+      assert.equal(hold.actions, true);
+      if (winner === 0) finishes.add(JSON.stringify(finish.poses[0].dance.arms));
+      for (const aspect of [16 / 9, 667 / 360]) {
+        const camera = new PerspectiveCamera(55, aspect);
+        frameVictoryCamera(camera, dance);
+        camera.updateMatrixWorld();
+        for (const { position } of dance.poses) {
+          const ndc = position.clone().project(camera);
+          assert.ok(Math.abs(ndc.x) < 1 && Math.abs(ndc.y) < 1);
+        }
+      }
+    }
+  }
+  assert.equal(finishes.size, 5);
 });
 
 test('practice has one fighter and allows real floor movement without combat', () => {

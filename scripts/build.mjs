@@ -7,17 +7,18 @@ const gameFiles = (await readdir(resolve('src/'), { withFileTypes: true }))
   .filter(file => file.isFile() && /\.(js|css)$/.test(file.name))
   .map(file => file.name).sort();
 const fingerprint = createHash('sha256');
-for (const name of ['package-lock.json', ...gameFiles.map(file => 'src/' + file)]) {
+for (const name of ['package-lock.json', 'src/audio/defense.wav', ...gameFiles.map(file => 'src/' + file)]) {
   fingerprint.update(name).update(await readFile(resolve(name)));
 }
 // All game modules share a versioned folder so cached releases cannot mix their imports.
 const assetPath = 'assets/' + fingerprint.digest('hex').slice(0, 12);
 const distAssets = 'dist/' + assetPath;
-await Promise.all(['game/', 'vendor/'].map(folder =>
+await Promise.all(['game/audio/', 'vendor/'].map(folder =>
   mkdir(resolve(distAssets + '/' + folder), { recursive: true })));
 
 const files = [
   ...gameFiles.map(file => ['src/' + file, 'game/' + file]),
+  ['src/audio/defense.wav', 'game/audio/defense.wav'],
   ['node_modules/three/build/three.module.js', 'vendor/three.module.js'],
   ['node_modules/three/build/three.core.js', 'vendor/three.core.js'],
   ['node_modules/three/LICENSE', 'vendor/three-LICENSE.txt'],

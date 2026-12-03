@@ -59,7 +59,7 @@ const setNumber = select('set-number');
 const keys = new Set();
 const buttons = [false, false];
 const look = { yaw: 0, pitch: 0 };
-let match, view, audio, screen = 'title', starting = false, leaving = false, fallback = false;
+let match, view, audio, guardBuffer, guardBufferPromise, screen = 'title', starting = false, leaving = false, fallback = false;
 let timeBank = 0, previousFrame = 0, shake = 0, flash = 0, callUntil = 0, roundIntro = 0;
 let series = createSeries(), knockoutReplay = null, setCelebration = null, victory = null;
 let network = false, localSeat = 0, lobby, pauseOwner, cutAt = 0, cutElapsed = 0;
@@ -176,6 +176,15 @@ function showTouchSensitivity() {
 function sound(type, strength) {
   if (!audio || audio.state !== 'running') return;
   const start = audio.currentTime;
+  if (type === 'guard' && guardBuffer) {
+    const source = audio.createBufferSource();
+    const volume = audio.createGain();
+    source.buffer = guardBuffer;
+    volume.gain.value = Math.min(0.8, 0.3 + strength * 0.35);
+    source.connect(volume).connect(audio.destination);
+    source.start(start);
+    return;
+  }
   const osc = audio.createOscillator();
   const volume = audio.createGain();
   const guard = type === 'guard';
@@ -367,6 +376,14 @@ async function startFromClick({ reset = false, practice = match?.practice ?? fal
     if (AudioContextClass) {
       audio ??= new AudioContextClass();
       audio.resume().catch(() => {});
+      guardBufferPromise ??= fetch(new URL('./audio/defense.wav', import.meta.url))
+        .then(response => {
+          if (!response.ok) throw new Error(`Defense sound: ${response.status}`);
+          return response.arrayBuffer();
+        })
+        .then(data => audio.decodeAudioData(data))
+        .then(buffer => { guardBuffer = buffer; })
+        .catch(() => {});
     }
   } catch {
     // The game remains playable without audio.

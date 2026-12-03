@@ -59,7 +59,10 @@ const setNumber = select('set-number');
 const keys = new Set();
 const buttons = [false, false];
 const look = { yaw: 0, pitch: 0 };
-let match, view, audio, guardBuffer, guardBufferPromise, screen = 'title', starting = false, leaving = false, fallback = false;
+let match, view, audio, soundBufferPromise, screen = 'title', starting = false, leaving = false, fallback = false;
+const soundBuffers = {};
+const soundFiles = { guard: 'defense.wav', jab: 'punch.wav', hook: 'side-swing.wav', slam: 'down-swing.wav' };
+const soundOffsets = { hook: 0.125, slam: 0.155 };
 let timeBank = 0, previousFrame = 0, shake = 0, flash = 0, callUntil = 0, roundIntro = 0;
 let series = createSeries(), knockoutReplay = null, setCelebration = null, victory = null;
 let network = false, localSeat = 0, lobby, pauseOwner, cutAt = 0, cutElapsed = 0;
@@ -173,16 +176,17 @@ function showTouchSensitivity() {
   touchSensitivitySlider.setAttribute('aria-valuetext', value);
 }
 
-function sound(type, strength) {
+function sound(type, strength, attack) {
   if (!audio || audio.state !== 'running') return;
   const start = audio.currentTime;
-  if (type === 'guard' && guardBuffer) {
+  const sample = type === 'guard' ? 'guard' : type === 'hit' ? attack : undefined;
+  if (sample && soundBuffers[sample]) {
     const source = audio.createBufferSource();
     const volume = audio.createGain();
-    source.buffer = guardBuffer;
+    source.buffer = soundBuffers[sample];
     volume.gain.value = Math.min(0.8, 0.3 + strength * 0.35);
     source.connect(volume).connect(audio.destination);
-    source.start(start);
+    source.start(start, soundOffsets[sample] ?? 0);
     return;
   }
   const osc = audio.createOscillator();
@@ -376,14 +380,15 @@ async function startFromClick({ reset = false, practice = match?.practice ?? fal
     if (AudioContextClass) {
       audio ??= new AudioContextClass();
       audio.resume().catch(() => {});
-      guardBufferPromise ??= fetch(new URL('./audio/defense.wav', import.meta.url))
-        .then(response => {
-          if (!response.ok) throw new Error(`Defense sound: ${response.status}`);
-          return response.arrayBuffer();
-        })
-        .then(data => audio.decodeAudioData(data))
-        .then(buffer => { guardBuffer = buffer; })
-        .catch(() => {});
+      soundBufferPromise ??= Promise.all(Object.entries(soundFiles).map(async ([name, file]) => {
+        try {
+          const response = await fetch(new URL(`./audio/${file}`, import.meta.url));
+          if (!response.ok) return;
+          soundBuffers[name] = await audio.decodeAudioData(await response.arrayBuffer());
+        } catch {
+          // Keep the synthesized sound if an audio asset is unavailable.
+        }
+      }));
     }
   } catch {
     // The game remains playable without audio.
@@ -682,7 +687,7 @@ function handleReports(reports) {
       if (report.largeKnockback) shake = Math.max(shake, report.strength * 0.64);
     }
     if (report.type !== 'hit' && report.type !== 'guard') continue;
-    sound(report.type, report.strength);
+    sound(report.type, report.strength, report.blocked ? undefined : report.attack);
     if (report.defender === localSeat && report.type === 'hit' && !report.largeKnockback) shake = 0;
     else if (report.type === 'guard' || report.largeKnockback) {
       shake = Math.max(shake, report.strength * (report.defender === localSeat ? 1 : 0.48));

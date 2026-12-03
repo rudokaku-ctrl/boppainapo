@@ -124,6 +124,12 @@
           <button id="secondary" class="menu-alt" type="button" hidden>終了</button>
         </div>
         <p id="status" role="status"></p>
+        <div id="touch-sensitivity-settings" hidden>
+          <label for="touch-sensitivity">視点感度</label>
+          <output id="touch-sensitivity-value" for="touch-sensitivity">100%</output>
+          <input id="touch-sensitivity" type="range" min="50" max="200" step="5" value="100" aria-valuetext="100%">
+          <button id="touch-sensitivity-reset" type="button" class="menu-alt">標準に戻す</button>
+        </div>
         <dl id="controls" class="desktop-guide">
           <div><dt>床を狙って腕を伸ばす</dt><dd>拳が床を掴んだら離して引き寄せる</dd></div>
           <div><dt>Space</dt><dd>満タン時にスペシャル技を発動</dd></div>

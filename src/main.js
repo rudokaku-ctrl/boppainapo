@@ -1,7 +1,7 @@
 import { canAimFighter, canControlFighter, newMatch, preparePhysics, STEP } from './physics.js';
 import { createView } from './visuals.js';
 import { clampViewPitch, GAME_KEYS, readControls } from './input.js';
-import { bindTouchPad, createTouchInput, isTouchPointer } from './touch.js';
+import { bindTouchPad, createTouchInput, createTouchSensitivity, DEFAULT_TOUCH_SENSITIVITY, isTouchPointer } from './touch.js';
 import { createDisplay } from './display.js';
 import { GAUGE_MAX } from './techniques.js';
 import { CHARACTERS, DEFAULT_CHARACTER } from './characters.js';
@@ -15,6 +15,10 @@ const select = id => document.getElementById(id);
 const game = select('game');
 const canvas = select('arena');
 const touchSurface = select('touch-controls');
+const touchSensitivitySettings = select('touch-sensitivity-settings');
+const touchSensitivitySlider = select('touch-sensitivity');
+const touchSensitivityValue = select('touch-sensitivity-value');
+const touchSensitivity = createTouchSensitivity();
 const touchPause = select('touch-pause');
 const touchSpecial = select('touch-special');
 const specialIcon = select('special-icon');
@@ -94,6 +98,7 @@ const specialPhaseText = { strike: '攻撃', return: '拳を戻す', reset: '右
 
 function syncControlVisibility() {
   game.classList.toggle('is-touch', touchMode);
+  touchSensitivitySettings.hidden = !touchMode || (screen !== 'title' && screen !== 'pause');
   const playing = screen === 'play';
   const regular = playing && !match?.specialIntro && !knockoutReplay;
   controls.hud.hidden = !['play', 'pause'].includes(screen) || !match || match.practice || Boolean(match.specialIntro);
@@ -158,6 +163,13 @@ function handleFullscreenChange() {
 function turn(dx, dy, yawRate, pitchRate) {
   look.yaw -= dx * yawRate;
   look.pitch = clampViewPitch(look.pitch - dy * pitchRate);
+}
+
+function showTouchSensitivity() {
+  touchSensitivitySlider.value = touchSensitivity.percent;
+  const value = `${touchSensitivity.percent}%`;
+  touchSensitivityValue.value = value;
+  touchSensitivitySlider.setAttribute('aria-valuetext', value);
 }
 
 function sound(type, strength) {
@@ -407,6 +419,15 @@ landscape.addEventListener('change', () => {
 document.addEventListener('fullscreenchange', handleFullscreenChange);
 document.addEventListener('webkitfullscreenchange', handleFullscreenChange);
 displayMode.addEventListener('click', changeDisplay);
+touchSensitivitySlider.addEventListener('input', () => {
+  touchSensitivity.set(touchSensitivitySlider.valueAsNumber);
+  showTouchSensitivity();
+});
+select('touch-sensitivity-reset').addEventListener('click', () => {
+  touchSensitivity.set(DEFAULT_TOUCH_SENSITIVITY);
+  showTouchSensitivity();
+});
+showTouchSensitivity();
 touchPause.addEventListener('click', () => { if (screen === 'play') requestPause(); });
 select('lan-open').addEventListener('click', () => { show('lan'); lan.show(); });
 select('lan-back').addEventListener('click', quitMatch);
@@ -835,7 +856,10 @@ function render(now) {
   if (screen === 'play' && !rotationBlocked) {
     if (touchMode) {
       const delta = touch.consumeLook();
-      if (canPlay() && canAimFighter(own())) turn(delta.x, delta.y, 0.006, 0.005);
+      if (canPlay() && canAimFighter(own())) {
+        const scale = touchSensitivity.percent / 100;
+        turn(delta.x * scale, delta.y * scale, 0.006, 0.005);
+      }
     }
     if (network) {
       lan.sync(now);

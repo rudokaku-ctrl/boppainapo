@@ -113,6 +113,15 @@ dd { margin: 0; font-size: .9rem; font-weight: 700; }
 #touch-guide, #landscape-hint { display: none; }
 #game.is-touch .desktop-guide { display: none; }
 #game.is-touch #touch-guide { display: grid; }
+#touch-sensitivity-settings {
+  display: grid; grid-template-columns: minmax(100px, 1fr) auto; align-items: center;
+  gap: 3px 12px; width: min(100%, 315px); margin-top: 14px; text-align: left;
+}
+#overlay[data-screen=pause] #touch-sensitivity-settings { margin-inline: auto; }
+#touch-sensitivity-settings label { font-size: .9rem; font-weight: 900; }
+#touch-sensitivity-value { justify-self: end; color: var(--mint); font-weight: 950; font-variant-numeric: tabular-nums; }
+#touch-sensitivity { width: 100%; min-height: 36px; margin: 0; accent-color: var(--mint); touch-action: pan-y; }
+#touch-sensitivity-reset { border-radius: 5px; min-height: 36px; padding: 4px 9px; font-size: .8rem; font-weight: 800; }
 #game.is-touch {
   --safe-left: max(12px, calc(env(safe-area-inset-left) + 8px));
   --safe-right: max(12px, calc(env(safe-area-inset-right) + 8px));

@@ -1,4 +1,26 @@
 const roles = new Set(['look', 'left', 'right']);
+const sensitivityKey = 'boppainapo-touch-sensitivity';
+export const DEFAULT_TOUCH_SENSITIVITY = 100;
+const validSensitivity = percent => percent >= 50 && percent <= 200 && percent % 5 === 0;
+
+export function createTouchSensitivity(storage) {
+  let percent = DEFAULT_TOUCH_SENSITIVITY;
+  try {
+    storage ??= globalThis.localStorage;
+    const saved = Number(storage?.getItem(sensitivityKey));
+    if (validSensitivity(saved)) percent = saved;
+  } catch {
+    // Keep the default when browser storage is unavailable.
+  }
+  return {
+    get percent() { return percent; },
+    set(value) {
+      if (!Number.isFinite(value) || !validSensitivity(value)) return;
+      percent = value;
+      try { storage?.setItem(sensitivityKey, String(percent)); } catch { /* Keep the current session's setting. */ }
+    },
+  };
+}
 
 export function createTouchInput() {
   const contacts = new Map();

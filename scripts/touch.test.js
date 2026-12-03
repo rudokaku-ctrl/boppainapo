@@ -1,6 +1,24 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { bindTouchPad, createTouchInput } from '../src/touch.js';
+import { bindTouchPad, createTouchInput, createTouchSensitivity } from '../src/touch.js';
+
+test('touch view sensitivity keeps the default, saves valid choices and works without storage', () => {
+  let saved = '25';
+  const storage = { getItem: () => saved, setItem: (_key, value) => { saved = value; } };
+  const preference = createTouchSensitivity(storage);
+  assert.equal(preference.percent, 100);
+  preference.set(175);
+  preference.set(NaN);
+  preference.set(205);
+  assert.equal(createTouchSensitivity(storage).percent, 175);
+  const unavailable = createTouchSensitivity({
+    getItem() { throw new Error('Storage disabled'); },
+    setItem() { throw new Error('Storage disabled'); },
+  });
+  assert.equal(unavailable.percent, 100);
+  unavailable.set(50);
+  assert.equal(unavailable.percent, 50);
+});
 
 test('arm drags keep their initial glove held after leaving the button', () => {
   const input = createTouchInput();

@@ -193,7 +193,7 @@ for (const character of CHARACTERS) {
       let contact = false;
       for (let i = 0; i < 115 && !contact; i++) {
         match.step(state, false);
-        contact = Boolean(player.arms[1].grip);
+        contact = player.arms[1].planted && player.arms[1].extension > 0.28 && match.time - player.arms[1].bounceAt >= 0.09;
       }
       assert.ok(contact, 'floor grip');
       state.held[1] = false;
@@ -293,7 +293,7 @@ function pitchOver(match, controls, target, duration) {
   }
 }
 
-test('aiming down only moves the view; alternating held gloves grip ahead and pull the body', () => {
+test('aiming down alone does not move the body, and alternating floor releases pull it forward', () => {
   const match = newMatch(seeded(), { practice: true });
   const [player] = match.fighters;
   const controls = input();
@@ -308,27 +308,22 @@ test('aiming down only moves the view; alternating held gloves grip ahead and pu
     for (const side of [0, 1, 0]) {
       const arm = player.arms[side];
       controls.held[side] = true;
-      const bodyStart = fighterPosition(player).z;
-      let plant;
-      let travel = 0;
-      for (let frame = 0; frame < 82; frame++) {
-        match.step(controls, false);
-        const speed = player.body.linvel();
-        assert.ok(Math.hypot(speed.x, speed.z) <= 4.71);
-        if (!arm.grip) continue;
-        assert.ok(arm.planted);
-        plant ??= arm.grip.point.clone();
-        assert.ok(arm.grip.point.equals(plant));
-        assert.ok(pos(armTip(arm).link).distanceTo(plant) < 0.32);
-        travel = Math.max(travel, bodyStart - fighterPosition(player).z);
-      }
-      assert.ok(plant && plant.z < bodyStart - 0.75);
-      assert.ok(travel > 0.27);
+      stepFor(match, controls, 0.48);
+      assert.ok(arm.planted);
+      assert.equal(arm.grip, null);
+      const before = fighterPosition(player).z;
+      const plant = pos(armTip(arm).link);
+      assert.ok(plant.z < before - 0.75);
       controls.held[side] = false;
       match.step(controls, false);
-      assert.equal(arm.grip?.releasing, true);
-      stepFor(match, controls, 0.38);
+      assert.equal(arm.phase, 'grip-release');
+      assert.ok(arm.grip.point.equals(plant));
+      for (let i = 0; i < 46; i++) {
+        if (arm.grip) assert.ok(Math.hypot(player.body.linvel().x, player.body.linvel().z) <= 4.71);
+        match.step(controls, false);
+      }
       assert.equal(arm.grip, null);
+      assert.ok(before - fighterPosition(player).z > 0.20);
     }
     assert.ok(fighterPosition(player).z < start.z - 0.77);
   } finally {
@@ -336,17 +331,27 @@ test('aiming down only moves the view; alternating held gloves grip ahead and pu
   }
 });
 
-test('releasing a planted glove preserves the floor anchor and pulls the fighter toward it', () => {
+test('a held glove slides across the floor and grips its latest position on release', () => {
   const match = newMatch(seeded(), { practice: true });
   const [player] = match.fighters;
-  const controls = { ...input(), yaw: 1.10, pitch: -0.66 };
+  const controls = { ...input(), yaw: 0.15, pitch: -0.78 };
   const arm = player.arms[0];
+  const tip = armTip(arm);
   try {
     stepFor(match, controls, 0.54);
     controls.held[0] = true;
-    for (let i = 0; i < 90 && !arm.grip; i++) match.step(controls, false);
-    assert.ok(arm.grip);
-    const point = arm.grip.point.clone();
+    stepFor(match, controls, 0.45);
+    assert.ok(arm.planted);
+    const firstContact = pos(tip.link);
+    for (let i = 0; i < 54; i++) {
+      controls.yaw += 0.018;
+      match.step(controls, false);
+      assert.equal(arm.grip, null);
+      assert.ok(tip.collider.friction() < 0.25);
+    }
+    assert.ok(arm.planted);
+    const point = pos(tip.link);
+    assert.ok(point.distanceTo(firstContact) > 0.55, 'the held glove must be repositionable on the floor');
     const start = fighterPosition(player);
     const towards = point.clone().sub(start).setY(0).normalize();
 
@@ -354,7 +359,8 @@ test('releasing a planted glove preserves the floor anchor and pulls the fighter
     controls.pitch = 0;
     for (let i = 0; i < 18; i++) {
       match.step(controls, false);
-      assert.ok(arm.planted && arm.grip?.releasing);
+      assert.ok(arm.planted && arm.grip);
+      assert.ok(tip.collider.friction() > 3);
       assert.ok(arm.grip.point.equals(point));
       assert.ok(pos(armTip(arm).link).distanceTo(point) < 0.30);
     }
@@ -382,8 +388,8 @@ test('both arms lift clear of the floor and settle back into guard for every fig
         stepFor(match, controls, 0.50);
         const guard = pos(fist.link).sub(shoulderPosition(fighter, arm));
         controls.held[side] = true;
-        for (let i = 0; i < 110 && !arm.grip; i++) match.step(controls, false);
-        assert.ok(arm.planted && arm.grip, `${character.id} arm ${side} grips`);
+        stepFor(match, controls, 0.50);
+        assert.ok(arm.planted && !arm.grip, `${character.id} arm ${side} touches and slides`);
         controls.held[side] = false;
         let returned = false;
         let liftTime;
@@ -391,6 +397,7 @@ test('both arms lift clear of the floor and settle back into guard for every fig
         let previous;
         for (let i = 1; i < 96; i++) {
           match.step(controls, false);
+          if (i === 1) assert.equal(arm.phase, 'grip-release');
           const tip = pos(fist.link);
           if (arm.phase === 'return') returnTime ??= i * STEP;
           if (returnTime && tip.y > fist.radius + 0.13) liftTime ??= i * STEP;
@@ -444,17 +451,15 @@ test('aiming farther places the glove farther away and yields a longer pull', ()
       controls.pitch = pitch;
       stepFor(match, controls, 0.5);
       controls.held[1] = true;
-      let reach;
-      let bodyAtGrip;
-      let travel = 0;
-      for (let frame = 0; frame < 100; frame++) {
-        match.step(controls, false);
-        const arm = player.arms[1];
-        if (!arm.grip) continue;
-        bodyAtGrip ??= fighterPosition(player).z;
-        reach ??= bodyAtGrip - arm.grip.point.z;
-        travel = Math.max(travel, bodyAtGrip - fighterPosition(player).z);
-      }
+      stepFor(match, controls, 0.53);
+      const arm = player.arms[1];
+      assert.ok(arm.planted && !arm.grip);
+      const bodyAtGrip = fighterPosition(player).z;
+      controls.held[1] = false;
+      match.step(controls, false);
+      const reach = bodyAtGrip - arm.grip.point.z;
+      stepFor(match, controls, 0.30);
+      const travel = bodyAtGrip - fighterPosition(player).z;
       return { reach, travel };
     } finally {
       match.free();
@@ -632,7 +637,7 @@ test('an angled reticle punch damages an opponent above or below the launch poin
   }
 });
 
-test('a slow plant grips; a fast downward strike rebounds and both gloves can lift the body', () => {
+test('a slow plant stays on the floor; a fast downward strike rebounds and both gloves can lift the body', () => {
   function strike(duration, held) {
     const match = newMatch(seeded(), { practice: true });
     const [player] = match.fighters;
@@ -813,6 +818,8 @@ test('practice has one fighter and allows real floor movement without combat', (
     controls.held[1] = true;
     const events = [];
     for (let frame = 0; frame < 84; frame++) events.push(...match.step(controls));
+    controls.held[1] = false;
+    for (let frame = 0; frame < 30; frame++) events.push(...match.step(controls));
     assert.ok(events.some(event => event.type === 'floor'));
     assert.ok(events.every(event => event.type !== 'hit' && event.type !== 'guard'));
     assert.ok(Math.abs(fighterPosition(player).z - before) > 0.03 || fighterPosition(player).y > 1.0);

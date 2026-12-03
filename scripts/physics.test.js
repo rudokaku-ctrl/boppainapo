@@ -555,6 +555,33 @@ test('both fists launch toward the center ray in level, rising, falling and diag
   }
 });
 
+test('both gloves can follow a smooth upward look after a level punch has extended', () => {
+  for (const side of [0, 1]) {
+    const match = newMatch(seeded(), { practice: true });
+    const [fighter] = match.fighters;
+    const arm = fighter.arms[side];
+    const controls = { ...input(), held: [false, false] };
+    const relativeHeight = () => pos(armTip(arm).link).y - shoulderPosition(fighter, arm).y;
+    try {
+      stepFor(match, controls, 0.55);
+      controls.held[side] = true;
+      stepFor(match, controls, 0.45);
+      const level = relativeHeight();
+      const launchDirection = arm.strikeDirection.clone();
+      for (let i = 1; i <= 40; i++) {
+        controls.pitch = Math.PI / 6 * i / 40;
+        match.step(controls, false);
+        if (i === 1) assert.ok(Math.abs(relativeHeight() - level) < 0.08, 'the glove should trail the view');
+      }
+      stepFor(match, controls, 0.18);
+      assert.ok(relativeHeight() > level + 0.65, `glove ${side} lift: ${relativeHeight() - level}`);
+      assert.equal(arm.extension, 1);
+      assert.ok(arm.strikeDirection.equals(launchDirection));
+      assert.ok(pos(armTip(arm).collider).distanceTo(pos(armTip(arm).link)) < 1e-5);
+    } finally { match.free(); }
+  }
+});
+
 test('the center ray falls back to facing if the aim point is near or behind the shoulder', () => {
   const origin = new Vector3(1, 2, 3);
   const forward = centerAimDirection(Math.PI, 0.2);

@@ -88,7 +88,7 @@ function makeFighter(world, contacts, id, z, yaw, character) {
   for (const side of [-1, 1]) {
     const arm = { side, phase: 'guard', extension: 0, planted: false, links: [], attackAttempt: null, guardContacts: new Set(),
       aimPitch: 0, aimYaw: yaw, attack: 'jab', attackTime: 0, extensionRate: 0, fistScale: 1, fistGroup,
-      strikeDirection: null, heldSince: 0, lastYaw: yaw, lastPitch: 0, holding: false,
+      strikeDirection: null, launchPitch: 0, heldSince: 0, lastYaw: yaw, lastPitch: 0, holding: false,
       aimedAtOpponent: false,
       grip: null, wantsGrip: false, usedGrip: false, nextGrip: 0, nextTrail: 0, nextDust: 0,
       bounceAt: -Infinity, anchor: v(side * 0.50 * width, 0.64 * height, -0.20 * depth) };
@@ -251,9 +251,10 @@ function steerAimedArm(fighter, arm, held, yaw, pitch, time, floor, pickAim) {
   const down = Math.max(0, -tilt);
   const fresh = held && !arm.holding;
   if (fresh) arm.heldSince = time;
+  const heldTime = time - arm.heldSince;
   const flick = Math.max(Math.abs(wrap(yaw - arm.lastYaw)), arm.lastPitch - pitch) > 0.055;
   const swing = held && arm.extension > 0.30 && (down > 0.16 || Math.abs(turn) > 0.20);
-  if (swing && (!pickAim || (!arm.aimedAtOpponent && time - arm.heldSince > 0.22 && flick))) {
+  if (swing && (!pickAim || (!arm.aimedAtOpponent && heldTime > 0.22 && flick))) {
     arm.attack = down > Math.abs(turn) * 0.82 ? 'slam' : 'hook';
     arm.attackTime = time + 0.24;
     // A deliberate follow-up swing is a separate gesture from the straight punch.
@@ -264,6 +265,7 @@ function steerAimedArm(fighter, arm, held, yaw, pitch, time, floor, pickAim) {
   const aimed = fresh && pickAim ? pickAim() : null;
   if (fresh) {
     arm.attack = 'jab';
+    arm.launchPitch = pitch;
     arm.aimedAtOpponent = Boolean(aimed?.opponent);
     arm.strikeDirection = aimed && (!floor || pitch >= GRIP_PITCH || aimed.opponent)
       ? directionToAim(shoulderPosition(fighter, arm), aimed.point, aimed.forward) : null;
@@ -278,7 +280,7 @@ function steerAimedArm(fighter, arm, held, yaw, pitch, time, floor, pickAim) {
   const follow = 1 - Math.exp(-STEP * (25 - arm.extension * 8) * fighter.stats.response * (fighter.grounded ? 1 : fighter.stats.air));
   arm.aimYaw += turn * follow;
   arm.aimPitch += tilt * follow;
-  const floorRelease = floor && !arm.aimedAtOpponent && time - arm.heldSince > 0.25;
+  const floorRelease = floor && !arm.aimedAtOpponent && heldTime > 0.25;
   // Blend into the separate floor-grab motion after a sustained look down.
   const strikeWeight = floorRelease ? clamp((pitch + 0.68) / 0.54, 0, 1) : 1;
   arm.wantsGrip = held && floor && pitch < GRIP_PITCH && (!arm.strikeDirection || floorRelease);
@@ -293,10 +295,17 @@ function steerAimedArm(fighter, arm, held, yaw, pitch, time, floor, pickAim) {
   } else if (!arm.wantsGrip || (arm.grip && time >= arm.grip.until)) {
     arm.grip = null;
   }
+  let strikeDirection = arm.strikeDirection;
+  // Keep the initial punch on its launch ray, then let the held arm lift with the view.
+  const lift = Math.max(0, arm.aimPitch - arm.launchPitch) * clamp((heldTime - 0.18) / 0.10, 0, 1);
+  if (strikeDirection && lift > 0) {
+    const right = v(-strikeDirection.z, 0, strikeDirection.x).normalize();
+    strikeDirection = strikeDirection.clone().applyAxisAngle(right, lift);
+  }
   steerArm(fighter, arm, held, {
     yaw: arm.aimYaw, pitch: arm.aimPitch, floor: arm.wantsGrip,
     swing: arm.attack === 'slam' ? Math.min(43, down * 75) : 0,
-    strikeDirection: arm.strikeDirection, strikeWeight,
+    strikeDirection, strikeWeight,
   });
 }
 

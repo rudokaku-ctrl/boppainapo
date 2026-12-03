@@ -310,7 +310,7 @@ function steerAimedArm(fighter, arm, held, yaw, pitch, time, floor, pickAim) {
   });
 }
 
-function stance(fighter, targetYaw, recovering = false) {
+function stance(fighter, targetYaw, recovering = false, idle = false) {
   const rotation = fighterRotation(fighter);
   const up = UP.clone().applyQuaternion(rotation);
   const forward = v(0, 0, -1).applyQuaternion(rotation);
@@ -319,6 +319,11 @@ function stance(fighter, targetYaw, recovering = false) {
   const axis = v().crossVectors(up, UP);
   if (axis.lengthSq() < 0.01 && up.y < 0) axis.set(1, 0, 0);
   const angular = from(fighter.body.angvel());
+  if (idle && fighter.grounded && fighter.arms.every(arm => arm.phase === 'guard')) {
+    // The resting gloves load the front of the torso. Give the grounded guard more support.
+    const support = axis.clone().multiplyScalar(220).addScaledVector(angular, -23).setY(0);
+    fighter.body.applyTorqueImpulse(support.clampLength(0, 95).multiplyScalar(fighter.body.mass() * STEP * 0.24), true);
+  }
   const correction = axis.multiplyScalar(recovering ? 53 : 39).addScaledVector(angular, -6.9);
   correction.y = 8.5 * turn - angular.y * (recovering ? 3.6 : 4.2);
   fighter.body.applyTorqueImpulse(correction.clampLength(0, 52).multiplyScalar(fighter.body.mass() * STEP * 0.24), true);
@@ -482,7 +487,7 @@ function driveCpu(cpu, player, time, ai, random) {
   cpu.yaw += clamp(wrap(facing - cpu.yaw), -7.5 * STEP, 7.5 * STEP);
   const attackPitch = ai.move > 0.78 ? ai.height + 0.52 - clamp((attackAge - 0.18) * 13, 0, 0.93) : ai.height;
   cpu.pitch += ((attacking ? attackPitch : 0) - cpu.pitch) * STEP * 9;
-  stance(cpu, cpu.yaw);
+  stance(cpu, cpu.yaw, false, !attacking && !stroke);
   cpu.arms.forEach((arm, side) => {
     if (stroke?.side !== side) {
       steerAimedArm(cpu, arm, attacking && side === ai.side && time > ai.guard, target + swing, cpu.pitch, time, false);
@@ -1025,7 +1030,8 @@ export function newMatch(random = Math.random, { practice = false, character = D
           if (Number.isFinite(input.pitch)) player.pitch = input.pitch;
         }
         if (player.phase === 'ready') {
-          if (player.special?.phase !== 'spin') stance(player, player.special?.yaw ?? player.yaw);
+          if (player.special?.phase !== 'spin') stance(player, player.special?.yaw ?? player.yaw,
+            false, !player.special && !input.held.some(Boolean));
         }
       }
       let aimed;
@@ -1055,7 +1061,7 @@ export function newMatch(random = Math.random, { practice = false, character = D
       } else if (winner === null && cpuActive) {
         driveCpu(cpu, player, time, ai, random);
       } else {
-        stance(cpu, cpu.yaw);
+        stance(cpu, cpu.yaw, false, true);
         cpu.arms.forEach(arm => steerAimedArm(cpu, arm, false, cpu.yaw, 0, time, false));
       }
       driveSpecial(cpu, rivalInput ?? { held: [false, false] });

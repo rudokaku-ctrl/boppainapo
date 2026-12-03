@@ -5,7 +5,7 @@ import { createVictory, frameVictoryCamera } from '../src/victory.js';
 import { createSetCelebration, frameSetCamera, setParticlePosition, SET_CELEBRATION_DURATION } from '../src/set-celebration.js';
 import test from 'node:test';
 import { PerspectiveCamera, Quaternion, Vector3 } from 'three';
-import { armTip, canControlFighter, fighterPosition, newMatch, preparePhysics, RING, shoulderPosition, STEP } from '../src/physics.js';
+import { armTip, canControlFighter, fighterPosition, fighterRotation, newMatch, preparePhysics, RING, shoulderPosition, STEP } from '../src/physics.js';
 import { CHARACTERS } from '../src/characters.js';
 import { centerAimDirection, directionToAim, firstPersonPosition } from '../src/aim.js';
 
@@ -23,6 +23,28 @@ const seeded = () => {
   let seed = 1234;
   return () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32);
 };
+
+test('every fighter stays upright when both players leave the controls idle', () => {
+  for (const character of CHARACTERS) {
+    const match = newMatch(seeded(), { character, opponent: character });
+    const controls = [input(), { ...input(), yaw: Math.PI }];
+    const starts = match.fighters.map(fighterPosition);
+    try {
+      let upright = 1;
+      let drift = 0;
+      for (let frame = 0; frame < 12 * 120; frame++) {
+        match.step(controls[0], false, controls[1]);
+        for (const fighter of match.fighters) {
+          upright = Math.min(upright, new Vector3(0, 1, 0).applyQuaternion(fighterRotation(fighter)).y);
+          drift = Math.max(drift, fighterPosition(fighter).sub(starts[fighter.id]).setY(0).length());
+          assert.equal(fighter.phase, 'ready', character.id);
+        }
+      }
+      assert.ok(upright > 0.97, `${character.id} upright ${upright}`);
+      assert.ok(drift < 0.22, `${character.id} drift ${drift}`);
+    } finally { match.free(); }
+  }
+});
 
 test('left extension is independent, lags mouse aim, and retracts on release', () => {
   const match = newMatch(seeded());

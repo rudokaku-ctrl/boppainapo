@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { Quaternion, Vector3 } from 'three';
+import { Euler, Quaternion, Vector3 } from 'three';
 import { armTip, canAimFighter, fighterPosition, newMatch, preparePhysics, RING, shoulderPosition, STEP, SUPER_FLY_DURATION } from '../src/physics.js';
 import { chargeForContact, createTechniqueGauge, GAUGE_MAX } from '../src/techniques.js';
 import { CHARACTERS } from '../src/characters.js';
@@ -309,33 +309,36 @@ test('a tackle damages an ascending Green Pple without interrupting Super Fly', 
   } finally { match.free(); }
 });
 
-test('Super Fly keeps both fists extended and sweeps them clockwise regardless of arm input', () => {
+test('Super Fly keeps both fists in front and spins clockwise in the current view plane', () => {
   const match = newMatch(() => 0.16, { practice: true, character: CHARACTERS[1] });
   const [player] = match.fighters;
   try {
     fillGauge(match);
     prepareSpecial(match);
-    const previous = [null, null];
-    const sweep = [0, 0];
+    let previous;
+    let sweep = 0;
     const frames = Math.round(SUPER_FLY_DURATION / STEP);
     for (let i = 0; i < frames; i++) {
-      match.step({ ...idle, yaw: (i % 48) * 0.02, held: [i % 3 === 0, false] }, false);
+      const yaw = 0.5 + 0.38 * Math.sin(i * 0.012);
+      const pitch = -0.12 + 0.32 * Math.sin(i * 0.019);
+      match.step({ yaw, pitch, held: [i % 3 === 0, false] }, false);
+      const toView = new Quaternion().setFromEuler(new Euler(pitch, yaw, 0, 'YXZ')).invert();
       for (const [index, arm] of player.arms.entries()) {
         assert.equal(arm.extension, 1);
         assert.equal(arm.phase, 'special');
         if (i < 60) continue;
-        const fist = position(armTip(arm).link.translation()).sub(fighterPosition(player));
-        assert.ok(Math.hypot(fist.x, fist.z) > 2.9);
-        const angle = Math.atan2(fist.z, fist.x);
-        if (previous[index] !== null) {
-          const delta = angle - previous[index];
-          sweep[index] += Math.atan2(Math.sin(delta), Math.cos(delta));
-        }
-        previous[index] = angle;
+        const fist = position(armTip(arm).link.translation()).sub(shoulderPosition(player, arm)).applyQuaternion(toView);
+        assert.ok(fist.z < -2.75, `glove ${index} needs forward reach at frame ${i}: ${fist.z}`);
       }
+      if (i < 60) continue;
+      const [left, right] = player.arms.map(arm => position(armTip(arm).link.translation()).sub(shoulderPosition(player, arm)));
+      const axis = right.sub(left).applyQuaternion(toView);
+      assert.ok(Math.abs(axis.z) < 0.65, 'the two fists should share the view plane');
+      const angle = Math.atan2(axis.y, axis.x);
+      if (previous !== undefined) sweep += Math.atan2(Math.sin(angle - previous), Math.cos(angle - previous));
+      previous = angle;
     }
-    // From above, +X to +Z is a clockwise turn.
-    assert.ok(sweep.every(angle => angle > Math.PI * 4));
+    assert.ok(sweep < -Math.PI * 4, `clockwise sweep: ${sweep}`);
     assert.equal(player.special.phase, 'fall');
     match.step({ ...idle, held: [true, false] }, false);
     assert.equal(player.arms[0].extension, 1);

@@ -95,6 +95,11 @@ export function createEffects(scene) {
       const heading = attack === 'slam' ? travel.clone().add(new Vector3(0, -0.85, 0)) : travel;
       const length = 0.32 + strength * (attack === 'impact' || attack === 'tackle' ? 1.15 : attack === 'hook' ? 0.70 : 0.49);
       emit('line', point, color, length, 0.10 + strength * 0.060, still, heading);
+      if (attack === 'spin') {
+        const trail = point.clone().addScaledVector(travel, -0.18);
+        emit('line', trail, 0xdac5ff, 0.40, 0.13, still, heading);
+        emit('star', trail, 0xfff0bd, 0.24, 0.11, still);
+      }
       if (attack === 'hook' || flight) {
         const tail = point.clone().addScaledVector(travel, -length * 0.32).add(new Vector3(0, 0.06, 0));
         emit(flight ? 'star' : 'pixel', tail, 0xffffff, length * 0.36, 0.13, still);

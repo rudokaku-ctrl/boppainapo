@@ -9,7 +9,7 @@ const palettes = [
   [[0x23664a, 0x4a8c36, 0xb2ed63, 0x79ba43], [0x3aab68, 0x12614c, 0xbce765], 0x82c655, 0x239b77, 0xbaff8b, 0x164f48, 0x4fc996, 0x559841],
   [[0x872232, 0xb72936, 0xf26955, 0xd44244], [0x8cb84a, 0x4a7138, 0xecbc65], 0xd95147, 0xb93d28, 0xffb077, 0x61232b, 0xf17341, 0xb33936],
   [[0x181126, 0x302142, 0x654787, 0x45325e], [0x7046a5, 0x2a2049, 0xaa78df], 0x674d8c, 0x42275f, 0xc491ff, 0x282035, 0x8b60bc, 0x4d386b],
-  [[0xa9b4c8, 0xd1dbe8, 0xffffff, 0xece4d6], [0xffe8a2, 0xc7dce4, 0xfdfbee], 0xf7eddb, 0xf3df9d, 0xffffee, 0xc09949, 0xfff3c9, 0xe7e1dc],
+  [[0xb9b2cf, 0xdedbea, 0xfffdf6, 0xefe4ce], [0xf6de9e, 0xcbbee9, 0xfff9ef], 0xf2edf8, 0xe9e1ee, 0xffefbb, 0xc0a166, 0xfff6e5, 0xe7e3f2],
 ].map(([rind, leaves, arm, glove, cuff, edge, pad, shin]) => ({
   rind: rind.map(hex => new T.Color(hex)), leaves: leaves.map(hex => color(hex, { side: T.DoubleSide })),
   arm: color(arm), glove: color(glove), cuff: color(cuff), edge: color(edge), pad: color(pad), shin: color(shin),
@@ -34,11 +34,13 @@ const FRUIT_DEPTH = 0.50;
 const GREEN_PALETTE = 2;
 const RED_PALETTE = 3;
 const BLACK_PALETTE = 4;
+const WHITE_PALETTE = 5;
 const fruitShape = { center: FRUIT_CENTER, width: FRUIT_WIDTH, height: FRUIT_HEIGHT, depth: FRUIT_DEPTH };
 const greenFruit = { center: 1.23, width: 0.53, height: 0.79, depth: 0.49 };
 const redFruit = { center: 1.09, width: 0.622, height: 0.865, depth: 0.548 };
 const blackFruit = { center: 1.16, width: 0.522, height: 0.853, depth: 0.477 };
-const fruitShapes = { [GREEN_PALETTE]: greenFruit, [RED_PALETTE]: redFruit, [BLACK_PALETTE]: blackFruit };
+const whiteFruit = { center: 1.09, width: 0.575, height: 0.847, depth: 0.525 };
+const fruitShapes = { [GREEN_PALETTE]: greenFruit, [RED_PALETTE]: redFruit, [BLACK_PALETTE]: blackFruit, [WHITE_PALETTE]: whiteFruit };
 const greenInk = color(0x143b39);
 const greenIris = color(0x296a56);
 const leafVein = new T.MeshBasicMaterial({ color: 0xb9ff88 });
@@ -47,10 +49,19 @@ const scarfEdge = color(0x7547a6, { flatShading: true, side: T.DoubleSide });
 const violetThread = color(0xc494ff, { emissive: 0x8546d4, emissiveIntensity: 0.42 });
 const shadowInk = color(0x161020);
 const shadowEye = color(0xe5d5f5);
+const pearl = color(0xffffff, { vertexColors: true, flatShading: true, roughness: 0.46 });
+const paleGold = color(0xe2c17c, { roughness: 0.38, metalness: 0.23 });
+const goldLight = color(0xffebad, { emissive: 0xc99b42, emissiveIntensity: 0.31, roughness: 0.37 });
+const lilacGem = color(0xc7a9ed, { emissive: 0xa375df, emissiveIntensity: 0.34, roughness: 0.38 });
+const holyInk = color(0x534366);
+const holyIris = color(0xa393d1);
+const holyEye = color(0xfffaf3, { emissive: 0xbda3e8, emissiveIntensity: 0.13 });
 
-function rindGeometry(rindTones, shape, green) {
+function rindGeometry(rindTones, shape, id) {
+  const green = id === GREEN_PALETTE;
+  const holy = id === WHITE_PALETTE;
   const rows = green ? 10 : 13;
-  const columns = green ? 18 : 14;
+  const columns = green ? 18 : holy ? 16 : 14;
   const positions = [];
   const colours = [];
   function point(row, column, relief = 0) {
@@ -66,8 +77,8 @@ function rindGeometry(rindTones, shape, green) {
       const left = column + (row % 2) * 0.5;
       const mid = left + 0.5;
       const edges = [point(row, left), point(row - 1, mid), point(row, left + 1), point(row + 1, mid)];
-      const center = point(row, mid, green ? 0.014 : 0.021);
-      const variation = 0.96 + (row + 3 * column) % 5 * 0.018;
+      const center = point(row, mid, green || holy ? 0.014 : 0.021);
+      const variation = holy ? 0.99 : 0.96 + (row + 3 * column) % 5 * 0.018;
       for (const [face, next] of [[0, 1], [1, 2], [2, 3], [3, 0]]) {
         const tone = rindTones[face];
         positions.push(...center, ...edges[face], ...edges[next]);
@@ -82,7 +93,7 @@ function rindGeometry(rindTones, shape, green) {
   return geometry;
 }
 const rindShapes = palettes.map(({ rind }, id) =>
-  rindGeometry(rind, fruitShapes[id] ?? fruitShape, id === GREEN_PALETTE));
+  rindGeometry(rind, fruitShapes[id] ?? fruitShape, id));
 
 function faceSocket(fruit, x, y, yaw = 0, shape = fruitShape) {
   const socket = new T.Group();
@@ -117,7 +128,8 @@ function shoeGeometry({ edge, glove, pad }, id) {
   const sides = 14;
   const positions = [];
   const colours = [];
-  const sole = id === GREEN_PALETTE ? greenInk.color : id === RED_PALETTE ? new T.Color(0x231923) : line.color;
+  const sole = id === GREEN_PALETTE ? greenInk.color : id === RED_PALETTE ? new T.Color(0x231923)
+    : id === WHITE_PALETTE ? new T.Color(0x6b597f) : line.color;
   const profile = [
     [0, 0.146, 0.221, -0.054, sole],
     [0.020, 0.202, 0.282, -0.071, sole],
@@ -195,6 +207,8 @@ function redArmor(fruit, side) {
 const auraRing = new T.TorusGeometry(0.64, 0.022, 5, 32);
 const auraShard = new T.OctahedronGeometry(0.057);
 const shadowArc = new T.TorusGeometry(1, 0.04, 3, 11, 1.26);
+const lightArc = new T.TorusGeometry(1, 0.013, 4, 19, 1.86);
+const seal = new T.TorusGeometry(1, 0.095, 5, 16);
 
 function makeShadowAura(root) {
   const materials = [0x25113e, 0x7350c5, 0x994ffa].map(value => new T.MeshBasicMaterial({
@@ -206,7 +220,7 @@ function makeShadowAura(root) {
 }
 
 function makeAura(fruit, id) {
-  if (id !== BLACK_PALETTE && id !== 5) return null;
+  if (id !== BLACK_PALETTE && id !== WHITE_PALETTE) return null;
   const root = new T.Group();
   fruit.add(root);
   if (id === BLACK_PALETTE) {
@@ -214,18 +228,25 @@ function makeAura(fruit, id) {
     updateAura(aura, 0);
     return aura;
   }
-  const glow = new T.MeshBasicMaterial({ color: 0xffefad, transparent: true, opacity: 0.58, depthWrite: false });
-  const bright = new T.MeshBasicMaterial({ color: 0xfffaf0 });
-  const ring = mesh(root, auraRing, glow, [0, 2.66, 0], [0.72, 0.72, 1]);
-  ring.rotation.x = Math.PI / 2.3;
-  const motes = Array.from({ length: 6 }, (_, i) =>
-    mesh(root, auraShard, i % 2 ? glow : bright, [0, 0, 0], [1, 1.6, 1]));
-  const aura = { root, ring, glow, motes };
+  const glow = new T.MeshBasicMaterial({ color: 0xffe4a1, transparent: true, depthWrite: false });
+  const lavender = new T.MeshBasicMaterial({ color: 0xd2bafa, transparent: true, depthWrite: false });
+  const halo = new T.Group();
+  root.add(halo);
+  mesh(halo, auraRing, goldLight, [0, 0, 0], [0.86, 0.86, 0.55]);
+  mesh(halo, auraRing, glow, [0, 0, 0.018], [0.94, 0.94, 0.45]);
+  for (let i = 0; i < 4; i++) {
+    const angle = i * Math.PI / 2;
+    mesh(halo, auraShard, i % 2 ? goldLight : lilacGem, [Math.cos(angle) * 0.55, Math.sin(angle) * 0.55, 0], [0.66, 0.66, 0.52]);
+  }
+  const arcs = [glow, lavender].map(material => mesh(root, lightArc, material, [0, 0, 0], [1, 1, 1]));
+  const motes = Array.from({ length: 7 }, (_, i) =>
+    mesh(root, auraShard, i % 2 ? glow : lavender, [0, 0, 0], [0.51, 1.22, 0.48]));
+  const aura = { root, halo, glow, lavender, arcs, motes };
   updateAura(aura, 0);
   return aura;
 }
 
-export function updateAura(aura, time, firstPerson = false, charge = 0) {
+export function updateAura(aura, time, firstPerson = false, charge = 0, spinning = false) {
   if (!aura) return;
   if (aura.wisps) {
     const strength = (firstPerson ? 0.55 : 1) * (1 + charge * 0.65);
@@ -247,13 +268,22 @@ export function updateAura(aura, time, firstPerson = false, charge = 0) {
     }
     return;
   }
-  aura.ring.visible = !firstPerson;
-  aura.glow.opacity = firstPerson ? 0.34 : 0.58;
+  aura.halo.visible = !firstPerson;
+  aura.halo.position.y = 2.78 + 0.044 * Math.sin(time * 1.8);
+  aura.halo.rotation.set(1.34 + 0.065 * Math.sin(time * 1.5), time * 0.30, 0, 'YXZ');
+  aura.glow.opacity = (firstPerson ? 0.29 : 0.57) + charge * 0.28;
+  aura.lavender.opacity = (firstPerson ? 0.25 : 0.44) + charge * 0.21;
+  for (const [i, arc] of aura.arcs.entries()) {
+    arc.visible = spinning || !firstPerson || charge > 0.08;
+    arc.position.y = spinning ? 1.02 + i * 0.23 : 0.13 + i * 0.12;
+    arc.rotation.set(Math.PI / 2 + (spinning ? 0.14 * (i ? -1 : 1) : 0), 0, time * (spinning ? 8.2 : 0.72) + i * 2.9);
+    arc.scale.setScalar(spinning ? 0.95 + i * 0.17 : 0.69 - charge * 0.10 + i * 0.07);
+  }
   for (const [i, mote] of aura.motes.entries()) {
-    const angle = time * 0.78 + i * Math.PI / 3;
-    const radius = (firstPerson ? 0.86 : 0.72) + 0.09 * Math.sin(i * 4 + time * 2);
-    const height = firstPerson ? 0.68 : 0.70 + i % 3 * 0.56;
-    mote.position.set(Math.cos(angle) * radius, height + 0.13 * Math.sin(angle * 2), Math.sin(angle) * radius);
+    const angle = time * (spinning ? 9.4 : 0.78 + charge * 1.2) + i * 2.4;
+    const radius = (spinning ? 0.98 : firstPerson ? 0.84 : 0.71) + 0.09 * Math.sin(i * 4 + time * 2) - charge * 0.09;
+    const height = firstPerson ? 0.66 + i % 3 * 0.11 : 0.42 + i % 4 * 0.42;
+    mote.position.set(Math.cos(angle) * radius, height + 0.10 * Math.sin(angle * 2), Math.sin(angle) * radius);
     mote.rotation.set(angle * 0.5, angle, angle * 0.3);
   }
 }
@@ -384,16 +414,42 @@ function greenFace(fruit, side, palette) {
   return { eye, brow };
 }
 
+function holyFace(fruit, side) {
+  const eye = faceSocket(fruit, side * 0.163, 1.55, -side * 0.29, whiteFruit);
+  eye.rotation.z = side * 0.07;
+  ball(eye, lilacGem, [0, 0, -0.005], [0.145, 0.135, 0.075]);
+  ball(eye, holyInk, [0, 0.005, -0.020], [0.130, 0.125, 0.070]);
+  ball(eye, holyEye, [0, -0.002, -0.051], [0.116, 0.108, 0.057]);
+  ball(eye, holyIris, [-side * 0.007, -0.006, -0.100], [0.052, 0.075, 0.022]);
+  ball(eye, holyInk, [-side * 0.007, -0.006, -0.115], [0.028, 0.048, 0.013]);
+  ball(eye, white, [-0.019 - side * 0.007, 0.018, -0.126], [0.015, 0.019, 0.006]);
+  const brow = faceSocket(fruit, side * 0.164, 1.708, -side * 0.32, whiteFruit);
+  ball(brow, holyInk, [0, 0, -0.041], [0.111, 0.022, 0.038]).rotation.z = -side * 0.10;
+  const cheek = faceSocket(fruit, side * 0.274, 1.37, -side * 0.47, whiteFruit);
+  mesh(cheek, auraShard, goldLight, [0, 0, -0.024], [0.52, 0.31, 0.21]).rotation.z = -side * 0.52;
+  return { eye, brow };
+}
+
+export function poseHolyFace(eyes, brows, focus) {
+  for (const [i, eye] of eyes.entries()) {
+    const side = i ? 1 : -1;
+    eye.scale.y = 1 - focus * 0.23;
+    eye.rotation.z = side * (0.07 + focus * 0.16);
+    brows[i].rotation.z = side * focus * 0.40;
+  }
+}
+
 export function pineapple(scene, id) {
   const palette = palettes[id];
   const green = id === GREEN_PALETTE;
   const heavy = id === RED_PALETTE;
   const swift = id === BLACK_PALETTE;
+  const holy = id === WHITE_PALETTE;
   const root = new T.Group();
   const fruit = new T.Group();
   root.add(fruit);
   scene.add(root);
-  mesh(fruit, rindShapes[id], rind, [0, 0, 0], [1, 1, 1]);
+  mesh(fruit, rindShapes[id], holy ? pearl : rind, [0, 0, 0], [1, 1, 1]);
 
   const eyes = [];
   const brows = [];
@@ -417,6 +473,15 @@ export function pineapple(scene, id) {
       brows.push(brow);
       continue;
     }
+    if (holy) {
+      const { eye, brow } = holyFace(fruit, side);
+      eyes.push(eye);
+      brows.push(brow);
+      const shoulder = faceSocket(fruit, side * 0.40, 1.51, -side * 0.63, whiteFruit);
+      mesh(shoulder, seal, paleGold, [0, 0, -0.023], [0.105, 0.075, 0.07]).rotation.z = side * 0.25;
+      mesh(shoulder, auraShard, lilacGem, [0, 0, -0.030], [0.53, 0.69, 0.38]);
+      continue;
+    }
     const eye = faceSocket(fruit, side * 0.181, 1.535, -side * 0.27);
     eyes.push(eye);
     ball(eye, line, [0, 0, 0.002], [0.140, 0.183, 0.087]);
@@ -437,10 +502,17 @@ export function pineapple(scene, id) {
     mesh(plate, armorFacet, armorSteel, [0, 0, -0.065], [0.096, 0.070, 0.028]);
     mesh(plate, armorFacet, armorRed, [0, 0, -0.086], [0.050, 0.041, 0.012]);
   }
-  const smile = faceSocket(fruit, green ? -0.017 : 0, green ? 1.36 : heavy ? 1.308 : swift ? 1.31 : 1.25, 0,
+  const smile = faceSocket(fruit, green ? -0.017 : 0, green ? 1.36 : heavy ? 1.308 : swift ? 1.31 : holy ? 1.31 : 1.25, 0,
     fruitShapes[id] ?? fruitShape);
   if (green) ball(smile, greenInk, [0, 0, -0.017], [0.092, 0.027, 0.029]).rotation.z = -0.15;
   else if (swift) ball(smile, shadowInk, [0, 0, -0.022], [0.072, 0.014, 0.026]).rotation.z = 0.08;
+  else if (holy) {
+    ball(smile, holyInk, [0, 0, -0.014], [0.085, 0.030, 0.030]);
+    ball(smile, holyEye, [0, 0.014, -0.034], [0.065, 0.015, 0.017]);
+    const badge = faceSocket(fruit, 0, 0.91, 0, whiteFruit);
+    mesh(badge, seal, paleGold, [0, 0, -0.022], [0.091, 0.102, 0.093]);
+    mesh(badge, auraShard, lilacGem, [0, 0, -0.035], [0.64, 1.05, 0.49]);
+  }
   else if (heavy) {
     smile.rotation.z = -0.09;
     ball(smile, armorDark, [0, 0, -0.018], [0.142, 0.043, 0.036]);
@@ -452,7 +524,7 @@ export function pineapple(scene, id) {
   }
 
   const crown = new T.Group();
-  crown.position.y = heavy ? redFruit.center + redFruit.height - 0.02 : swift ? 1.98 : 1.93;
+  crown.position.y = heavy ? redFruit.center + redFruit.height - 0.02 : swift ? 1.98 : holy ? 1.92 : 1.93;
   fruit.add(crown);
   if (green) {
     for (const [i, blade] of greenCrownBlades.entries()) {
@@ -460,7 +532,7 @@ export function pineapple(scene, id) {
       leaf.rotation.set(blade.pitch, blade.yaw, blade.roll);
     }
   }
-  for (let i = 0; !green && i < 12; i++) {
+  for (let i = 0; !green && i < (holy ? 9 : 12); i++) {
     const inner = i >= 7;
     const leaf = mesh(crown, leafGeometry(inner ? 0.63 + i % 3 * 0.075 : 0.51 + i % 3 * 0.059,
       inner ? 0.102 : 0.139, inner ? 0.26 : 0.49), palette.leaves[i % palette.leaves.length], [0, 0, 0], [1, 1, 1]);
@@ -471,15 +543,20 @@ export function pineapple(scene, id) {
       leaf.rotation.x += 0.22;
       leaf.rotation.z = -0.19;
     }
+    if (holy) {
+      leaf.scale.set(0.89, inner ? 1.01 : 0.92, 0.82);
+      leaf.rotation.x += inner ? 0.08 : -0.03;
+    }
   }
   const legs = [-1, 1].map(side => {
     const shin = ball(fruit, palette.shin, [0, 0, 0], green ? [0.125, 0.20, 0.136]
       : heavy ? [0.186, 0.20, 0.184] : swift ? [0.126, 0.20, 0.123] : [0.15, 0.20, 0.152]);
     const shoe = mesh(fruit, shoes[id], rind, [0, 0, 0], green ? [0.94, 0.87, 1.03]
-      : heavy ? [1.21, 1.08, 1.11] : swift ? [0.84, 0.90, 1.03] : [1, 1, 1]);
+      : heavy ? [1.21, 1.08, 1.11] : swift ? [0.84, 0.90, 1.03] : holy ? [1.04, 0.95, 1.03] : [1, 1, 1]);
     if (swift) ball(shoe, violetThread, [side * 0.104, 0.108, -0.102], [0.065, 0.012, 0.133]).rotation.y = side * 0.22;
+    if (holy) mesh(shoe, auraShard, paleGold, [0, 0.153, -0.19], [0.52, 0.30, 0.78]);
     const length = green ? 0.54 : heavy ? 0.43 : 0.40;
-    const leg = { hip: vec(side * (heavy ? 0.289 : swift ? 0.216 : 0.245), length, swift ? side * 0.067 : 0),
+    const leg = { hip: vec(side * (heavy ? 0.289 : swift ? 0.216 : holy ? 0.252 : 0.245), length, swift ? side * 0.067 : 0),
       length, shin, shoe, ankle: vec(), direction: vec(), position: vec(), rotation: new T.Quaternion() };
     if (swift) Object.assign(leg, { heelRotation: new T.Quaternion(), heelAxis: vec(1, 0, 0) });
     poseLeg(leg, fruit, 0);
@@ -530,11 +607,25 @@ function shadowGlove(fist, palette, side) {
   mesh(fist, armorFacet, violetThread, [side * 0.035, 0.155, -0.021], [0.024, 0.017, 0.11]).rotation.y = side * 0.24;
 }
 
+function holyGlove(fist, palette, side) {
+  ball(fist, palette.glove, [0, -0.009, -0.018], [0.254, 0.211, 0.253]);
+  ball(fist, palette.pad, [-side * 0.182, -0.076, 0.019], [0.088, 0.091, 0.141]).rotation.y = side * 0.21;
+  mesh(fist, band, paleGold, [0, -0.017, 0.148], [0.175, 0.084, 0.144]).rotation.x = Math.PI / 2;
+  mesh(fist, band, goldLight, [0, -0.017, 0.188], [0.166, 0.020, 0.138]).rotation.x = Math.PI / 2;
+  for (const x of [-0.13, 0, 0.13]) {
+    ball(fist, palette.pad, [x, 0.063, -0.167 + Math.abs(x) * 0.18], [0.073, 0.090, 0.090]);
+  }
+  const crest = mesh(fist, seal, paleGold, [0, 0.189, -0.044], [0.079, 0.080, 0.064]);
+  crest.rotation.x = -Math.PI / 2;
+  mesh(fist, auraShard, lilacGem, [0, 0.200, -0.044], [0.78, 0.26, 0.78]);
+}
+
 export function armMesh(scene, id, side, width = 1) {
   const palette = palettes[id];
   const green = id === GREEN_PALETTE;
   const heavy = id === RED_PALETTE;
   const swift = id === BLACK_PALETTE;
+  const holy = id === WHITE_PALETTE;
   const rows = green ? 39 : TUBE_ROWS;
   const bandLocations = green ? [9, 21, 34] : [];
   const positions = new Float32Array(rows * TUBE_SIDES * 3);
@@ -570,6 +661,7 @@ export function armMesh(scene, id, side, width = 1) {
   if (green) longGlove(fist, palette, side);
   else if (heavy) heavyGlove(fist, palette, side);
   else if (swift) shadowGlove(fist, palette, side);
+  else if (holy) holyGlove(fist, palette, side);
   else {
     ball(fist, palette.glove, [0, 0.009, -0.005], [0.252, 0.218, 0.279]);
     ball(fist, palette.edge, [0, -0.019, 0.161], [0.186, 0.161, 0.126]);
@@ -583,9 +675,20 @@ export function armMesh(scene, id, side, width = 1) {
       knuckle.rotation.x = -0.17;
     }
   }
-  return { tube, fist, width, rows, green, heavy, swift, points: Array.from({ length: 7 }, () => vec()), positions,
+  const chargeLight = holy ? mesh(fist, lightArc, new T.MeshBasicMaterial({ color: 0xffe9aa, transparent: true, depthWrite: false }),
+    [0, 0, -0.012], [0.30, 0.30, 0.85]) : null;
+  if (chargeLight) chargeLight.visible = false;
+  return { tube, fist, width, rows, green, heavy, swift, holy, chargeLight, points: Array.from({ length: 7 }, () => vec()), positions,
     point: vec(), tangent: vec(), normal: vec(), binormal: vec(), from: vec(), to: vec(), wristUp: vec(),
     wristMatrix: new T.Matrix4(), wristRotation: new T.Quaternion(), wristReady: false };
+}
+
+export function updateHolyGlove(arm, focus, time) {
+  const { chargeLight } = arm;
+  chargeLight.visible = focus > 0.04;
+  chargeLight.material.opacity = focus * 0.74;
+  chargeLight.rotation.z = time * 8;
+  chargeLight.scale.set(0.31 - focus * 0.039, 0.31 - focus * 0.039, 0.83);
 }
 
 function sampleArm(visual, t) {
@@ -631,6 +734,7 @@ export function updateTube(visual, up = legUp, dt = 0) {
     const taper = (visual.green ? 0.145 - 0.047 * t + 0.011 * Math.sin(t * Math.PI * 2) ** 2
       : visual.heavy ? 0.185 - 0.076 * t + 0.021 * Math.sin(t * Math.PI)
       : visual.swift ? 0.142 - 0.044 * t + 0.005 * Math.sin(t * Math.PI)
+      : visual.holy ? 0.171 - 0.062 * t + 0.012 * Math.sin(t * Math.PI) ** 2
       : 0.158 - 0.057 * t + 0.008 * Math.sin(t * Math.PI)) * visual.width;
     const radius = taper * T.MathUtils.clamp(0.65 + span * 3.0, 0.70, 1);
     for (let i = 0; i < TUBE_SIDES; i++) {

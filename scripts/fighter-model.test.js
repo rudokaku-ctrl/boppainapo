@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Box3, Scene, Vector3 } from 'three';
-import { armMesh, fadeShadow, pineapple, poseLeg, poseShadow, updateAura, updateTube } from '../src/fighter-model.js';
+import { armMesh, fadeShadow, pineapple, poseHolyFace, poseLeg, poseShadow, updateAura, updateHolyGlove, updateTube } from '../src/fighter-model.js';
 import { CHARACTERS } from '../src/characters.js';
 
 test('straight arm keeps its facets aligned from shoulder to wrist', () => {
@@ -114,4 +114,27 @@ test('Black Papo can dissolve and reassemble without changing another fighter or
   fadeShadow(model.shadowStyle, roots, 0);
   assert.equal(model.fruit.children[0].material, materials[0]);
   assert.equal(arm.tube.material, materials[1]);
+});
+
+test('White Nappoi keeps its glowing glove on the arm tip and its halo clear of the first-person view', () => {
+  const character = CHARACTERS.find(({ id }) => id === 'white-nappoi');
+  const scene = new Scene();
+  const { crown, aura, eyes, brows } = pineapple(scene, character.palette);
+  assert.ok(aura.halo.position.y > new Box3().setFromObject(crown).max.y);
+  poseHolyFace(eyes, brows, 1);
+  assert.ok(eyes.every(eye => eye.scale.y < 1));
+  poseHolyFace(eyes, brows, 0);
+  assert.ok(eyes.every(eye => eye.scale.y === 1));
+  updateAura(aura, 0.25, true, 1, true);
+  assert.equal(aura.halo.visible, false);
+  assert.ok(aura.arcs.every(arc => arc.visible));
+
+  const arm = armMesh(scene, character.palette, 1, character.stats.armWidth);
+  for (const [i, point] of arm.points.entries()) point.set(i * 0.12, 1, -i * 0.09);
+  updateTube(arm);
+  updateHolyGlove(arm, 0.65, 0.25);
+  assert.equal(arm.chargeLight.visible, true);
+  assert.ok(arm.fist.position.equals(arm.points.at(-1)));
+  updateHolyGlove(arm, 0, 0.5);
+  assert.equal(arm.chargeLight.visible, false);
 });

@@ -3,7 +3,7 @@ import * as T from 'three';
 import { BODY_Y, fighterPosition, fighterRotation, RING } from './physics.js';
 import { createCombatCamera, SCENE_FOV, updateViewFov } from './camera.js';
 import { CPU_CHARACTER, DEFAULT_CHARACTER } from './characters.js';
-import { armMesh, fadeShadow, pineapple, poseLeg, poseShadow, updateAura, updateTube } from './fighter-model.js';
+import { armMesh, fadeShadow, pineapple, poseHolyFace, poseLeg, poseShadow, updateAura, updateHolyGlove, updateTube } from './fighter-model.js';
 import { createSpecialView } from './special-view.js';
 
 const color = (value, options = {}) => new T.MeshStandardMaterial({ color: value, roughness: 0.78, ...options });
@@ -212,12 +212,17 @@ export function createView(canvas) {
     const turntable = new T.Group();
     const { fruit, aura, legs, shadowStyle } = pineapple(turntable, character.palette);
     const [width, height, depth] = character.stats.size;
-    const displayReach = character.id === 'green-pple' ? 1.18 : 1;
+    const holy = character.id === 'white-nappoi';
+    const displayReach = character.id === 'green-pple' ? 1.18 : holy ? 0.88 : 1;
     fruit.scale.set(width, height, depth);
     if (shadowStyle) {
       fruit.rotation.x = -0.10;
       fruit.rotation.z = -0.035;
       legs.forEach((leg, i) => poseLeg(leg, fruit, i ? -0.19 : 0.17, 1, i ? 0.12 : 0.02, 0.019));
+    }
+    if (holy) {
+      fruit.rotation.x = -0.045;
+      legs.forEach((leg, i) => poseLeg(leg, fruit, i ? -0.11 : 0.17, 1, 0, 0.019));
     }
     for (const side of [-1, 1]) {
       const arm = armMesh(turntable, character.palette, side, character.stats.armWidth);
@@ -227,11 +232,11 @@ export function createView(canvas) {
           -0.20 * depth - 0.185 * i * character.stats.reach * displayReach);
       }
       arm.points[0].x *= 0.83;
-      if (shadowStyle) {
+      if (shadowStyle || holy) {
         fruit.localToWorld(arm.points[0].set(side * 0.415, BODY_Y + 0.64, -0.20));
         for (const [i, point] of arm.points.entries()) {
-          point.z += i / 6 * side * 0.23;
-          point.y += i / 6 * side * 0.10;
+          point.z += i / 6 * side * (holy ? 0.12 : 0.23);
+          point.y += i / 6 * side * (holy ? 0.08 : 0.10);
         }
       }
       updateTube(arm);
@@ -308,9 +313,10 @@ export function createView(canvas) {
     }
     const blend = title || end ? 0 : combatCamera.update(camera, player, cpu, input, dt, match.time, shake);
     for (const fighter of match.fighters) {
-      const { root, fruit, crown, legs, arms, shadow, up, aura, shadowStyle, motion } = models[fighter.id];
+      const { root, fruit, crown, legs, arms, eyes, brows, shadow, up, aura, shadowStyle, motion } = models[fighter.id];
       const [width, height, depth] = fighter.stats.size;
       const heavy = fighter.character.id === 'red-palun';
+      const holy = fighter.character.id === 'white-nappoi';
       const position = fighterPosition(fighter);
       const warping = shadowStyle && fighter.special?.phase === 'warp';
       const charge = warping ? 1 - T.MathUtils.smoothstep(match.time - fighter.special.since, 0, 0.22) : 0;
@@ -327,6 +333,20 @@ export function createView(canvas) {
       fruit.rotation.x = pulse * fighter.tilt.z * 0.40;
       const breath = heavy && fighter.grounded && fighter.phase === 'ready' && !fighter.special
         ? 0.009 * (1 - Math.cos(match.time * 2.8)) : 0;
+      const spinning = holy && fighter.special?.phase === 'spin';
+      let holyFocus = 0;
+      if (holy) {
+        const [left, right] = fighter.arms.map(arm => arm.phase === 'extend' || arm.phase === 'attack'
+          ? T.MathUtils.smoothstep(arm.extension, 0.02, 0.64) : arm.phase === 'return' ? arm.extension * 0.35 : 0);
+        holyFocus = spinning ? 1 : Math.max(left, right);
+        poseHolyFace(eyes, brows, holyFocus);
+        if (fighter.phase === 'ready') {
+          const { x, z } = fighter.body.linvel();
+          const forward = -(x * Math.sin(fighter.bodyYaw) + z * Math.cos(fighter.bodyYaw));
+          fruit.rotation.x -= 0.027 + Math.max(0, Math.min(forward, 3)) * 0.014 + holyFocus * 0.11;
+          fruit.rotation.z += (right - left) * 0.067;
+        }
+      }
       if (motion) {
         const { x, z } = fighter.body.linvel();
         const speed = Math.hypot(x, z);
@@ -363,6 +383,9 @@ export function createView(canvas) {
       const weakKo = end && fighter.hp <= 0 && fighter.phase === 'ready';
       if (weakKo) fruit.rotation.z += fighter.id === 0 ? -0.68 : 0.68;
       fruit.position.y = -BODY_Y * height - (weakKo ? 0.12 : 0);
+      if (holy && fighter.grounded && fighter.phase === 'ready' && !weakKo && !spinning) {
+        fruit.position.y += 0.012 * Math.sin(match.time * 3.1) - holyFocus * 0.023;
+      }
       const leafSway = fighter.leaves;
       if (fighter.special?.phase === 'dash') fruit.rotation.x -= 0.32;
       crown.rotation.z = leafSway.z + pulse * 0.31 + Math.sin(match.time * 2.3) * 0.025;
@@ -372,7 +395,7 @@ export function createView(canvas) {
         fruit.getWorldPosition(aura.root.position);
         fruit.getWorldQuaternion(aura.root.quaternion);
         aura.root.scale.copy(fruit.scale);
-        updateAura(aura, match.time, !root.visible, charge);
+        updateAura(aura, match.time, !root.visible, holy ? holyFocus : charge, spinning);
       }
       if (root.visible) {
         const planted = fighter.grounded && !weakKo ? T.MathUtils.smoothstep(up.y, 0.67, 0.90) : 0;
@@ -398,6 +421,11 @@ export function createView(canvas) {
         });
         updateTube(visual, up, dt);
         visual.fist.scale.setScalar(physical.fistScale * visual.width);
+        if (holy) {
+          const handCharge = physical.phase === 'extend' && !physical.wantsGrip && !physical.grip
+            ? Math.sin(Math.PI * T.MathUtils.clamp(physical.extension / 0.55, 0, 1)) : 0;
+          updateHolyGlove(visual, spinning ? 0.65 : handCharge, match.time);
+        }
       });
     }
     if (title || end) {

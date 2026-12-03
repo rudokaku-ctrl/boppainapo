@@ -14,7 +14,7 @@ test('floor, combat and wall effects use sharp pooled billboards and expire', ()
     const point = new Vector3(0, 0, -3);
     const direction = new Vector3(1, -1, 0).normalize();
     for (const [type, attack, phase] of [
-      ['floor'], ['slide'], ['swing', 'jab'], ['swing', 'hook'], ['swing', 'slam'],
+      ['floor'], ['slide'], ['swing', 'jab'], ['swing', 'hook'], ['swing', 'slam'], ['swing', 'spin'],
       ['guard'], ['hit', 'hook'], ['flight'], ['wall'], ['special', 'impact'], ['shadow-trail'],
       ['shadow-vanish'], ['special', 'teleport', 'warp'],
     ]) {

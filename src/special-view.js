@@ -1,5 +1,5 @@
 import * as T from 'three';
-import { armMesh, fadeShadow, pineapple, poseLeg, poseShadow, updateAura, updateTube } from './fighter-model.js';
+import { armMesh, fadeShadow, pineapple, poseHolyFace, poseLeg, poseShadow, updateAura, updateHolyGlove, updateTube } from './fighter-model.js';
 
 const vec = (x = 0, y = 0, z = 0) => new T.Vector3(x, y, z);
 const smooth = t => t * t * (3 - 2 * t);
@@ -8,7 +8,7 @@ const poses = {
   ultra: { lean: 0.29, twist: 0.12, bank: 0.04, crouch: 0.29, hands: [[-0.86, 0.68, -0.36], [0.82, 0.72, -0.36]], bend: 0.18, size: 1 },
   tackle: { lean: 0.42, twist: -0.20, bank: 0.08, crouch: 0.34, hands: [[-0.36, 0.95, -0.48], [0.73, 1.00, -0.32]], bend: 0.25, size: 1 },
   teleport: { lean: 0.12, twist: 0.37, bank: -0.15, crouch: 0.18, hands: [[-0.22, 1.59, -0.63], [0.65, 1.21, -0.50]], bend: 0.16, size: 1 },
-  spin: { lean: -0.08, twist: -0.59, bank: 0.14, crouch: 0.16, hands: [[-1.09, 1.42, -0.23], [0.99, 1.27, -0.35]], bend: 0.16, size: 1 },
+  spin: { lean: -0.14, twist: -0.59, bank: 0.12, crouch: 0.16, hands: [[-0.71, 1.43, -0.39], [0.70, 1.27, -0.45]], bend: 0.16, size: 1 },
 };
 
 const vertexShader = `
@@ -118,12 +118,13 @@ export function createSpecialView() {
       eye.scale.y = 1 - strength * (id === 'impact' ? 0.29 : id === 'teleport' ? 0.25 : 0.14);
       brows[i].rotation.z = (i ? 1 : -1) * strength * (id === 'impact' ? 0.32 : 0.14);
     }
+    if (id === 'spin') poseHolyFace(eyes, brows, strength);
     for (const [i, leg] of model.legs.entries()) poseLeg(leg, fruit, (i ? 1 : -1) * pose.crouch * strength * 0.68);
     if (shadowStyle) {
       poseShadow(shadowStyle, frame.elapsed, strength * 0.70, -0.70, strength);
       fadeShadow(shadowStyle, model.shadowParts, T.MathUtils.smoothstep(frame.pose, 0.38, 0.99) * 0.95);
     }
-    updateAura(aura, frame.elapsed * (id === 'teleport' ? 1.9 : 1), false, id === 'teleport' ? strength : 0);
+    updateAura(aura, frame.elapsed * (id === 'teleport' ? 1.9 : 1), false, id === 'teleport' || id === 'spin' ? strength : 0);
     root.updateMatrixWorld(true);
     model.group.updateMatrixWorld(true);
     for (const [i, arm] of arms.entries()) {
@@ -141,25 +142,28 @@ export function createSpecialView() {
       }
       updateTube(arm);
       arm.fist.scale.setScalar(arm.width * (id === 'impact' && i === 1 ? 1 + (pose.size - 1) * strength : 1));
+      if (arm.holy) updateHolyGlove(arm, strength, frame.elapsed);
     }
     model.fx.position.copy(id === 'impact' ? arms[1].fist.position : vec(0, 1.08 * height, 0));
-    const lightCharge = 0.36 + strength * 0.55;
+    const lightCharge = id === 'spin' ? 0.19 + strength * 0.48 : 0.36 + strength * 0.55;
     model.glow.opacity = lightCharge;
     const time = frame.elapsed;
     for (const [i, ring] of model.rings.entries()) {
       const cycle = (time * 1.4 + i / 3) % 1;
-      const radius = id === 'impact' || id === 'teleport' ? 0.46 + (1 - cycle) * 0.93 : 0.58 + cycle * 0.96;
+      const radius = id === 'impact' || id === 'teleport' ? 0.46 + (1 - cycle) * 0.93
+        : id === 'spin' ? 0.66 + (1 - cycle) * 0.67 : 0.58 + cycle * 0.96;
       ring.scale.setScalar(radius);
       ring.rotation.set(id === 'impact' ? i * 0.82 + time : Math.PI / 2 + (id === 'spin' ? Math.sin(i + time) * 0.32 : 0),
         id === 'teleport' ? time * 1.8 + i : i * 0.9, 0);
       ring.position.set(id === 'tackle' ? (i - 1) * 0.42 : 0,
-        id === 'ultra' ? cycle * 1.8 - 0.92 : id === 'spin' ? (i - 1) * 0.56 : 0, 0);
+        id === 'ultra' ? cycle * 1.8 - 0.92 : id === 'spin' ? (i - 1) * 0.18 - 0.64 : 0, 0);
       ring.visible = id !== 'tackle' || i === 0;
     }
     for (const [i, spark] of model.sparks.entries()) {
       const angle = i * 2.4 + time * (id === 'teleport' ? -3.3 : 1.25);
       const cycle = (i * 0.123 + time * 1.44) % 1;
-      const radius = id === 'impact' || id === 'teleport' ? 1.95 * (1 - cycle) + 0.24 : 1.04 + cycle * 0.48;
+      const radius = id === 'impact' || id === 'teleport' ? 1.95 * (1 - cycle) + 0.24
+        : id === 'spin' ? 0.47 + (1 - cycle) * 1.21 : 1.04 + cycle * 0.48;
       spark.position.set(Math.cos(angle) * radius, id === 'ultra' ? cycle * 3.4 - 1.46 : Math.sin(i * 3.7) * 1.02,
         Math.sin(angle) * radius);
       if (id === 'tackle') spark.position.set(Math.sin(i * 2.4) * 2.35, (i % 5) * 0.38 - 0.69, 2.7 - cycle * 5.4);

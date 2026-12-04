@@ -105,7 +105,12 @@
       </div>
       <footer class="select-footer">
         <div id="character-roster" role="group" aria-label="キャラクター一覧"></div>
-        <button id="select-start" type="button" disabled></button>
+        <div class="select-actions">
+          <label id="cpu-choice" hidden>対戦相手（CPU）
+            <select id="cpu-character"></select>
+          </label>
+          <button id="select-start" type="button" disabled></button>
+        </div>
       </footer>
     </section>
     <p id="lan-roster-status" role="status" hidden></p>

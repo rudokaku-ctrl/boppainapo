@@ -32,6 +32,8 @@ const selection = select('character-select');
 const roster = select('character-roster');
 const characterStage = select('character-stage');
 const selectStart = select('select-start');
+const cpuChoice = select('cpu-choice');
+const cpuCharacter = select('cpu-character');
 const secondary = select('secondary');
 const restart = select('restart');
 const chooseAgain = select('choose-again');
@@ -69,7 +71,7 @@ let series = createSeries(), knockoutReplay = null, setCelebration = null, victo
 let network = false, localSeat = 0, lobby, pauseOwner, cutAt = 0, cutElapsed = 0;
 const own = () => match.fighters[localSeat];
 const opponentIndex = () => 1 - localSeat;
-const rivalLabel = () => network ? match.fighters[opponentIndex()].character.name : 'CPU';
+const rivalLabel = () => match.fighters[opponentIndex()]?.character.name ?? 'CPU';
 const localScores = () => [series.scores[localSeat], series.scores[opponentIndex()]];
 const lanRosterStatus = select('lan-roster-status');
 let selectedCharacter = null;
@@ -234,9 +236,9 @@ function clearInput() {
   touchPad.clear();
 }
 
-function newRound(practice = false, character = DEFAULT_CHARACTER, keepSeries = false) {
+function newRound(practice = false, character = DEFAULT_CHARACTER, keepSeries = false, opponent = null) {
   match?.free?.();
-  match = newMatch(Math.random, { practice, character });
+  match = newMatch(Math.random, { practice, character, opponent });
   resetRoundView(practice, character, keepSeries);
 }
 
@@ -251,7 +253,7 @@ function resetRoundView(practice, character, keepSeries) {
   updateSetScore();
   hideSpecialIntro();
   select('player-name').textContent = character.name;
-  select('rival-name').textContent = network ? rivalLabel() : 'CPU';
+  select('rival-name').textContent = rivalLabel();
   techniqueViews[1].meter.setAttribute('aria-label', network ? '相手のスペシャル技ゲージ' : 'CPUのスペシャル技ゲージ');
   view.reset();
   look.yaw = localSeat * Math.PI;
@@ -328,6 +330,8 @@ function openSelection(practice) {
   if (starting || leaving || !match) return;
   selectedCharacter = null;
   selectingPractice = practice;
+  cpuChoice.hidden = network || practice;
+  if (!cpuChoice.hidden) cpuCharacter.value = match.fighters[1]?.character.id ?? DEFAULT_CHARACTER.id;
   previewAge = 0;
   showCharacterDetails(DEFAULT_CHARACTER);
   select('select-mode').textContent = network ? 'ローカル対戦' : practice ? 'テストプレイ' : '1人用';
@@ -346,6 +350,7 @@ function showCharacterDetails(character) {
 }
 
 function populateRoster() {
+  cpuCharacter.replaceChildren(...CHARACTERS.map(character => new Option(character.name, character.id)));
   roster.replaceChildren(...CHARACTERS.map(character => {
     const slot = document.createElement('button');
     slot.type = 'button';
@@ -372,7 +377,7 @@ function populateRoster() {
 }
 
 async function startFromClick({ reset = false, practice = match?.practice ?? false,
-  character = match?.fighters[0].character ?? DEFAULT_CHARACTER } = {}) {
+  character = match?.fighters[0].character ?? DEFAULT_CHARACTER, opponent = match?.fighters[1]?.character } = {}) {
   if (starting || leaving || !match) return;
   starting = true;
   syncStartButtons();
@@ -402,7 +407,7 @@ async function startFromClick({ reset = false, practice = match?.practice ?? fal
   const capture = touchMode ? null : lockPointer().catch(() => { fallback = true; });
   if (fresh && display.preferred) void display.enter(touchMode);
   else if (touchMode) void display.lockLandscape();
-  if (fresh) newRound(practice, character);
+  if (fresh) newRound(practice, character, false, opponent);
   show('play');
   await capture;
   starting = false;
@@ -494,7 +499,8 @@ selectStart.addEventListener('click', () => {
     game.addEventListener('animationend', () => game.classList.remove('selection-confirmed'), { once: true });
   }
   selectStart.blur();
-  void startFromClick({ practice: selectingPractice, character: selectedCharacter });
+  void startFromClick({ practice: selectingPractice, character: selectedCharacter,
+    opponent: selectingPractice ? null : findCharacter(cpuCharacter.value) });
 });
 restart.addEventListener('click', () => { void startFromClick({ reset: true }); });
 async function quitMatch() {
@@ -854,7 +860,8 @@ function renderSetCelebration(dt) {
   }
   else {
     series.nextSet();
-    newRound(false, match.fighters[0].character, true);
+    const [player, cpu] = match.fighters;
+    newRound(false, player.character, true, cpu.character);
     show('play');
     updateHud();
   }

@@ -756,6 +756,50 @@ test('CPU approaches on planted fists and can start a fight', () => {
   }
 });
 
+test('CPU retracts a committed arm when a glove is on course to hit its body', () => {
+  function extension(approaching) {
+    const match = newMatch(seeded());
+    const [player, cpu] = match.fighters;
+    try {
+      stepFor(match, input(), 0.55);
+      const fist = armTip(player.arms[0]).link;
+      const target = cpu.torso.translation();
+      player.arms[0].extension = 0.8;
+      fist.setTranslation({ x: target.x, y: target.y + 0.25, z: target.z + 1.25 }, true);
+      fist.setLinvel({ x: 0, y: 0, z: approaching ? -9 : 9 }, true);
+      cpu.arms[0].extension = 0.74;
+      cpu.arms[0].holding = true;
+      match.step(input());
+      return { phase: cpu.arms[0].phase, length: cpu.arms[0].extension,
+        opposite: cpu.arms[1].phase };
+    } finally { match.free(); }
+  }
+  const guard = extension(true);
+  const retreating = extension(false);
+  assert.equal(guard.phase, 'return');
+  assert.equal(guard.opposite, 'return');
+  assert.ok(guard.length < 0.74);
+  assert.notEqual(retreating.opposite, 'return');
+});
+
+test('the long-range CPU can attack from beyond the short-range fighter’s reach', () => {
+  function attackAtRange(opponent) {
+    const match = newMatch(seeded(), { opponent });
+    try {
+      stepFor(match, input(), 0.60);
+      const cpu = match.fighters[1];
+      const offset = new Vector3(0, 0, 1.4);
+      for (const body of [cpu.body, ...cpu.arms.flatMap(arm => arm.links.map(({ link }) => link))]) {
+        body.setTranslation(pos(body).add(offset), true);
+      }
+      match.step(input());
+      return cpu.arms.some(arm => arm.heldSince === match.time && !arm.wantsGrip);
+    } finally { match.free(); }
+  }
+  assert.ok(attackAtRange(CHARACTERS[1]));
+  assert.equal(attackAtRange(CHARACTERS[4]), false);
+});
+
 test('both fighters can score a KO and the replay locks combat and reuses the same impact', () => {
   const series = createSeries();
   for (const winner of [0, 1, 1, 0, 0]) {

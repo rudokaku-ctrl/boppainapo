@@ -378,6 +378,13 @@ dd { margin: 0; font-size: .9rem; font-weight: 700; }
   padding: 5px;
 }
 #character-select button { touch-action: manipulation; }
+.select-actions { display: grid; gap: 7px; }
+#cpu-choice { display: grid; gap: 3px; color: #fff4aa; font-size: .76rem; font-weight: 800; }
+#cpu-character {
+  min-height: 40px; min-width: 0; width: 100%; padding: 3px 6px;
+  border: 1px solid #c5a4d4; border-radius: 5px; background: #4c3752;
+  color: #fff8e5; font: inherit; font-size: .87rem;
+}
 .select-back {
   justify-self: start;
   min-height: 44px;
@@ -415,6 +422,7 @@ dd { margin: 0; font-size: .9rem; font-weight: 700; }
 }
 @media (max-width: 560px) and (orientation: portrait) {
   .select-footer { grid-template-columns: 1fr; gap: 5px; }
+  .select-actions { justify-self: center; }
   #select-start { justify-self: center; }
 }
 #select-start {

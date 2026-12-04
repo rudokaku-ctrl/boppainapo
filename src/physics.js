@@ -130,7 +130,7 @@ function makeFighter(world, contacts, id, z, yaw, character) {
 
 function steerArm(fighter, arm, held, pose = {}) {
   const { yaw = fighter.yaw, pitch = fighter.pitch, loose = false, swing = 0, floor = false,
-    specialReach = null, returnToGuard = false, strikeDirection = null, strikeWeight = 1, sweepVelocity = null } = pose;
+    specialReach = null, returnToGuard = false, shield = null, strikeDirection = null, strikeWeight = 1, sweepVelocity = null } = pose;
   const previousExtension = arm.extension;
   const guidedReturn = !loose && (returnToGuard || (!held && !arm.grip && !specialReach
     && (previousExtension > 0 || arm.phase === 'return' || arm.phase === 'grip-release')));
@@ -191,6 +191,7 @@ function steerArm(fighter, arm, held, pose = {}) {
     }
     if (strikeDirection && !grip) positionGoal.lerp(strikeDirection.clone().multiplyScalar((specialReach?.length() ?? reach) * t)
       .addScaledVector(UP, -0.14 * Math.sin(t * Math.PI)), strikeWeight);
+    if (shield) positionGoal.lerp(shield.clone().sub(shoulder).multiplyScalar(t), t);
     positionGoal.add(shoulder);
     if (returnToGuard || guidedReturn || specialReach) insideRing(positionGoal, i === SEGMENTS - 1 ? radius * arm.fistScale : radius);
     if (guidedReturn) {
@@ -449,68 +450,134 @@ function updateLeaves(fighter) {
   fighter.previousVelocity.copy(velocity);
 }
 
-function driveCpu(cpu, player, time, ai, random) {
-  const difference = fighterPosition(player).sub(fighterPosition(cpu));
-  difference.y = 0;
-  const distance = difference.length();
-  const forward = difference.clone().normalize();
-  const danger = distance < 3.05 && player.arms.some(arm => {
-    const tip = armTip(arm);
-    const toCpu = fighterPosition(cpu).add(v(0, 0.58, 0)).sub(from(tip.link.translation()));
-    return arm.extension > 0.42 && toCpu.lengthSq() < 1.15 ** 2 && toCpu.dot(from(tip.link.linvel())) > 0.1;
-  });
-  const open = player.arms.every(arm => arm.extension > 0.54);
-  if (danger && !open && time > ai.recover && time - ai.start > 0.26) {
-    ai.guard = time + 0.23;
-    ai.attack = 0;
-    ai.recover = time + 0.44;
+const CPU_TACTICS = {
+  impact: { close: 1.25, far: 2.55, rest: 0.49, swing: 0.32, stroke: 0.77 },
+  fly: { close: 2.05, far: 3.34, rest: 0.56, swing: 0.15, stroke: 0.78 },
+  tackle: { close: 1.18, far: 2.57, rest: 0.59, swing: 0.54, stroke: 0.79 },
+  teleport: { close: 1.24, far: 2.45, rest: 0.31, swing: 0.31, stroke: 0.57 },
+  spin: { close: 0.91, far: 1.83, rest: 0.29, swing: 0.39, stroke: 0.73 },
+};
+
+function cpuThreat(cpu, player) {
+  const center = from(cpu.torso.translation()).add(v(0, 0.19, 0));
+  const velocity = from(cpu.body.linvel());
+  let threat;
+  for (const arm of player.arms) {
+    if (arm.extension < 0.20 && !(player.special?.phase === 'strike' && arm.side > 0)) continue;
+    const fist = armTip(arm);
+    const incoming = from(fist.link.linvel()).sub(velocity);
+    if (incoming.lengthSq() < 2.6 ** 2) continue;
+    const position = from(fist.link.translation());
+    const toBody = center.clone().sub(position);
+    const arrival = toBody.dot(incoming) / incoming.lengthSq();
+    if (arrival < 0 || arrival > 0.29 || (threat && arrival >= threat.arrival)) continue;
+    if (toBody.addScaledVector(incoming, -arrival).lengthSq() > 0.74 ** 2) continue;
+    const cover = position.lerp(center, 0.53);
+    cover.y = clamp(cover.y, center.y - 0.31, center.y + 0.58);
+    threat = { arrival, cover };
   }
-  if (time > ai.recover && time > ai.guard && time > ai.attack && distance > 1.14 && distance < 2.82) {
+  return threat;
+}
+
+function driveCpu(cpu, player, time, ai, random, specialReady) {
+  const plan = CPU_TACTICS[cpu.character.special.id];
+  const position = fighterPosition(cpu);
+  const difference = fighterPosition(player).sub(position);
+  const distance = Math.hypot(difference.x, difference.z);
+  const forward = v(difference.x, 0, difference.z).normalize();
+  const target = Math.atan2(-forward.x, -forward.z);
+  const threat = !player.timeLocked && player.phase === 'ready' && cpuThreat(cpu, player);
+  if (threat) {
+    ai.cover = threat.cover;
+    ai.guard = time + 0.15;
+    ai.attack = 0;
+    ai.recover = time + 0.16;
+    ai.counter = time + 0.48;
+  }
+  const guarding = time < ai.guard;
+  const exposed = player.arms.filter(arm => arm.extension > 0.53 || arm.grip);
+  const opening = exposed.length > 0 || time < ai.counter || player.timeLocked;
+  const punish = opening && time > ai.start + 0.48;
+  const above = difference.y > 1.07;
+  const closingForSpin = specialReady && cpu.character.special.id === 'spin' && distance > 1.78;
+  const desiredRange = closingForSpin ? 1.72 : plan.far - 0.15;
+  if (!guarding && !above && time >= ai.attack && (time >= ai.recover || punish)
+    && !closingForSpin && distance > 0.69 && distance < plan.far + (opening ? 0.18 : 0)) {
     ai.side = random() > 0.5 ? 1 : 0;
     ai.start = time;
-    ai.attack = time + 0.50 + random() * 0.17;
-    ai.recover = ai.attack + (open ? 0.50 : 0.91) + random() * 0.46;
-    ai.error = (random() - 0.5) * (open ? 0.38 : 0.82);
-    ai.height = (random() - 0.49) * 0.48;
-    ai.move = random();
+    ai.attack = time + (cpu.character.special.id === 'fly' ? 0.49 : 0.37) + random() * 0.10;
+    ai.recover = ai.attack + plan.rest + random() * 0.16;
+    ai.error = (random() - 0.5) * (opening ? 0.08 : 0.24);
+    ai.targetSide = exposed[0]?.side ?? (random() > 0.5 ? 1 : -1);
+    ai.swing = !opening && random() < plan.swing;
   }
   const attacking = time < ai.attack;
-  const attackAge = time - ai.start;
-  const swing = attacking && ai.move > 0.48 && ai.move <= 0.78
-    ? (ai.side ? 1 : -1) * 0.55 * Math.cos(attackAge * 8.0) : 0;
-  const target = Math.atan2(-forward.x, -forward.z) + 0.07 * Math.sin(time * 1.4) + (attacking ? ai.error : 0);
-  const retreats = distance < 1.23;
-  const position = fighterPosition(cpu);
-  if (attacking || time < ai.guard || (ai.stroke && time > ai.stroke.until)) ai.stroke = null;
-  if (!attacking && time >= ai.guard && !ai.stroke && (distance > 2.28 || retreats)) {
-    const escape = forward.clone().negate();
-    if ((Math.abs(position.x) > RING - 1.20 && position.x * escape.x > 0) ||
-        (Math.abs(position.z) > RING - 1.20 && position.z * escape.z > 0)) {
-      escape.set(-position.x, 0, -position.z).normalize();
+  const retreats = distance < plan.close && !punish;
+  if (attacking || guarding || (ai.stroke && time >= ai.stroke.until)) ai.stroke = null;
+  if (!attacking && !guarding && !ai.stroke && (distance > desiredRange || retreats)) {
+    const direction = forward.clone().multiplyScalar(retreats ? -1 : 1);
+    if (Math.abs(position.x + direction.x * 1.25) > RING - 0.60
+      || Math.abs(position.z + direction.z * 1.25) > RING - 0.60) {
+      const inward = v(-position.x, 0, -position.z).normalize();
+      direction.addScaledVector(inward, 1.6).normalize();
     }
+    const duration = plan.stroke + (random() - 0.5) * 0.08;
     ai.stroke = {
-      start: time, until: time + 1.00, side: ai.walkingSide,
-      yaw: (retreats ? Math.atan2(-escape.x, -escape.z) : target) + (random() - 0.5) * 0.31,
-      extra: (random() - 0.5) * 0.11,
+      release: time + duration, until: time + duration + 0.28, side: ai.walkingSide,
+      yaw: Math.atan2(-direction.x, -direction.z),
     };
     ai.walkingSide = 1 - ai.walkingSide;
   }
 
   const stroke = ai.stroke;
-  const facing = target + swing;
-  cpu.yaw += clamp(wrap(facing - cpu.yaw), -7.5 * STEP, 7.5 * STEP);
-  const attackPitch = ai.move > 0.78 ? ai.height + 0.52 - clamp((attackAge - 0.18) * 13, 0, 0.93) : ai.height;
-  cpu.pitch += ((attacking ? attackPitch : 0) - cpu.pitch) * STEP * 9;
+  cpu.yaw += clamp(wrap(target - cpu.yaw), -9.0 * STEP, 9.0 * STEP);
+  cpu.pitch += (clamp(difference.y / Math.max(1, distance), -0.60, 0.48) - cpu.pitch) * STEP * 12;
   stance(cpu, cpu.yaw, false, !attacking && !stroke);
   cpu.arms.forEach((arm, side) => {
-    if (stroke?.side !== side) {
-      steerAimedArm(cpu, arm, attacking && side === ai.side && time > ai.guard, target + swing, cpu.pitch, time, false);
-      return;
+    if (guarding) {
+      arm.holding = false;
+      arm.grip = null;
+      arm.wantsGrip = false;
+      const offset = v(arm.side * 0.23, 0, 0).applyQuaternion(yawRotation(target));
+      steerArm(cpu, arm, false, { yaw: target, pitch: 0, returnToGuard: true, shield: ai.cover.clone().add(offset) });
+    } else if (stroke?.side === side) {
+      const holding = time < stroke.release;
+      steerAimedArm(cpu, arm, holding, stroke.yaw, holding ? (plan.stroke < 0.6 ? -0.88 : -0.73) : 0.03, time, true);
+    } else {
+      const swing = ai.swing && attacking ? arm.side * 0.62 * Math.cos((time - ai.start) * 10) : 0;
+      const held = attacking && side === ai.side;
+      const angle = target + (held ? ai.error + swing : 0);
+      const aim = held && !ai.swing ? () => ({
+        point: from(player.torso.translation()).add(v(ai.targetSide * 0.28, 0.22 + ai.error, 0).applyQuaternion(yawRotation(player.bodyYaw)))
+          .addScaledVector(from(player.body.linvel()), 0.09),
+        forward: centerAimDirection(angle, cpu.pitch), opponent: true,
+      }) : null;
+      steerAimedArm(cpu, arm, held, angle, cpu.pitch, time, false, aim);
     }
-    const age = time - stroke.start;
-    const holding = age < 0.81 + stroke.extra;
-    steerAimedArm(cpu, arm, holding, stroke.yaw, holding ? -0.73 : 0.04, time, true);
   });
+}
+
+function cpuSpecialAim(cpu, player) {
+  const delta = fighterPosition(player).sub(fighterPosition(cpu));
+  const range = Math.hypot(delta.x, delta.z);
+  const yaw = Math.atan2(-delta.x, -delta.z);
+  const pitch = clamp(Math.atan2(delta.y, range), -0.52, 0.50);
+  const [min, max] = { impact: [1.20, 2.92], fly: [1.80, 4.45], tackle: [1.35, 3.30],
+    teleport: [0, Infinity], spin: [0, 1.82] }[cpu.character.special.id];
+  if (range < min || range > max || (cpu.character.special.id !== 'fly' && Math.abs(delta.y) > 0.9)) return null;
+  if (cpu.character.special.id !== 'teleport') return { yaw, pitch };
+
+  const origin = fighterPosition(cpu);
+  const rival = fighterPosition(player);
+  const wall = RING - 0.82;
+  const along = a => clamp(a, -wall + 0.3, wall - 0.3);
+  const exits = [v(wall, 0, along(rival.z)), v(-wall, 0, along(rival.z)),
+    v(along(rival.x), 0, wall), v(along(rival.x), 0, -wall)];
+  const score = exit => Math.abs(Math.hypot(exit.x - rival.x, exit.z - rival.z) - 2.05)
+    + (Math.hypot(exit.x - origin.x, exit.z - origin.z) < 0.9 ? 2 : 0);
+  exits.sort((a, b) => score(a) - score(b));
+  if (score(exits[0]) > 2.45) return null;
+  return { yaw: Math.atan2(origin.x - exits[0].x, origin.z - exits[0].z), pitch: 0 };
 }
 
 export async function preparePhysics() {
@@ -542,7 +609,8 @@ export function newMatch(random = Math.random, { practice = false, character = D
   }));
   const fighters = [makeFighter(world, contacts, 0, practice ? 0 : 2.15, 0, character)];
   if (!practice) fighters.push(makeFighter(world, contacts, 1, -2.15, Math.PI, opponent ?? CPU_CHARACTER));
-  const ai = { start: 0, attack: 0, recover: 0.55, guard: 0, side: 0, error: 0, height: 0, move: 0, stroke: null, walkingSide: 0 };
+  const ai = { start: 0, attack: 0, recover: 0.55, guard: 0, counter: 0, cover: null,
+    side: 0, error: 0, targetSide: 0, swing: false, stroke: null, walkingSide: 0 };
   let time = 0;
   let winner = null;
   let knockout = null;
@@ -590,8 +658,8 @@ export function newMatch(random = Math.random, { practice = false, character = D
       if (arm.attackAttempt) arm.attackAttempt.shieldUntil += paused;
     }
     if (fighter.id === 1) {
-      for (const key of ['start', 'attack', 'recover', 'guard']) ai[key] += paused;
-      if (ai.stroke) { ai.stroke.start += paused; ai.stroke.until += paused; }
+      for (const key of ['start', 'attack', 'recover', 'guard', 'counter']) ai[key] += paused;
+      if (ai.stroke) { ai.stroke.release += paused; ai.stroke.until += paused; }
     }
   }
 
@@ -1104,10 +1172,10 @@ export function newMatch(random = Math.random, { practice = false, character = D
         if (control?.special && beginSpecialIntro(control.yaw, control.pitch, fighters[id])) return [];
       }
     }
-    if (cpuActive && !rivalInput && cpu && canActivateSpecial(cpu) && time >= ai.recover && player.phase === 'ready') {
-      const delta = fighterPosition(player).sub(fighterPosition(cpu));
-      const range = Math.hypot(delta.x, delta.z);
-      if (range > 1.10 && range < 2.85 && beginSpecialIntro(Math.atan2(-delta.x, -delta.z), 0, cpu)) return [];
+    if (cpuActive && !rivalInput && cpu && canActivateSpecial(cpu) && time >= ai.attack
+      && time >= ai.guard && time >= ai.recover && player.phase === 'ready') {
+      const aim = cpuSpecialAim(cpu, player);
+      if (aim && beginSpecialIntro(aim.yaw, aim.pitch, cpu)) return [];
     }
     time += STEP;
     hitPairs.length = 0;
@@ -1176,7 +1244,14 @@ export function newMatch(random = Math.random, { practice = false, character = D
         ai.attack = 0;
         ai.stroke = null;
         ai.recover = time + 0.24;
-      } else if (cpu.special) {
+      } else if (cpu.special && cpu.special.phase !== 'warp') {
+        if (ascending(cpu)) {
+          const delta = from(player.torso.translation()).sub(fighterPosition(cpu));
+          const target = Math.atan2(-delta.x, -delta.z);
+          cpu.yaw += clamp(wrap(target - cpu.yaw), -9 * STEP, 9 * STEP);
+          const pitch = clamp(Math.atan2(delta.y, Math.hypot(delta.x, delta.z)), -1.21, 0.45);
+          cpu.pitch += (pitch - cpu.pitch) * STEP * 12;
+        }
         stance(cpu, cpu.special.yaw);
         cpu.arms.forEach(arm => {
           if ((cpu.special.id === 'impact' && arm.side < 0) || (cpu.special.id === 'fly' && !ascending(cpu))) {
@@ -1184,7 +1259,7 @@ export function newMatch(random = Math.random, { practice = false, character = D
           }
         });
       } else if (winner === null && cpuActive) {
-        driveCpu(cpu, player, time, ai, random);
+        driveCpu(cpu, player, time, ai, random, canActivateSpecial(cpu));
       } else {
         stance(cpu, cpu.yaw, false, true);
         cpu.arms.forEach(arm => steerAimedArm(cpu, arm, false, cpu.yaw, 0, time, false));

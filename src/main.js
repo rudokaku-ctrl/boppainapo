@@ -781,6 +781,11 @@ const lan = createLanSession({
     if (!owner && document.pointerLockElement !== canvas) fallback = true;
     show(owner ? 'pause' : 'play');
   },
+  onInterrupted(message) {
+    pauseOwner = 'peer';
+    show('pause');
+    status.textContent = message;
+  },
   onRoster() { openSelection(false); },
   onDisconnect() {
     network = false;
@@ -919,8 +924,9 @@ function render(now) {
       }
     }
     if (network) {
-      lan.sync(now);
-      if (lan.started()) lan.input(readMatchInput());
+      const input = lan.started() ? readMatchInput() : undefined;
+      lan.sync(now, input);
+      if (input) lan.input(input);
       touch.setLocked(!canPlay());
     } else timeBank += dt;
     while (timeBank >= STEP && screen === 'play' && !match.specialIntro) {

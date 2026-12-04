@@ -3,10 +3,10 @@ import test from 'node:test';
 import { WebSocket } from 'ws';
 import { Vector3 } from 'three';
 import { startLanServer } from './lan-server.mjs';
-import { newMatch, armTip, shoulderPosition } from '../src/physics.js';
+import { newMatch, armTip, preparePhysics, shoulderPosition } from '../src/physics.js';
 import { readControls } from '../src/input.js';
 import { localServerOrigin } from '../src/lan-client.js';
-import { createReplica, decodeReplay, findCharacter, idleInput, LAN_HOST, LAN_PUBLIC_ORIGIN, LAN_VERSION, validRoomCode } from '../src/lan-state.js';
+import { createReplica, decodeReplay, findCharacter, idleInput, LAN_HOST, LAN_PUBLIC_ORIGIN, LAN_VERSION, snapshot, validRoomCode } from '../src/lan-state.js';
 import { addressAnswer } from './lan-discovery.mjs';
 import { createVictory } from '../src/victory.js';
 import { SET_CELEBRATION_DURATION } from '../src/set-celebration.js';
@@ -78,7 +78,31 @@ function contact(match, speed, { guard = false, lethal = false } = {}) {
   if (lethal) player.hp = 1;
 }
 
-test('two WebSocket peers share authoritative input, damage, intro, KO, three sets and exits', { timeout: 35_000 }, async () => {
+test('prediction moves only the local glove before confirmation and converges to the server pose', async () => {
+  await preparePhysics();
+  const character = findCharacter('yellow-piner');
+  const match = newMatch(Math.random, { character, opponent: character });
+  try {
+    const replica = createReplica([character, character]);
+    const authoritative = snapshot(match);
+    const controls = [idleInput(), idleInput(Math.PI)];
+    replica.push(authoritative, 0, true, controls);
+    const input = { ...controls[0], held: [true, false] };
+    const unconfirmed = replica.render(10, 0, input);
+    assert.ok(unconfirmed.fighters[0].arms[0].extension > 0.3);
+    assert.equal(unconfirmed.fighters[1].arms[0].extension, 0);
+    assert.deepEqual(unconfirmed.fighters.map(fighter => fighter.hp), [100, 100]);
+    const confirmed = structuredClone(authoritative);
+    confirmed.time = 0.032;
+    replica.push(confirmed, 40, false, [input, controls[1]]);
+    const first = replica.render(44, 0, input).fighters[0].arms[0].extension;
+    assert.ok(first > 0 && first < 0.42);
+    for (let now = 60; now < 300; now += 16) replica.render(now, 0, input);
+    assert.ok(replica.match.fighters[0].arms[0].extension < 0.01);
+  } finally { match.free(); }
+});
+
+test('two WebSocket peers share authoritative input, damage, intro, KO, three sets and exits', { timeout: 40_000 }, async () => {
   let match;
   const server = await startLanServer({ port: 0, host: '127.0.0.1', makeMatch(random, options) {
     match = newMatch(random, options);
@@ -93,7 +117,8 @@ test('two WebSocket peers share authoritative input, damage, intro, KO, three se
     return connection;
   };
   try {
-    const host = await peer(), guest = await peer();
+    const host = await peer();
+    let guest = await peer();
     host.send('create', { version: LAN_VERSION, id: '0123' });
     const { id } = await host.get('connected');
     assert.equal(id, '0123');
@@ -102,7 +127,8 @@ test('two WebSocket peers share authoritative input, damage, intro, KO, three se
     guest.send('join', { version: LAN_VERSION, id: '0000' });
     await guest.get('error', event => event.message.includes('見つかりません'));
     guest.send('join', { version: LAN_VERSION, id });
-    assert.equal((await guest.get('connected')).seat, 1);
+    const guestDetails = await guest.get('connected');
+    assert.equal(guestDetails.seat, 1);
     host.send('ready', { character: 'yellow-piner' });
     guest.send('select', { character: 'red-palun' });
     await host.get('lobby', e => e.seats[0]?.ready && e.seats[1]?.character === 'red-palun');
@@ -122,6 +148,21 @@ test('two WebSocket peers share authoritative input, damage, intro, KO, three se
     assert.equal(moved.state.fighters[1].yaw, 2.8);
     assert.deepEqual(moved.state.fighters.map(fighter => fighter.pitch), [-0.48, -0.32]);
     assert.ok(moved.state.fighters[0].arms[0].extension < 0.1 && moved.state.fighters[1].arms[1].extension < 0.1);
+    assert.deepEqual(moved.appliedInputs, [1, 1]);
+    assert.deepEqual(moved.controls.map(input => input.held), [[false, true], [true, false]]);
+    guest.socket.terminate();
+    await host.get('interrupted');
+    const stopped = match.time;
+    await new Promise(resolve => setTimeout(resolve, 110));
+    assert.equal(match.time, stopped);
+    guest = await peer();
+    guest.send('reconnect', { version: LAN_VERSION, id, token: 'wrong' });
+    await guest.get('error');
+    guest.send('reconnect', { version: LAN_VERSION, id, token: guestDetails.token });
+    await guest.get('reconnected');
+    const restored = await host.get('restored');
+    assert.deepEqual(await guest.get('restored'), restored);
+    assert.equal(restored.state.time, stopped);
     guest.send('pause');
     await host.get('pause');
     const frozen = match.time;

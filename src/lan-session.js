@@ -1,11 +1,13 @@
 import { connectLan, localServerOrigin } from './lan-client.js';
 import { createReplica, decodeReplay, decodeReport, findCharacter, LAN_HOST, LAN_PORT, validRoomCode } from './lan-state.js';
 import { createSpecialIntro } from './special-intro.js';
+import { INPUT_INTERVAL } from './lan-prediction.js';
 
-export function createLanSession({ onLobby, onStart, onCombat, onIntro, onKo, onScore, onVictory, onPause, onRoster, onDisconnect }) {
+export function createLanSession({ onLobby, onStart, onCombat, onIntro, onKo, onScore, onVictory, onPause, onRoster, onDisconnect, onInterrupted }) {
   let debug, connection, replica, seat = 0, nextInput = 0;
   let startAt = 0, waiting = false;
   let phase = 'waiting', appliedInput, displayedInput;
+  let endpoint, reconnectTimer, reconnectUntil = 0;
   const byId = id => document.getElementById(id);
   const menu = byId('lan-menu');
   const status = byId('lan-status');
@@ -18,6 +20,8 @@ export function createLanSession({ onLobby, onStart, onCombat, onIntro, onKo, on
   const stop = () => {
     connection?.close();
     connection = replica = null;
+    clearTimeout(reconnectTimer);
+    endpoint = null;
     waiting = false;
     phase = 'waiting';
     invite.hidden = true;
@@ -27,8 +31,23 @@ export function createLanSession({ onLobby, onStart, onCombat, onIntro, onKo, on
   function receive(message) {
     switch (message.type) {
       case 'error': fail(message.message); break;
-      case 'disconnected': fail(message.seat === 0 ? 'ホストとの接続が切れました。' : 'ゲストが退出したか、接続が切れました。'); break;
+      case 'disconnected': fail(message.reason === 'timeout' ? '再接続を待ちましたが、通信が戻りませんでした。'
+        : message.seat === 0 ? 'ホストとの接続が切れました。' : 'ゲストが退出しました。'); break;
+      case 'interrupted':
+        phase = 'interrupted';
+        replica.render(performance.now());
+        onInterrupted('相手の通信が途切れました。再接続を待っています。');
+        break;
+      case 'reconnected': clearTimeout(reconnectTimer); break;
+      case 'restored':
+        replica.push(message.state, performance.now(), true);
+        replica.render(performance.now());
+        phase = message.pausedBy === null ? 'battle' : 'paused';
+        onPause(message.pausedBy === null ? null : message.pausedBy === seat ? 'own' : 'peer');
+        nextInput = 0;
+        break;
       case 'connected': {
+        endpoint.token = message.token;
         seat = message.seat;
         debug = message.debug === true;
         waiting = false;
@@ -65,10 +84,16 @@ export function createLanSession({ onLobby, onStart, onCombat, onIntro, onKo, on
         if (!replica) break;
         if (phase === 'special') phase = 'battle';
         appliedInput = message.appliedInputs?.[seat];
-        replica.push(message.state, performance.now());
+        replica.push(message.state, performance.now(), false, message.controls);
         for (const effect of message.effects) onCombat(decodeReport(effect));
         break;
-      case 'combat': onCombat(decodeReport(message.report)); break;
+      case 'combat':
+        if (message.state) {
+          replica.push(message.state, performance.now(), true);
+          replica.render(performance.now());
+        }
+        onCombat(decodeReport(message.report));
+        break;
       case 'intro': {
         phase = 'special';
         replica.push(message.state, performance.now(), true);
@@ -88,7 +113,7 @@ export function createLanSession({ onLobby, onStart, onCombat, onIntro, onKo, on
         break;
       case 'score': phase = 'set-result'; onScore(message); break;
       case 'victory': phase = 'match-end'; onVictory(message); break;
-      case 'pause': phase = 'paused'; onPause(message.seat === seat ? 'own' : 'peer'); break;
+      case 'pause': phase = 'paused'; replica.render(performance.now()); onPause(message.seat === seat ? 'own' : 'peer'); break;
       case 'resume': phase = 'battle'; onPause(null); break;
       case 'roster': phase = 'selection'; onRoster(); break;
     }
@@ -97,12 +122,43 @@ export function createLanSession({ onLobby, onStart, onCombat, onIntro, onKo, on
   function open(origin, type, id) {
     if (connection) return;
     waiting = true;
+    endpoint = { origin, id };
     show('接続しています。ブラウザに表示されたら、ローカルネットワークへのアクセスを許可してください。');
     try {
-      connection = connectLan(origin, type, id, receive, connected => fail(connected ? '通信が切れました。もう一度接続してください。'
+      connection = connectLan(origin, type, id, receive, connected => {
+        if (connected && recover()) return;
+        fail(connected ? '通信が切れました。もう一度接続してください。'
         : type === 'create' ? 'ホストPCでLANサーバーを起動し、Chromeでローカルネットワークへのアクセスを許可してください。'
-          : '接続できません。同じWi-Fiに接続し、Chromeでローカルネットワークへのアクセスを許可してください。自動検出ができない場合は「接続先を指定」を使えます。'));
+          : '接続できません。同じWi-Fiに接続し、Chromeでローカルネットワークへのアクセスを許可してください。自動検出ができない場合は「接続先を指定」を使えます。');
+      });
     } catch { fail('このブラウザでローカル対戦に接続できませんでした。最新版のChromeでお試しください。'); }
+  }
+
+  function recover() {
+    if (!endpoint?.token || !['battle', 'countdown', 'paused', 'interrupted'].includes(phase)) return false;
+    const offset = connection.now() - Date.now();
+    clearTimeout(reconnectTimer);
+    reconnectUntil = performance.now() + 14_000;
+    phase = 'interrupted';
+    onInterrupted('通信が途切れました。試合へ再接続しています。');
+    reconnect(offset);
+    return true;
+  }
+
+  function reconnect(offset) {
+    if (!endpoint) return;
+    if (performance.now() >= reconnectUntil) { fail('試合へ再接続できませんでした。'); return; }
+    reconnectTimer = setTimeout(() => {
+      const { origin, id, token } = endpoint;
+      const retry = () => { clearTimeout(reconnectTimer); connection?.close(false); reconnect(offset); };
+      try {
+        connection = connectLan(origin, 'reconnect', id, message => {
+          if (message.type === 'error') retry();
+          else receive(message);
+        }, connected => { if (!connected || !recover()) retry(); }, token, offset);
+        reconnectTimer = setTimeout(retry, 2600);
+      } catch { reconnect(offset); }
+    }, 500);
   }
 
   byId('lan-form').addEventListener('submit', event => {
@@ -133,8 +189,8 @@ export function createLanSession({ onLobby, onStart, onCombat, onIntro, onKo, on
     stop() { stop(); menu.hidden = true; },
     send(type, data) { connection?.send(type, data); },
     now: () => connection?.now() ?? Date.now(),
-    sync(now) {
-      const match = replica?.render(now);
+    sync(now, input) {
+      const match = replica?.render(now, seat, input);
       if (debug && match && Number.isInteger(appliedInput) && appliedInput !== displayedInput) {
         displayedInput = appliedInput;
         const { arms, body, yaw, pitch } = match.fighters[seat];
@@ -147,7 +203,7 @@ export function createLanSession({ onLobby, onStart, onCombat, onIntro, onKo, on
       const now = performance.now();
       if (!started() || (!immediate && now < nextInput)) return;
       connection.input(input);
-      nextInput = now + 28;
+      nextInput = now + INPUT_INTERVAL;
     },
   };
 }

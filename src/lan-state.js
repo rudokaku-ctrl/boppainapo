@@ -1,10 +1,11 @@
-import { Quaternion, Vector3 } from 'three';
+import { MathUtils, Quaternion, Vector3 } from 'three';
 import { CHARACTERS } from './characters.js';
 import { playKnockout } from './knockout.js';
 import { clampViewPitch } from './input.js';
 import { GAUGE_MAX } from './techniques.js';
+import { predictArm, SNAPSHOT_INTERVAL } from './lan-prediction.js';
 
-export const LAN_VERSION = 6;
+export const LAN_VERSION = 7;
 export const LAN_PORT = 4173;
 export const LAN_HOST = 'boppainapo.local';
 export const LAN_PUBLIC_ORIGIN = 'https://rudokaku-ctrl.github.io';
@@ -44,7 +45,7 @@ export function createReplica(characters) {
     const stats = character.stats;
     const position = new Vector3(), rotation = new Quaternion(), velocity = new Vector3();
     const links = [[], []];
-    positions.push({ position, rotation, velocity, links });
+    positions.push({ position, rotation, velocity, links, corrections: [] });
     const arms = [-1, 1].map((side, index) => ({ side, anchor: new Vector3(side * 0.5 * stats.size[0], 0.64 * stats.size[1], -0.20 * stats.size[2]),
       links: Array.from({ length: 6 }, () => {
         const link = new Vector3();
@@ -55,36 +56,73 @@ export function createReplica(characters) {
       body: { translation: () => position, rotation: () => rotation, linvel: () => velocity } };
   });
   const match = { fighters, gauges, time: 0, winner: null, specialIntro: null, practice: false };
-  let before, after;
-  function push(state, now, reset = false) {
-    if (!reset && after && state.time <= after.state.time) return;
-    before = reset ? null : after;
-    after = { state, now };
+  const frames = [];
+  let lastRender, displayTime;
+  function push(state, now, reset = false, controls) {
+    if (!reset && state.time <= (frames.at(-1)?.state.time ?? -Infinity)) return;
+    if (reset) {
+      frames.length = 0;
+      lastRender = displayTime = undefined;
+      for (const target of positions) target.corrections.length = 0;
+    }
+    frames.push({ state, now, controls });
+    if (frames.length > 8) frames.shift();
   }
-  function render(now) {
-    const { state } = after;
-    const alpha = before ? Math.min(1, Math.max(0, (now - after.now) / Math.max(25, (state.time - before.state.time) * 1000))) : 1;
+  function render(now, seat = -1, input) {
+    const latest = frames.at(-1);
+    const { state } = latest;
+    const dt = lastRender === undefined ? 0 : Math.max(0, now - lastRender);
+    if (frames.length === 1) displayTime = state.time;
+    else {
+      displayTime = Math.max(frames[0].state.time, displayTime ?? frames[0].state.time);
+      const targetTime = state.time + Math.min(now - latest.now, 90) / 1000 - SNAPSHOT_INTERVAL * 0.0015;
+      const speed = MathUtils.clamp(1 + (targetTime - (displayTime ?? targetTime)) * 12, 0.8, 1.2);
+      displayTime = Math.min(state.time + 0.018, (displayTime ?? targetTime) + dt * speed / 1000);
+    }
+    const index = frames.findIndex(frame => frame.state.time > displayTime);
+    const after = index < 0 ? latest : frames[index];
+    const before = index < 0 ? frames.at(-2) : frames[index - 1];
+    const smooth = before && after.state.time !== before.state.time;
+    const alpha = smooth ? MathUtils.clamp((displayTime - before.state.time) / (after.state.time - before.state.time), 0, 1.6) : 1;
+    const ease = lastRender === undefined ? 1 : 1 - Math.exp(-dt / 27);
+    lastRender = now;
     match.time = state.time;
     match.winner = state.winner;
-    for (const [id, next] of state.fighters.entries()) {
-      const { torso, rotation, velocity, arms, charge, leaves, tilt, knockback, ...properties } = next;
+    for (const [id, next] of after.state.fighters.entries()) {
+      const { torso, rotation, velocity, arms, charge: _charge, leaves, tilt, knockback, ...properties } = next;
       const fighter = fighters[id];
       const prior = before?.state.fighters[id] ?? next;
       const target = positions[id];
       // A teleport is an authored discontinuity; skip interpolation across it.
-      const mix = next.special?.phase === 'warp' && prior.special?.phase !== 'warp' ? 1 : alpha;
-      Object.assign(fighter, properties, { knockback: knockback && { large: knockback.large, origin: new Vector3(...knockback.origin) } });
+      const warped = next.special?.phase === 'warp' && prior.special?.phase !== 'warp';
+      const mix = warped ? 1 : alpha;
+      const confirmed = state.fighters[id];
+      const snap = confirmed.special?.phase === 'warp';
+      if (snap && id === seat) target.corrections.length = 0;
+      Object.assign(fighter, properties, { hp: confirmed.hp, phase: confirmed.phase, special: confirmed.special,
+        knockback: knockback && { large: knockback.large, origin: new Vector3(...knockback.origin) } });
       fighter.leaves.fromArray(leaves);
       fighter.tilt.fromArray(tilt);
       target.position.fromArray(prior.torso).lerp(new Vector3(...torso), mix);
-      target.rotation.copy(quaternion(prior.rotation)).slerp(quaternion(rotation), mix);
+      target.rotation.copy(quaternion(prior.rotation)).slerp(quaternion(rotation), Math.min(1, mix));
       target.velocity.fromArray(velocity);
-      gauges[id].charge = charge;
-      gauges[id].selected = charge === GAUGE_MAX ? fighter.character.special : null;
+      gauges[id].charge = confirmed.charge;
+      gauges[id].selected = confirmed.charge === GAUGE_MAX ? fighter.character.special : null;
       for (const [i, arm] of arms.entries()) {
         const { links, ...state } = arm;
-        Object.assign(fighter.arms[i], state);
-        links.forEach((link, j) => target.links[i][j].fromArray(prior.arms[i].links[j]).lerp(new Vector3(...link), mix));
+        const visualArm = fighter.arms[i];
+        const prevArm = prior.arms[i];
+        Object.assign(visualArm, state, { extension: prevArm.extension + (state.extension - prevArm.extension) * Math.min(1, mix) });
+        const points = target.links[i];
+        links.forEach((link, j) => points[j].fromArray(prevArm.links[j]).lerp(new Vector3(...link), mix));
+        if (id !== seat || snap) continue;
+        const predicted = points.map(point => point.clone());
+        const extension = predictArm(predicted, visualArm, fighter, input, after.controls?.[id]);
+        const correction = target.corrections[i] ??= { offsets: points.map(() => new Vector3()), extension: 0 };
+        const blend = warped || !before ? 1 : ease;
+        correction.extension += (extension - visualArm.extension - correction.extension) * blend;
+        visualArm.extension = MathUtils.clamp(visualArm.extension + correction.extension, 0, 1);
+        points.forEach((point, j) => point.add(correction.offsets[j].lerp(predicted[j].sub(point), blend)));
       }
     }
     return match;

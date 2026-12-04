@@ -15,11 +15,11 @@ export function localServerOrigin(value) {
   return url.origin;
 }
 
-export function connectLan(origin, type, id, receive, onClose) {
+export function connectLan(origin, type, id, receive, onClose, token, clockOffset = 0) {
   const socket = new WebSocket(origin.replace(/^http:/, 'ws:') + '/lan');
   let sequence = 0;
   let eventId = 0;
-  let offset = 0, latency = Infinity;
+  let offset = clockOffset, latency = Infinity;
   let connected = false;
   let debug = false;
   let closing = false;
@@ -31,7 +31,7 @@ export function connectLan(origin, type, id, receive, onClose) {
   const timer = setInterval(ping, 750);
   socket.addEventListener('open', () => {
     ping();
-    send(type, { id, version: LAN_VERSION });
+    send(type, { id, version: LAN_VERSION, token });
   });
   socket.addEventListener('message', ({ data }) => {
     const message = JSON.parse(data);
@@ -43,7 +43,7 @@ export function connectLan(origin, type, id, receive, onClose) {
       }
       return;
     }
-    if (message.type === 'connected') { connected = true; debug = message.debug === true; clearTimeout(timeout); }
+    if (['connected', 'reconnected'].includes(message.type)) { connected = true; debug = message.debug === true; clearTimeout(timeout); }
     if (message.eventId !== undefined) {
       if (message.eventId <= eventId) return;
       eventId = message.eventId;
@@ -63,6 +63,6 @@ export function connectLan(origin, type, id, receive, onClose) {
       if (debug && traceLanInput(input.sequence, input)) console.debug('[LAN] input sent', input);
     },
     now: () => Date.now() + offset,
-    close() { closing = true; send('leave'); socket.close(); },
+    close(leave = true) { closing = true; if (leave) send('leave'); socket.close(); },
   };
 }

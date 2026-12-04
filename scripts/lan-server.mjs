@@ -1,4 +1,5 @@
 import { createServer } from 'node:http';
+import { randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer, WebSocket } from 'ws';
@@ -9,8 +10,10 @@ import { createVictory } from '../src/victory.js';
 import { SET_CELEBRATION_DURATION } from '../src/set-celebration.js';
 import { cleanInput, encodeReplay, findCharacter, idleInput, LAN_PORT, LAN_PUBLIC_ORIGIN, LAN_VERSION, snapshot, traceLanInput, validRoomCode } from '../src/lan-state.js';
 import { lanInterfaces, startDiscovery } from './lan-discovery.mjs';
+import { SNAPSHOT_INTERVAL } from '../src/lan-prediction.js';
 
 const lead = 180;
+const reconnectWindow = 15_000;
 
 export async function startLanServer({ port = LAN_PORT, host = '0.0.0.0', makeMatch = newMatch, debug = false } = {}) {
   await preparePhysics();
@@ -21,7 +24,7 @@ export async function startLanServer({ port = LAN_PORT, host = '0.0.0.0', makeMa
 
   const send = (socket, message) => {
     if (socket?.readyState !== WebSocket.OPEN) return;
-    if (socket.bufferedAmount > 512_000) { socket.terminate(); return; }
+    if (message.type === 'state' && socket.bufferedAmount > 32_768) return;
     socket.send(JSON.stringify(message));
   };
   const broadcast = (room, message) => room.peers.forEach(peer => send(peer?.socket, message));
@@ -49,15 +52,24 @@ export async function startLanServer({ port = LAN_PORT, host = '0.0.0.0', makeMa
     room.peers.forEach(peer => { peer.rematch = false; });
     startSet(room, Date.now() + lead);
   }
-  function disconnect(peer) {
+  function disconnect(peer, reason) {
     const room = peer.room;
     if (!room || rooms.get(room.id) !== room) return;
     rooms.delete(room.id);
+    console.info(`[LAN] room ${room.id}: ended by seat ${peer.seat} (${reason})`);
     room.match?.free();
     room.peers.forEach(other => {
       if (!other || other === peer) return;
-      send(other.socket, { type: 'disconnected', seat: peer.seat });
+      send(other.socket, { type: 'disconnected', seat: peer.seat, reason });
       other.socket.close(1000, 'Room closed');
+    });
+  }
+
+  function resetControls(room) {
+    room.bank = 0;
+    room.peers.forEach((peer, i) => {
+      peer.input = idleInput(room.match.fighters[i].yaw);
+      peer.inputAt = 0;
     });
   }
 
@@ -68,14 +80,24 @@ export async function startLanServer({ port = LAN_PORT, host = '0.0.0.0', makeMa
     wss.handleUpgrade(request, socket, head, ws => wss.emit('connection', ws, request.socket.remoteAddress));
   });
   wss.on('connection', (socket, remoteAddress) => {
-    const peer = { socket, ready: false, rematch: false, character: null, input: idleInput(), sequence: -1, alive: true };
+    let peer = { socket, ready: false, rematch: false, character: null, input: idleInput(), sequence: -1, lastResponse: Date.now() };
     socket.lanPeer = peer;
     const fail = message => send(socket, { type: 'error', message });
     const handshake = setTimeout(() => { if (!peer.room) socket.close(1008, 'Join timeout'); }, 12_000);
     let windowAt = Date.now(), messages = 0;
-    socket.on('pong', () => { peer.alive = true; });
+    socket.on('pong', () => { peer.lastResponse = Date.now(); });
     socket.on('error', () => socket.terminate());
-    socket.on('close', () => { clearTimeout(handshake); disconnect(peer); });
+    socket.on('close', (code) => {
+      clearTimeout(handshake);
+      const room = peer.room;
+      if (!room || rooms.get(room.id) !== room || peer.socket !== socket) return;
+      if (room.phase !== 'play' || code === 1000 || code === 1008) { disconnect(peer, `close:${code}`); return; }
+      peer.socket = null;
+      peer.reconnectUntil = Date.now() + reconnectWindow;
+      resetControls(room);
+      event(room, 'interrupted');
+      console.info(`[LAN] room ${room.id}: seat ${peer.seat} disconnected (${code}); waiting for reconnect`);
+    });
     socket.on('message', (data, binary) => {
       const now = Date.now();
       if (now - windowAt >= 1000) { messages = 0; windowAt = now; }
@@ -83,13 +105,28 @@ export async function startLanServer({ port = LAN_PORT, host = '0.0.0.0', makeMa
       let message;
       try { message = JSON.parse(data.toString()); } catch { return; }
       if (!message || typeof message !== 'object') return;
+      peer.lastResponse = now;
       if (message.type === 'ping' && Number.isFinite(message.sent)) { send(socket, { type: 'pong', sent: message.sent, now }); return; }
       if (!peer.room) {
-        if (!['create', 'join'].includes(message.type)) return;
-        if (message.version !== LAN_VERSION) { fail('ゲームのバージョンが異なります。ページを開き直してください。'); return; }
+        if (!['create', 'join', 'reconnect'].includes(message.type)) return;
+        if (message.version !== LAN_VERSION) { fail('ゲームのバージョンが異なります。ホストのLANサーバーを最新版で起動し、ページを開き直してください。'); return; }
         const { id } = message;
         if (!validRoomCode(id)) { fail('部屋番号は4桁の数字で入力してください。'); return; }
         let room;
+        if (message.type === 'reconnect') {
+          room = rooms.get(id);
+          const previous = room?.peers.find(other => other && !other.socket && other.token === message.token && now < other.reconnectUntil);
+          if (!previous) { fail('試合へ再接続できませんでした。'); return; }
+          clearTimeout(handshake);
+          peer = socket.lanPeer = previous;
+          Object.assign(peer, { socket, sequence: -1, appliedInput: null, lastResponse: now });
+          send(socket, { type: 'reconnected', ...(debug && { debug }) });
+          if (room.peers.every(other => other.socket)) {
+            resetControls(room);
+            event(room, 'restored', { state: snapshot(room.match), pausedBy: room.pausedBy });
+          }
+          return;
+        }
         if (message.type === 'create') {
           if (!['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(remoteAddress)) { fail('サーバーを起動したPCで部屋を作ってください。'); return; }
           if (rooms.has(id)) { fail('この部屋番号は使用中です。別の4桁を選んでください。'); return; }
@@ -104,15 +141,16 @@ export async function startLanServer({ port = LAN_PORT, host = '0.0.0.0', makeMa
         }
         clearTimeout(handshake);
         peer.room = room;
+        peer.token = randomUUID();
         room.peers[peer.seat] = peer;
-        send(socket, { type: 'connected', seat: peer.seat, id, ...(debug && { debug }),
+        send(socket, { type: 'connected', seat: peer.seat, id, token: peer.token, ...(debug && { debug }),
           ...(peer.seat === 0 && { ips, port: server.address().port }) });
         announceLobby(room);
         return;
       }
       const room = peer.room;
       if (!rooms.has(room.id)) return;
-      if (message.type === 'leave') { disconnect(peer); peer.socket.close(); return; }
+      if (message.type === 'leave') { disconnect(peer, 'leave'); socket.close(); return; }
       if (room.phase === 'lobby' && (message.type === 'select' || message.type === 'ready')) {
         const character = findCharacter(message.character);
         if (!character) { fail('選べるキャラクターを指定してください。'); return; }
@@ -136,7 +174,7 @@ export async function startLanServer({ port = LAN_PORT, host = '0.0.0.0', makeMa
         announceLobby(room);
         return;
       }
-      if (room.phase !== 'play') return;
+      if (room.phase !== 'play' || room.peers.some(other => !other.socket)) return;
       if (message.type === 'pause' && room.pausedBy === null && now >= room.startAt) {
         room.pausedBy = peer.seat;
         room.peers.forEach((other, i) => { other.input = idleInput(room.match.fighters[i].yaw); });
@@ -165,6 +203,12 @@ export async function startLanServer({ port = LAN_PORT, host = '0.0.0.0', makeMa
     const now = Date.now();
     previous = frame;
     for (const room of rooms.values()) {
+      const dropped = room.peers.find(peer => peer && !peer.socket);
+      if (dropped) {
+        const expired = room.peers.find(peer => peer && !peer.socket && now >= peer.reconnectUntil);
+        if (expired) disconnect(expired, 'timeout');
+        continue;
+      }
       let match = room.match;
       if (room.phase === 'intro' && now >= room.until) {
         match.specialIntro.advance(5);
@@ -203,11 +247,15 @@ export async function startLanServer({ port = LAN_PORT, host = '0.0.0.0', makeMa
       while (room.bank >= STEP && room.phase === 'play') {
         room.bank -= STEP;
         const controls = room.peers.map((peer, i) => {
-          if (now - peer.inputAt >= 450) return idleInput(match.fighters[i].yaw);
+          if (now - peer.inputAt >= 450) {
+            peer.appliedControls = { ...idleInput(match.fighters[i].yaw), pitch: match.fighters[i].pitch };
+            return peer.appliedControls;
+          }
           if (debug && peer.appliedInput !== peer.sequence && traceLanInput(peer.sequence, peer.input)) {
-            peer.appliedInput = peer.sequence;
             console.debug('[LAN] input applied', { seat: i, sequence: peer.sequence, ...peer.input });
           }
+          peer.appliedInput = peer.sequence;
+          peer.appliedControls = peer.input;
           return { ...peer.input };
         });
         room.peers.forEach(peer => { peer.input.special = false; });
@@ -215,8 +263,8 @@ export async function startLanServer({ port = LAN_PORT, host = '0.0.0.0', makeMa
           if (report.type === 'reorient') {
             const peer = room.peers[report.fighterId];
             peer.input = idleInput(report.yaw);
-          }
-          if (['hit', 'guard', 'reorient', 'special', 'wall', 'shadow-vanish'].includes(report.type)) event(room, 'combat', { report });
+            event(room, 'combat', { report, state: snapshot(match) });
+          } else if (['hit', 'guard', 'special', 'wall', 'shadow-vanish'].includes(report.type)) event(room, 'combat', { report });
           else room.effects.push(report);
         }
         if (match.specialIntro) {
@@ -235,10 +283,10 @@ export async function startLanServer({ port = LAN_PORT, host = '0.0.0.0', makeMa
           event(room, 'ko', { startAt, state, replay: encodeReplay(room.replay) });
         }
       }
-      if (room.phase === 'play' && now - room.lastSnapshot >= 32) {
+      if (room.phase === 'play' && now - room.lastSnapshot >= SNAPSHOT_INTERVAL) {
         room.lastSnapshot = now;
         broadcast(room, { type: 'state', state: snapshot(match), effects: room.effects,
-          ...(debug && { appliedInputs: room.peers.map(peer => peer.appliedInput) }) });
+          appliedInputs: room.peers.map(peer => peer.appliedInput), controls: room.peers.map(peer => peer.appliedControls) });
         room.effects = [];
       }
     }
@@ -246,8 +294,9 @@ export async function startLanServer({ port = LAN_PORT, host = '0.0.0.0', makeMa
   const heartbeat = setInterval(() => {
     for (const socket of wss.clients) {
       const peer = socket.lanPeer;
-      if (!peer?.alive) socket.terminate();
-      else { peer.alive = false; socket.ping(); }
+      if (socket.readyState !== WebSocket.OPEN) continue;
+      if (Date.now() - peer.lastResponse >= 12_000) socket.terminate();
+      else socket.ping();
     }
   }, 2500);
   wss.on('close', () => { clearInterval(timer); clearInterval(heartbeat); });
@@ -257,6 +306,8 @@ export async function startLanServer({ port = LAN_PORT, host = '0.0.0.0', makeMa
   });
   if (port === LAN_PORT && host === '0.0.0.0') server.once('close', startDiscovery());
   return { port: server.address().port, ips, close() {
+    for (const room of rooms.values()) room.match?.free();
+    rooms.clear();
     for (const socket of wss.clients) socket.terminate();
     wss.close();
     return new Promise(resolve => server.close(resolve));

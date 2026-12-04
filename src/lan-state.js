@@ -5,7 +5,7 @@ import { clampViewPitch } from './input.js';
 import { GAUGE_MAX } from './techniques.js';
 import { predictArm, SNAPSHOT_INTERVAL } from './lan-prediction.js';
 
-export const LAN_VERSION = 7;
+export const LAN_VERSION = 8;
 export const LAN_PORT = 4173;
 export const LAN_HOST = 'boppainapo.local';
 export const LAN_PUBLIC_ORIGIN = 'https://rudokaku-ctrl.github.io';
@@ -26,9 +26,10 @@ const round = number => Math.round(number * 10000) / 10000;
 const xyz = value => [round(value.x), round(value.y), round(value.z)];
 
 export function snapshot(match) {
-  return { time: match.time, winner: match.winner, fighters: match.fighters.map((fighter, i) => {
+  return { time: match.time, winner: match.winner, timeStop: match.timeStop, fighters: match.fighters.map((fighter, i) => {
     const { hp, grounded, yaw, bodyYaw, pitch, phase, wobble, landing, leaves, tilt, knockback, special } = fighter;
     return { hp, grounded, yaw, bodyYaw, pitch, phase, wobble, landing, leaves: xyz(leaves), tilt: xyz(tilt),
+      timeLocked: Boolean(fighter.timeLocked), frozenAt: fighter.frozenAt ?? null,
       torso: xyz(fighter.body.translation()), rotation: quaternion(fighter.body.rotation()).toArray().map(round), velocity: xyz(fighter.body.linvel()),
       knockback: knockback && { large: knockback.large, origin: xyz(knockback.origin) }, charge: match.gauges[i].charge,
       special: special && { id: special.id, name: special.name, phase: special.phase, since: special.since },
@@ -88,18 +89,23 @@ export function createReplica(characters) {
     lastRender = now;
     match.time = state.time;
     match.winner = state.winner;
-    for (const [id, next] of after.state.fighters.entries()) {
+    match.timeStop = state.timeStop;
+    for (const [id, buffered] of after.state.fighters.entries()) {
+      const confirmed = state.fighters[id];
+      const freezeChanged = confirmed.frozenAt !== buffered.frozenAt;
+      const next = freezeChanged ? confirmed : buffered;
       const { torso, rotation, velocity, arms, charge: _charge, leaves, tilt, knockback, ...properties } = next;
       const fighter = fighters[id];
       const prior = before?.state.fighters[id] ?? next;
       const target = positions[id];
       // A teleport is an authored discontinuity; skip interpolation across it.
       const warped = next.special?.phase === 'warp' && prior.special?.phase !== 'warp';
-      const mix = warped ? 1 : alpha;
-      const confirmed = state.fighters[id];
       const snap = confirmed.special?.phase === 'warp';
-      if (snap && id === seat) target.corrections.length = 0;
+      const freezeEdge = prior.frozenAt !== next.frozenAt;
+      const mix = warped || freezeEdge || freezeChanged ? 1 : alpha;
+      if ((snap || confirmed.timeLocked) && id === seat) target.corrections.length = 0;
       Object.assign(fighter, properties, { hp: confirmed.hp, phase: confirmed.phase, special: confirmed.special,
+        timeLocked: confirmed.timeLocked, frozenAt: confirmed.frozenAt,
         knockback: knockback && { large: knockback.large, origin: new Vector3(...knockback.origin) } });
       fighter.leaves.fromArray(leaves);
       fighter.tilt.fromArray(tilt);
@@ -115,7 +121,7 @@ export function createReplica(characters) {
         Object.assign(visualArm, state, { extension: prevArm.extension + (state.extension - prevArm.extension) * Math.min(1, mix) });
         const points = target.links[i];
         links.forEach((link, j) => points[j].fromArray(prevArm.links[j]).lerp(new Vector3(...link), mix));
-        if (id !== seat || snap) continue;
+        if (id !== seat || snap || confirmed.timeLocked) continue;
         const predicted = points.map(point => point.clone());
         const extension = predictArm(predicted, visualArm, fighter, input, after.controls?.[id]);
         const correction = target.corrections[i] ??= { offsets: points.map(() => new Vector3()), extension: 0 };

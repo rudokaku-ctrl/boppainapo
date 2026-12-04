@@ -10,6 +10,7 @@ import { createReplica, decodeReplay, findCharacter, idleInput, LAN_HOST, LAN_PU
 import { addressAnswer } from './lan-discovery.mjs';
 import { createVictory } from '../src/victory.js';
 import { SET_CELEBRATION_DURATION } from '../src/set-celebration.js';
+import { chargeForContact, GAUGE_MAX, STRONG_CHARGE } from '../src/techniques.js';
 
 test('LAN room codes preserve leading zeroes and optional endpoints stay local', () => {
   assert.equal(localServerOrigin('192.168.1.20'), 'http://192.168.1.20:4173');
@@ -181,15 +182,23 @@ test('two WebSocket peers share authoritative input, damage, intro, KO, three se
       guest.send('input', { ...idleInput(Math.PI), sequence: sequence++ });
     }
     await setup(14, { guard: true });
-    const guard = await host.get('combat', e => e.report.type === 'guard');
+    const guard = await host.get('combat', e => e.eventId > setup.last && e.report.type === 'guard');
     assert.deepEqual(await guest.get('combat', e => e.eventId === guard.eventId), guard);
     const guarded = await host.get('state', e => e.state.fighters[0].charge === 1);
     assert.equal(guarded.state.fighters[1].charge, 0);
     await host.get('state', e => e.state.time > guarded.state.time + 0.30);
     await setup(14);
-    const strong = await host.get('state', e => e.state.fighters[0].charge >= 4);
+    const strongHit = await host.get('combat', e => e.eventId > setup.last && e.report.type === 'hit'
+      && e.report.defender === 0 && chargeForContact(e.report) === STRONG_CHARGE);
+    const strong = await host.get('state', e => host.events.indexOf(e) > host.events.indexOf(strongHit));
     assert.deepEqual(await guest.get('state', e => e.state.time === strong.state.time), strong);
-    assert.equal(strong.state.fighters[0].charge, 5);
+    const hits = host.events.slice(0, host.events.indexOf(strong)).filter(e => e.type === 'combat'
+      && ['guard', 'hit'].includes(e.report.type) && e.report.defender === 0);
+    const charges = new Map();
+    for (const { report } of hits) {
+      if (!charges.has(report.attackId)) charges.set(report.attackId, chargeForContact(report));
+    }
+    assert.equal(strong.state.fighters[0].charge, Math.min(GAUGE_MAX, [...charges.values()].reduce((a, b) => a + b, 0)));
     assert.ok(strong.state.fighters[0].hp < 100);
 
     match.gauges[1].fill();

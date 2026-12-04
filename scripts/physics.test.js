@@ -399,6 +399,32 @@ test('a held glove slides across the floor and grips its latest position on rele
   }
 });
 
+test('Black Papo strengthens the floor grip only after releasing an extended glove', () => {
+  function measure(character) {
+    const match = newMatch(seeded(), { practice: true, character });
+    const [fighter] = match.fighters;
+    const arm = fighter.arms[0];
+    const tip = armTip(arm);
+    const controls = { ...input(), pitch: -0.80 };
+    try {
+      stepFor(match, controls, 0.50);
+      controls.held[0] = true;
+      stepFor(match, controls, 0.50);
+      assert.ok(arm.planted && !arm.grip);
+      const sliding = tip.collider.friction();
+      controls.held[0] = false;
+      match.step(controls, false);
+      assert.ok(arm.grip);
+      return { sliding, friction: tip.collider.friction(), duration: arm.grip.until - arm.grip.start };
+    } finally { match.free(); }
+  }
+  const normal = measure(CHARACTERS[0]);
+  const black = measure(CHARACTERS[3]);
+  assert.ok(Math.abs(black.sliding - normal.sliding) < 0.01);
+  assert.ok(black.friction > normal.friction * 1.35);
+  assert.ok(black.duration > normal.duration * 1.35);
+});
+
 test('both arms lift clear of the floor and settle back into guard for every fighter', () => {
   for (const character of CHARACTERS) {
     for (const side of [0, 1]) {

@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Euler, Quaternion, Vector3 } from 'three';
-import { armTip, canAimFighter, fighterPosition, newMatch, preparePhysics, RING, shoulderPosition, STEP, SUPER_FLY_DURATION } from '../src/physics.js';
+import { armTip, canAimFighter, fighterPosition, newMatch, preparePhysics, RING, shoulderPosition, STEP, SUPER_FLY_DURATION,
+  TIME_STOP_DURATION, TIME_STOP_HIT_DURATION } from '../src/physics.js';
 import { chargeForContact, createTechniqueGauge, GAUGE_MAX } from '../src/techniques.js';
 import { CHARACTERS } from '../src/characters.js';
 
@@ -503,11 +504,60 @@ test('teleport avoids a blocked wall landing, turns inward and restores arm cont
     assert.ok(Math.abs(facing.yaw) > 3.13);
     const landing = reports.find(r => r.phase === 'warp').point;
     assert.ok(Math.abs(landing.x) > 1.1 && Math.abs(landing.z - targetWall) < 0.05);
+    assert.equal(match.timeStop.owner, player.id);
+    assert.ok(Math.abs(match.timeStop.endsAt - match.timeStop.startsAt - TIME_STOP_DURATION) < 1e-7);
     assert.equal(player.special, null);
     assert.equal(match.techniques.charge, 0);
     match.step({ ...idle, yaw: facing.yaw, held: [true, false] }, false);
     assert.ok(player.arms[0].extension > 0);
     for (const arm of player.arms) assert.ok(Math.abs(armTip(arm).link.translation().z) < RING);
+  } finally { match.free(); }
+});
+
+test('Hyper Teleport freezes the opponent and allows only 0.3 seconds of incoming knockback before refreezing', () => {
+  const match = newMatch(() => 0.25, { character: CHARACTERS[3] });
+  const [player, rival] = match.fighters;
+  const readPose = fighter => [fighter.body, ...fighter.arms.flatMap(arm => arm.links.map(part => part.link))]
+    .map(body => [body.translation(), body.rotation()]);
+  try {
+    fillGauge(match);
+    slide(rival, 0, -3.15 - fighterPosition(rival).z);
+    rival.immuneUntil = 0;
+    match.gauges[1].fill();
+    prepareSpecial(match);
+    const rivalInput = { yaw: 1, pitch: 0.6, held: [true, true], special: true };
+    match.step(idle, false, rivalInput);
+    const before = readPose(rival);
+    const start = match.timeStop.startsAt;
+    const ownerInput = { ...idle, yaw: Math.PI, held: [true, false] };
+    for (let i = 0; i < 12; i++) match.step({ ...ownerInput, held: [false, false] }, false, rivalInput);
+    assert.deepEqual(readPose(rival), before);
+    assert.equal(canAimFighter(rival), false);
+    assert.equal(match.specialIntro, null);
+    assert.equal(match.gauges[1].charge, GAUGE_MAX);
+    assert.ok(canAimFighter(player));
+
+    const hit = [];
+    for (let i = 0; i < 50 && !hit.length; i++) {
+      hit.push(...match.step(ownerInput, false, rivalInput).filter(report => report.type === 'hit'));
+    }
+    assert.equal(hit.length, 1);
+    assert.equal(hit[0].defender, rival.id);
+    assert.equal(hit[0].launched, true);
+    const hitAt = match.time;
+    assert.equal(rival.frozenAt, null);
+    while (match.time - hitAt < TIME_STOP_HIT_DURATION - STEP / 2) match.step(idle, false, rivalInput);
+    assert.ok(Math.abs(rival.frozenAt - hitAt - TIME_STOP_HIT_DURATION) < 1e-7);
+    assert.ok(fighterPosition(rival).distanceTo(position(before[0][0])) > 0.2);
+    const refrozen = readPose(rival);
+    for (let i = 0; i < 42; i++) match.step(idle, false, rivalInput);
+    assert.deepEqual(readPose(rival), refrozen);
+    assert.ok(rival.timeLocked);
+    while (match.time - start < TIME_STOP_DURATION - STEP / 2) match.step(idle, false, idle);
+    assert.equal(rival.timeLocked, false);
+    assert.equal(rival.frozenAt, null);
+    for (let i = 0; i < 15; i++) match.step(idle, false, idle);
+    assert.notDeepEqual(readPose(rival), refrozen);
   } finally { match.free(); }
 });
 

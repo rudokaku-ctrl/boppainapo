@@ -1,5 +1,5 @@
 const baseline = { size: [1, 1, 1], reach: 1, armWidth: 1, power: 1, knockback: 1,
-  weight: 1, resistance: 1, move: 1, grip: 1, response: 1, air: 1, extensionSpeed: 1, armSpeedLimit: 30 };
+  weight: 1, resistance: 1, move: 1, grip: 1, releaseGrip: 1, response: 1, air: 1, extensionSpeed: 1, armSpeedLimit: 30 };
 
 const fighter = (id, name, type, palette, accent, special, stats = {}) => ({
   id, name, type, palette, accent, special, stats: { ...baseline, ...stats },
@@ -17,9 +17,9 @@ export const CHARACTERS = [
     { size: [1.22, 1.15, 1.16], reach: 1.02, armWidth: 1.16, power: 1.26, knockback: 1.20,
       weight: 1.34, resistance: 1.33, move: 0.78, grip: 1.02, response: 0.78, air: 0.75 }),
   fighter('black-papo', 'ブラックパポー', 'アサシン型', 4, '#d6a2ff',
-    { id: 'teleport', name: 'テレポート', icon: '◆' },
+    { id: 'teleport', name: 'ハイパーテレポート', icon: '◆' },
     { size: [0.85, 0.88, 0.87], reach: 0.95, armWidth: 0.88, power: 0.86, weight: 0.79,
-      resistance: 0.84, move: 1.24, grip: 1.02, response: 1.23, air: 1.55 }),
+      resistance: 0.84, move: 1.24, grip: 1.02, releaseGrip: 1.38, response: 1.23, air: 1.55 }),
   fighter('white-nappoi', 'ホワイトナッポイ', '近距離型', 5, '#fff3bb',
     { id: 'spin', name: 'ネオクルリン', icon: '↻', grounded: true },
     { size: [0.98, 0.96, 0.98], reach: 0.74, armWidth: 1.03, power: 1.18, knockback: 1.03,

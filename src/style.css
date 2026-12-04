@@ -20,6 +20,18 @@ body { margin: 0; overflow: hidden; }
 .vignette { pointer-events: none; box-shadow: inset 0 0 10vw #21163475; }
 #flash { pointer-events: none; opacity: 0; background: radial-gradient(ellipse, transparent 38%, #ff5c83a0); }
 #game[data-special=teleport] #flash { background: radial-gradient(ellipse, #8a48b255, #1e0e35f2 90%); }
+#time-stop-tint {
+  position: absolute; inset: 0; z-index: 3; pointer-events: none;
+  background: #fff1;
+  -webkit-backdrop-filter: grayscale(1) contrast(.82);
+  backdrop-filter: grayscale(1) contrast(.82);
+  clip-path: circle(var(--time-radius) at var(--time-x) var(--time-y));
+}
+#time-stop-tint[data-restoring] {
+  clip-path: none;
+  -webkit-mask-image: radial-gradient(circle at var(--time-x) var(--time-y), transparent var(--time-radius), #000 calc(var(--time-radius) + 16px));
+  mask-image: radial-gradient(circle at var(--time-x) var(--time-y), transparent var(--time-radius), #000 calc(var(--time-radius) + 16px));
+}
 #game[data-intro] :is(.vignette,#flash,#callout) { visibility: hidden; }
 #game[data-intro=impact] { --intro-bright: #ffcf69; --intro-edge: #57233a; --intro-rule: skewX(-12deg); }
 #game[data-intro=fly] { --intro-bright: #aaffed; --intro-edge: #164867; --intro-rule: scaleY(.6); }

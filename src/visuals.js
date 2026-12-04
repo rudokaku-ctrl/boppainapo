@@ -323,9 +323,11 @@ export function createView(canvas) {
       for (const { tube, fist } of previous.arms) tube.visible = fist.visible = false;
       if (next) models[id] = next;
     }
-    const visualTime = match.time + (replay?.time ?? victory?.elapsed ?? 0);
     const blend = title || end || replay ? 0 : combatCamera.update(camera, player, cpu, input, dt, match.time, shake);
     for (const fighter of match.fighters) {
+      const frozenAt = !replay && !end ? fighter.frozenAt : null;
+      const visualTime = (frozenAt ?? match.time) + (replay?.time ?? victory?.elapsed ?? 0);
+      const fighterDt = frozenAt == null ? dt : 0;
       const { root, fruit, crown, legs, arms, eyes, brows, smile, victorySmile, shadow, up, aura, shadowStyle, motion } = models[fighter.id];
       const [width, height, depth] = fighter.stats.size;
       const heavy = fighter.character.id === 'red-palun';
@@ -353,7 +355,7 @@ export function createView(canvas) {
       fruit.rotation.z = pulse * fighter.tilt.x * 0.35;
       fruit.rotation.x = pulse * fighter.tilt.z * 0.40;
       const breath = heavy && fighter.grounded && fighter.phase === 'ready' && !fighter.special
-        ? 0.009 * (1 - Math.cos(match.time * 2.8)) : 0;
+        ? 0.009 * (1 - Math.cos(visualTime * 2.8)) : 0;
       const spinning = holy && fighter.special?.phase === 'spin';
       let holyFocus = 0;
       if (holy) {
@@ -373,12 +375,12 @@ export function createView(canvas) {
         const speed = Math.hypot(x, z);
         const turn = speed > 0.5 && motion.speed > 1.5 && x * motion.velocity.x + z * motion.velocity.z < 0;
         const braking = motion.speed > 1.6 && speed < motion.speed * 0.72;
-        const ease = 1 - Math.exp(-dt * 15);
+        const ease = 1 - Math.exp(-fighterDt * 15);
         const stable = fighter.phase === 'ready' && !warping;
         const yaw = fighter.bodyYaw;
         motion.lean = T.MathUtils.lerp(motion.lean, stable ? -0.085 + T.MathUtils.clamp(x * Math.sin(yaw) + z * Math.cos(yaw), -3, 3) * 0.034 : 0, ease);
         motion.bank = T.MathUtils.lerp(motion.bank, stable ? T.MathUtils.clamp(x * Math.cos(yaw) - z * Math.sin(yaw), -3, 3) * -0.035 : 0, ease);
-        if (dt > 0 && !replay && !end) {
+        if (fighterDt > 0 && !replay && !end) {
           motion.dip = (turn || braking) && stable ? 0.033 : motion.dip * Math.exp(-dt * 12);
           if (speed > 2 || turn || braking) {
             const source = (turn || braking) ? motion.velocity : motion.direction.set(x, 0, z);
@@ -393,7 +395,7 @@ export function createView(canvas) {
           motion.speed = speed;
         }
         fruit.rotation.x += motion.lean;
-        fruit.rotation.z += motion.bank + (stable && fighter.grounded ? 0.020 * Math.sin(match.time * 7.2) : 0);
+        fruit.rotation.z += motion.bank + (stable && fighter.grounded ? 0.020 * Math.sin(visualTime * 7.2) : 0);
         poseShadow(shadowStyle, defeated ? 0 : visualTime, dance ? 0.60 : Math.min(1, speed / 4), motion.bank * 7,
           end ? 0 : Math.max(charge, fighter.arms.some(arm => arm.phase === 'attack') ? 0.32 : 0));
         fadeShadow(shadowStyle, motion.parts, charge * 0.94);
@@ -406,7 +408,7 @@ export function createView(canvas) {
       if (weakKo) fruit.rotation.z += fighter.id === 0 ? -0.68 : 0.68;
       fruit.position.y = -BODY_Y * height - (weakKo ? 0.12 : 0);
       if (holy && fighter.grounded && fighter.phase === 'ready' && !weakKo && !spinning) {
-        fruit.position.y += 0.012 * Math.sin(match.time * 3.1) - holyFocus * 0.023;
+        fruit.position.y += 0.012 * Math.sin(visualTime * 3.1) - holyFocus * 0.023;
       }
       const leafSway = pose?.leaves ?? fighter.leaves;
       if (fighter.special?.phase === 'dash') fruit.rotation.x -= 0.32;
@@ -440,7 +442,7 @@ export function createView(canvas) {
             : 0.22 + Math.sin(i * Math.PI + visualTime * (heavy ? 4.5 : motion ? 11 : 8))
               * (fighter.phase === 'ready' ? 0.14 : 0.28) * (heavy ? 0.66 : 1);
           const heel = motion && fighter.phase === 'ready' ? (i ? 0.085 : 0.025)
-            + 0.055 * Math.min(1, motion.speed / 3) * (1 + Math.sin(i * Math.PI + match.time * 10)) : 0;
+            + 0.055 * Math.min(1, motion.speed / 3) * (1 + Math.sin(i * Math.PI + visualTime * 10)) : 0;
           poseLeg(leg, fruit, end ? dance?.legs[i] ?? 0 : angle, dance && position.y > BODY_Y * height + 0.07 ? 0 : planted, end ? 0 : heel);
         }
       }
@@ -462,7 +464,7 @@ export function createView(canvas) {
             point.y = Math.max(0.22, point.y);
           }
         });
-        updateTube(visual, up, replay?.effectDt ?? dt);
+        updateTube(visual, up, replay?.effectDt ?? fighterDt);
         visual.fist.scale.setScalar((end ? 1 : physical.fistScale) * visual.width);
         if (holy) {
           const handCharge = physical.phase === 'extend' && !physical.wantsGrip && !physical.grip
@@ -517,6 +519,17 @@ export function createView(canvas) {
   }
   return {
     clearEffects: effects.reset,
+    timeStopOrigin(fighter, local) {
+      if (fighter.id === local) return [50, 50];
+      const point = fighterPosition(fighter).add(vec(0, 0.55, 0));
+      const toSource = point.clone().sub(camera.position);
+      const projected = point.project(camera);
+      if (toSource.dot(camera.getWorldDirection(vec())) <= 0) {
+        const side = toSource.applyQuaternion(camera.quaternion.clone().invert()).x;
+        return [side < 0 ? 0 : 100, 50];
+      }
+      return [T.MathUtils.clamp((projected.x + 1) * 50, 0, 100), T.MathUtils.clamp((1 - projected.y) * 50, 0, 100)];
+    },
     renderSpecial(fighter, intro, frame, reduced) { specialView.draw(renderer, camera, scene, fighter, intro, frame, reduced); },
     render, renderSelection, portrait, burst: effects.burst, reset() {
       combatCamera.reset();

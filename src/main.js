@@ -1,4 +1,4 @@
-import { canAimFighter, canControlFighter, newMatch, preparePhysics, STEP } from './physics.js';
+import { canAimFighter, canControlFighter, newMatch, preparePhysics, STEP, TIME_STOP_WAVE_DURATION } from './physics.js';
 import { createView } from './visuals.js';
 import { clampViewPitch, GAME_KEYS, readControls } from './input.js';
 import { bindTouchPad, createTouchInput, createTouchSensitivity, DEFAULT_TOUCH_SENSITIVITY, isTouchPointer } from './touch.js';
@@ -47,6 +47,7 @@ const headline = select('headline');
 const subtitle = select('subtitle');
 const status = select('status');
 const flashElement = select('flash');
+const timeStopTint = select('time-stop-tint');
 const specialVeil = select('special-veil');
 const specialTitle = select('special-title');
 const callout = select('callout');
@@ -264,6 +265,7 @@ function resetRoundView(practice, character, keepSeries) {
 
 function show(next) {
   screen = next;
+  if (!['play', 'pause'].includes(next)) timeStopTint.hidden = true;
   overlay.hidden = ['play', 'select', 'replay', 'victory', 'lan'].includes(next);
   overlay.dataset.screen = next;
   selection.hidden = next !== 'select';
@@ -537,7 +539,7 @@ document.addEventListener('keydown', event => {
   }
   if (screen !== 'play' || !GAME_KEYS.has(event.code) || event.ctrlKey || event.metaKey) return;
   event.preventDefault();
-  if (match.specialIntro) return;
+  if (match.specialIntro || own().timeLocked) return;
   if (event.code === 'Space') {
     if (!event.repeat) useSpecialControl();
     return;
@@ -548,7 +550,7 @@ document.addEventListener('keyup', event => keys.delete(event.code));
 const buttonIndex = button => button === 0 ? 0 : button === 2 ? 1 : -1;
 canvas.addEventListener('mousedown', event => {
   const index = buttonIndex(event.button);
-  if (!touchMode && !event.sourceCapabilities?.firesTouchEvents && screen === 'play' && !match.specialIntro && index >= 0) {
+  if (!touchMode && !event.sourceCapabilities?.firesTouchEvents && screen === 'play' && !match.specialIntro && !own().timeLocked && index >= 0) {
     event.preventDefault();
     buttons[index] = true;
   }
@@ -605,7 +607,8 @@ function renderTechniques() {
   if (enemyStatus.textContent !== cpuStatus) enemyStatus.textContent = cpuStatus;
 
   const playable = canPlay();
-  const ready = playable && (network ? Boolean(selected && !active && own().phase === 'ready' && (!selected.grounded || own().grounded)) : match.canActivateSpecial);
+  const ready = playable && (network ? Boolean(selected && !active && own().phase === 'ready'
+    && (!match.timeStop || match.time >= match.timeStop.endsAt) && (!selected.grounded || own().grounded)) : match.canActivateSpecial);
   const chargeable = playable && match.practice && charge < GAUGE_MAX;
   touchSpecial.disabled = !ready && !chargeable;
   touchSpecial.toggleAttribute('data-charge', chargeable);
@@ -657,6 +660,10 @@ function updateMatch() {
 }
 
 function readMatchInput() {
+  if (own().timeLocked) {
+    clearInput();
+    return readControls(keys, buttons, own().yaw, own().pitch);
+  }
   const input = readControls(keys, buttons, look.yaw, look.pitch);
   if (touchMode) {
     const touched = touch.held();
@@ -865,6 +872,21 @@ function renderVictory(dt) {
   }
 }
 
+function renderTimeStop() {
+  const stop = match.timeStop;
+  timeStopTint.hidden = !stop || !['play', 'pause'].includes(screen);
+  if (timeStopTint.hidden) return;
+  const restoring = match.time >= stop.endsAt - 1e-8;
+  const started = restoring ? stop.endsAt : stop.startsAt;
+  const progress = Math.max(0, Math.min(1, (match.time - started) / TIME_STOP_WAVE_DURATION));
+  const eased = reducedMotion.matches ? 1 : 1 - (1 - progress) ** 2;
+  const [x, y] = view.timeStopOrigin(match.fighters[stop.owner], localSeat);
+  timeStopTint.toggleAttribute('data-restoring', restoring);
+  timeStopTint.style.setProperty('--time-x', x + '%');
+  timeStopTint.style.setProperty('--time-y', y + '%');
+  timeStopTint.style.setProperty('--time-radius', (eased * Math.hypot(canvas.clientWidth, canvas.clientHeight) + (restoring ? -16 : 0)) + 'px');
+}
+
 function render(now) {
   const dt = Math.min((now - (previousFrame || now)) / 1000, 0.057);
   previousFrame = now;
@@ -956,6 +978,7 @@ function render(now) {
     flashElement.style.opacity = String(screen === 'play' ? flash : 0);
   }
   const cameraBlend = view.render(match, screen, look, screen === 'pause' || rotationBlocked ? 0 : dt, shake, null, null, localSeat);
+  renderTimeStop();
   controls.reticle.hidden = screen !== 'play' || rotationBlocked || cameraBlend > 0.06 || match.winner !== null;
   requestAnimationFrame(render);
 }

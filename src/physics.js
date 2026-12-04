@@ -23,6 +23,9 @@ const RETURN_CLEARANCE = 0.34;
 const RETURN_FRICTION = 0.18;
 const GRIP_SPEED = 4.7;
 export const SUPER_FLY_DURATION = 3;
+export const TIME_STOP_DURATION = 2;
+export const TIME_STOP_HIT_DURATION = 0.3;
+export const TIME_STOP_WAVE_DURATION = 0.36;
 const SUPER_FLY_HEIGHT = 3.15;
 const SUPER_FLY_SWEEP = Math.PI * 2;
 const SUPER_FLY_ORBIT_RADIUS = 0.88;
@@ -48,9 +51,10 @@ const insideRing = (point, radius) => {
 };
 
 export const fighterPosition = fighter => from(fighter.body.translation());
-export const canControlFighter = fighter => fighter.hp > 0 && (fighter.phase === 'ready' || fighter.knockback?.large === false);
+export const canControlFighter = fighter => !fighter.timeLocked && fighter.hp > 0
+  && (fighter.phase === 'ready' || fighter.knockback?.large === false);
 export const canAimFighter = fighter => canControlFighter(fighter)
-  && (!fighter.special || ['fly', 'tackle'].includes(fighter.special.id));
+  && (!fighter.special || ['fly', 'tackle', 'teleport'].includes(fighter.special.id));
 const ascending = fighter => fighter.special?.phase === 'rise';
 export const armTip = arm => arm.links.at(-1);
 export const fighterRotation = fighter => {
@@ -76,7 +80,7 @@ function makeFighter(world, contacts, id, z, yaw, character) {
     .setMass(0.8).setFriction(0.14).setFrictionCombineRule(R.CoefficientCombineRule.Min).setRestitution(0)
     .setCollisionGroups(groups(BODY_BIT[id], env)), body);
   const fighter = { id, character, stats, body, yaw, bodyYaw: yaw, pitch: 0, hp: 100, special: null,
-    immuneUntil: 0, wobble: 0, landing: 0, tilt: v(), arms: [],
+    immuneUntil: 0, wobble: 0, landing: 0, tilt: v(), arms: [], timeLocked: false, frozenAt: null,
     foot, hull: [foot], grounded: true, phase: 'ready', phaseSince: 0,
     leaves: v(), leafVelocity: v(), previousVelocity: v() };
   function hurtbox(shape, y, kind) {
@@ -139,7 +143,7 @@ function steerArm(fighter, arm, held, pose = {}) {
   if (arm.friction !== friction) {
     arm.friction = friction;
     const tip = armTip(arm);
-    tip.collider.setFriction(friction * fighter.stats.grip);
+    tip.collider.setFriction(friction * fighter.stats.grip * (grip ? fighter.stats.releaseGrip : 1));
     const rule = R.CoefficientCombineRule;
     tip.collider.setFrictionCombineRule(grip ? rule.Max : sliding || guidedReturn ? rule.Min : rule.Average);
     tip.link.setAngularDamping(grip ? 61 : 3.5);
@@ -249,8 +253,9 @@ function pullOnGrip(fighter, arm, shoulder) {
   const drift = arm.grip.point.clone().sub(from(glove.link.translation())).setY(0);
   const gloveSpeed = from(glove.link.linvel()).setY(0);
   // Compliant contact anchor. It can slip under load and disappears when contact is lost.
-  const anchorForce = drift.multiplyScalar(720 * fighter.stats.grip)
-    .addScaledVector(gloveSpeed, -54).clampLength(0, 180 * fighter.stats.grip);
+  const grip = fighter.stats.grip * fighter.stats.releaseGrip;
+  const anchorForce = drift.multiplyScalar(720 * grip)
+    .addScaledVector(gloveSpeed, -54).clampLength(0, 180 * grip);
   glove.link.applyImpulse(anchorForce.multiplyScalar(STEP), true);
 
   const offset = arm.grip.point.clone().sub(from(fighter.body.worldCom())).setY(0);
@@ -258,7 +263,7 @@ function pullOnGrip(fighter, arm, shoulder) {
   const axis = offset.multiplyScalar(1 / Math.max(0.001, distance));
   const speed = from(fighter.body.linvel()).dot(axis);
   const force = clamp((distance - 0.14) * 218 - speed * 22, 0, 178);
-  const impulse = axis.multiplyScalar(force * fighter.stats.move * Math.min(1.15, fighter.stats.grip) * STEP);
+  const impulse = axis.multiplyScalar(force * fighter.stats.move * Math.min(1.5, grip) * STEP);
   const attachment = from(fighter.body.worldCom()).lerp(shoulder, 0.28);
   fighter.body.applyImpulseAtPoint(impulse, attachment, true);
   glove.link.applyImpulse(impulse.negate(), true);
@@ -307,7 +312,8 @@ function steerAimedArm(fighter, arm, held, yaw, pitch, time, floor, pickAim) {
   if (arm.grip && (held || !floor || time >= arm.grip.until)) arm.grip = null;
   // A release anchors the actual contact location from the last physics step.
   if (released && floor && arm.planted && arm.extension > 0.28 && time >= arm.nextGrip && time - arm.bounceAt >= 0.085) {
-    arm.grip = { point: from(armTip(arm).link.translation()), start: time, until: time + GRIP_RELEASE_TIME * fighter.stats.grip };
+    arm.grip = { point: from(armTip(arm).link.translation()), start: time,
+      until: time + GRIP_RELEASE_TIME * fighter.stats.grip * fighter.stats.releaseGrip };
   }
   let strikeDirection = arm.strikeDirection;
   // Keep the initial punch on its launch ray, then let the held arm lift with the view.
@@ -542,11 +548,66 @@ export function newMatch(random = Math.random, { practice = false, character = D
   let knockout = null;
   let specialIntro = null;
   let preparedSpecial = null;
+  let timeStop = null;
+  let stoppedMotion = null;
+  let hitMotionUntil = 0;
   let nextAttackId = 0;
   const hitPairs = [];
   const reports = [];
   const gauges = fighters.map(fighter => createTechniqueGauge(fighter.character.special));
   const techniques = gauges[0];
+
+  function holdFighter(fighter) {
+    fighter.frozenAt = time;
+    const bodies = [fighter.body, ...fighter.arms.flatMap(arm => arm.links.map(part => part.link))];
+    stoppedMotion = bodies.map(body => {
+      const motion = { body, type: body.bodyType(), velocity: body.linvel(), angular: body.angvel() };
+      body.setBodyType(R.RigidBodyType.KinematicPositionBased, true);
+      body.setNextKinematicTranslation(body.translation());
+      body.setNextKinematicRotation(body.rotation());
+      return motion;
+    });
+  }
+
+  function releaseFighter(fighter) {
+    if (!stoppedMotion) return;
+    for (const { body, type, velocity, angular } of stoppedMotion) {
+      body.setBodyType(type, true);
+      body.setLinvel(velocity, true);
+      body.setAngvel(angular, true);
+    }
+    const paused = time - fighter.frozenAt;
+    fighter.frozenAt = null;
+    stoppedMotion = null;
+    fighter.phaseSince += paused;
+    if (fighter.special) fighter.special.since += paused;
+    for (const key of ['immuneUntil', 'nextWall', 'nextFlightTrail']) {
+      if (fighter[key] !== undefined) fighter[key] += paused;
+    }
+    for (const arm of fighter.arms) {
+      for (const key of ['heldSince', 'attackTime', 'bounceAt', 'nextGrip', 'nextTrail', 'nextDust']) arm[key] += paused;
+      if (arm.grip) arm.grip.until += paused;
+      if (arm.attackAttempt) arm.attackAttempt.shieldUntil += paused;
+    }
+    if (fighter.id === 1) {
+      for (const key of ['start', 'attack', 'recover', 'guard']) ai[key] += paused;
+      if (ai.stroke) { ai.stroke.start += paused; ai.stroke.until += paused; }
+    }
+  }
+
+  function resumeForHit(fighter) {
+    if (!fighter.timeLocked || !stoppedMotion) return;
+    releaseFighter(fighter);
+    hitMotionUntil = time + TIME_STOP_HIT_DURATION;
+  }
+
+  function endTimeStop() {
+    const frozen = fighters[1 - timeStop.owner];
+    if (frozen) {
+      releaseFighter(frozen);
+      frozen.timeLocked = false;
+    }
+  }
 
   function reportHit(hit) {
     reports.push(hit);
@@ -554,6 +615,10 @@ export function newMatch(random = Math.random, { practice = false, character = D
     if (fighters[hit.defender].hp <= 0) {
       winner = hit.attacker;
       knockout = hit;
+      if (timeStop && time < timeStop.endsAt) {
+        endTimeStop();
+        timeStop = null;
+      }
       for (const fighter of fighters) {
         if (!ascending(fighter)) continue;
         stopSuperFly(fighter);
@@ -590,6 +655,7 @@ export function newMatch(random = Math.random, { practice = false, character = D
   function canActivateSpecial(fighter) {
     const selected = gauges[fighter.id].selected;
     return winner === null && fighter.phase === 'ready' && !fighter.special && !specialIntro && !preparedSpecial && Boolean(selected)
+      && (!timeStop || time >= timeStop.endsAt)
       && (!selected.grounded || fighter.grounded);
   }
 
@@ -726,12 +792,18 @@ export function newMatch(random = Math.random, { practice = false, character = D
       }
     }
     specialPhase(fighter, 'warp');
+    timeStop = { owner: fighter.id, startsAt: time, endsAt: time + TIME_STOP_DURATION };
+    hitMotionUntil = 0;
+    if (cpu) {
+      cpu.timeLocked = true;
+      holdFighter(cpu);
+    }
     if (fighter.id === 0 || opponent) reports.push({ type: 'reorient', fighterId: fighter.id, yaw });
   }
 
   function driveSpecial(fighter) {
     const move = fighter.special;
-    if (!move) return;
+    if (!move || fighter.timeLocked) return;
     if (fighter.phase !== 'ready' || winner !== null) {
       if (move.id === 'impact') {
         if (move.phase === 'strike') specialPhase(fighter, 'return');
@@ -811,7 +883,7 @@ export function newMatch(random = Math.random, { practice = false, character = D
 
   function processSpecialContact(player, cpu) {
     const move = player.special;
-    if (!move || winner !== null || player.phase !== 'ready') return;
+    if (!move || player.timeLocked || winner !== null || player.phase !== 'ready') return;
     const tackle = move.id === 'tackle' && move.phase === 'dash';
     const impact = move.id === 'impact' && move.phase === 'strike';
     const spin = move.id === 'spin' && move.phase === 'spin';
@@ -847,6 +919,7 @@ export function newMatch(random = Math.random, { practice = false, character = D
         if (point) {
           move.hit = true;
           const damage = tackle ? 34 : spin ? 30 : 39;
+          resumeForHit(cpu);
           cpu.hp = Math.max(0, cpu.hp - damage);
           const knockbackImmune = ascending(cpu);
           if (!knockbackImmune) launch(cpu, direction.clone().setY(0).normalize(), point, tackle ? 0.94 : spin ? 0.75 : 1, time, move.id);
@@ -897,13 +970,15 @@ export function newMatch(random = Math.random, { practice = false, character = D
   }
 
   function normalAttack(arm, fighter) {
-    return arm.extension >= ATTACK_EXTENSION && !arm.grip && fighter.phase === 'ready'
+    return !fighter.timeLocked && arm.extension >= ATTACK_EXTENSION && !arm.grip && fighter.phase === 'ready'
       && (!fighter.special || (fighter.special.id === 'impact' && arm.side < 0));
   }
 
   function processGuards() {
     for (const fighter of fighters) {
+      if (fighter.timeLocked) continue;
       for (const arm of fighter.arms) {
+        if (!arm.attackAttempt) continue;
         if (!arm.guardContacts.size || !normalAttack(arm, fighter)) continue;
         const fist = armTip(arm);
         const point = from(fist.link.translation());
@@ -930,7 +1005,8 @@ export function newMatch(random = Math.random, { practice = false, character = D
     for (const [attacker, target] of hitPairs) {
       const arm = attacker.arm;
       if (!normalAttack(arm, attacker.fighter)
-        || target.arm || target.fighter.immuneUntil > time || target.fighter.phase !== 'ready') continue;
+        || target.arm || (target.fighter.frozenAt ?? time) < target.fighter.immuneUntil
+        || target.fighter.phase !== 'ready') continue;
       const defender = target.fighter;
       const targetCenter = from(target.collider.translation());
       const point = from(attacker.link.translation());
@@ -956,6 +1032,7 @@ export function newMatch(random = Math.random, { practice = false, character = D
         * (target.kind === 'head' ? 1.13 : 1) * (blocked ? 0.32 : 1);
       if (damage < 1) continue;
 
+      resumeForHit(defender);
       defender.hp = Math.max(0, defender.hp - damage);
       defender.immuneUntil = time + 0.30;
       const horizontal = direction.clone().setY(0);
@@ -970,7 +1047,7 @@ export function newMatch(random = Math.random, { practice = false, character = D
       const force = impact * (0.87 + open * 0.26 + bonus * 0.54) * (target.kind === 'head' ? 1.14 : 1)
         * (blocked ? 0.45 : 1) * attacker.fighter.stats.knockback;
       const knockbackImmune = ascending(defender);
-      const launched = !knockbackImmune && force >= 8.0 * defender.stats.resistance && damage >= 12;
+      const launched = !knockbackImmune && (defender.timeLocked || (force >= 8.0 * defender.stats.resistance && damage >= 12));
       if (launched) {
         launch(defender, horizontal, point, clamp((force - 7) / 8, 0.2, 1), time, attack);
       } else if (!knockbackImmune) {
@@ -1035,13 +1112,23 @@ export function newMatch(random = Math.random, { practice = false, character = D
     time += STEP;
     hitPairs.length = 0;
     reports.length = 0;
+    if (timeStop) {
+      if (time >= timeStop.endsAt + TIME_STOP_WAVE_DURATION) timeStop = null;
+      else {
+        const frozen = fighters[1 - timeStop.owner];
+        if (frozen?.timeLocked) {
+          if (time >= timeStop.endsAt - 1e-8) endTimeStop();
+          else if (!stoppedMotion && time >= hitMotionUntil - 1e-8) holdFighter(frozen);
+        }
+      }
+    }
     if (preparedSpecial) {
       const { technique, yaw, direction, fighterId } = preparedSpecial;
       preparedSpecial = null;
       startSpecial(fighters[fighterId], technique, yaw, direction);
     }
     for (const fighter of fighters) {
-      if (fighter.phase !== 'ready') {
+      if (!fighter.timeLocked && fighter.phase !== 'ready') {
         driveRecoveringBody(fighter, time);
         if (fighter.phase !== 'ready' && ((fighter.id === 1 && !rivalInput) || !canControlFighter(fighter))) {
           const bracing = fighter.phase === 'recover' && fighter.hp > 0 && time - fighter.phaseSince > 0.12;
@@ -1057,14 +1144,16 @@ export function newMatch(random = Math.random, { practice = false, character = D
       }
     }
     function drivePlayer(player, input) {
-      if (player.phase !== 'ready' && !canControlFighter(player)) return;
+      if (!canControlFighter(player)) return;
       if (winner === null) {
-        if (canAimFighter(player) && player.special?.id !== 'tackle') {
+        const arriving = player.special?.phase === 'warp' && player.special.since === time;
+        if (canAimFighter(player) && player.special?.id !== 'tackle' && !arriving) {
           if (Number.isFinite(input.yaw)) player.yaw = input.yaw;
           if (Number.isFinite(input.pitch)) player.pitch = input.pitch;
         }
         if (player.phase === 'ready') {
-          if (player.special?.phase !== 'spin') stance(player, player.special?.yaw ?? player.yaw,
+          const facing = player.special?.phase === 'warp' ? player.yaw : player.special?.yaw ?? player.yaw;
+          if (player.special?.phase !== 'spin') stance(player, facing,
             false, !player.special && !input.held.some(Boolean));
         }
       }
@@ -1073,14 +1162,14 @@ export function newMatch(random = Math.random, { practice = false, character = D
       player.arms.forEach((arm, i) => {
         if (player.special?.id === 'impact' && i === 1) return;
         if (player.special?.phase === 'spin' || ascending(player)) return;
-        const free = !player.special || player.special.id === 'impact' || player.special.phase === 'fall';
+        const free = !player.special || player.special.id === 'impact' || ['fall', 'warp'].includes(player.special.phase);
         steerAimedArm(player, arm, winner === null && free && input.held[i], player.yaw, free ? player.pitch : 0,
           time, free && player.phase === 'ready', pickAim);
       });
     }
     drivePlayer(player, input);
     driveSpecial(player);
-    if (cpu) {
+    if (cpu && !cpu.timeLocked) {
       if (rivalInput) {
         drivePlayer(cpu, rivalInput);
       } else if (cpu.phase !== 'ready') {
@@ -1128,6 +1217,7 @@ export function newMatch(random = Math.random, { practice = false, character = D
       }
     });
     for (const fighter of fighters) {
+      if (fighter.frozenAt != null) continue;
       updateKnockback(fighter);
       for (const arm of fighter.arms) {
         const tip = armTip(arm);
@@ -1230,7 +1320,7 @@ export function newMatch(random = Math.random, { practice = false, character = D
     if (cpu) processSpecialContact(cpu, player);
     if (winner === null) processContacts();
     for (const fighter of fighters) {
-      if (ascending(fighter) && time - fighter.special.since + STEP >= SUPER_FLY_DURATION - 1e-8) {
+      if (!fighter.timeLocked && ascending(fighter) && time - fighter.special.since + STEP >= SUPER_FLY_DURATION - 1e-8) {
         stopSuperFly(fighter);
         specialPhase(fighter, 'fall');
       }
@@ -1258,7 +1348,7 @@ export function newMatch(random = Math.random, { practice = false, character = D
 
   return {
     practice, fighters, step, advanceKnockout, gauges, techniques, get canActivateSpecial() { return canActivateSpecial(fighters[0]); },
-    get specialIntro() { return specialIntro; },
+    get specialIntro() { return specialIntro; }, get timeStop() { return timeStop; },
     beginSpecialIntro(yaw, pitch) { return beginSpecialIntro(yaw, pitch); },
     finishSpecialIntro() {
       if (!specialIntro?.frame().complete) return false;

@@ -3,7 +3,7 @@ import * as T from 'three';
 import { BODY_Y, fighterPosition, fighterRotation, RING } from './physics.js';
 import { createCombatCamera, SCENE_FOV, updateViewFov } from './camera.js';
 import { CPU_CHARACTER, DEFAULT_CHARACTER } from './characters.js';
-import { armMesh, fadeShadow, pineapple, poseHolyFace, poseLeg, poseShadow, updateAura, updateHolyGlove, updateTube } from './fighter-model.js';
+import { armMesh, fadeShadow, pineapple, poseHolyFace, poseLeg, poseShadow, updateAura, updateHolyGlove, updateImpactGlove, updateTube } from './fighter-model.js';
 import { createSpecialView } from './special-view.js';
 import { frameKnockoutCamera } from './knockout.js';
 import { frameVictoryCamera } from './victory.js';
@@ -182,10 +182,10 @@ export function createView(canvas) {
     fruitPieces.add(piece);
     return piece;
   });
-  const makeModel = ({ palette, stats }) => {
+  const makeModel = ({ id, palette, stats }) => {
     const model = pineapple(scene, palette);
     if (model.aura) scene.add(model.aura.root);
-    const arms = [-1, 1].map(side => armMesh(scene, palette, side, stats.armWidth));
+    const arms = [-1, 1].map(side => armMesh(scene, palette, side, stats.armWidth, id === 'yellow-piner' && side === 1));
     const motion = model.shadowStyle ? { velocity: vec(), direction: vec(), speed: 0, dip: 0, lean: 0, bank: 0, nextTrail: 0,
       parts: [model.root, ...arms.flatMap(({ fist, tube }) => [fist, tube])] } : null;
     return { ...model, arms, motion, shadow: shadowMesh(scene), up: vec() };
@@ -462,7 +462,8 @@ export function createView(canvas) {
           }
         });
         updateTube(visual, up, replay?.effectDt ?? fighterDt);
-        visual.fist.scale.setScalar((end ? 1 : physical.fistScale) * visual.width);
+        visual.fist.scale.setScalar((end && !physical.impactLevel ? 1 : physical.fistScale) * visual.width);
+        if (visual.impactInk) updateImpactGlove(visual, physical.impactLevel, physical.impactChangedAt, visualTime);
         if (holy) {
           const handCharge = physical.phase === 'extend' && !physical.wantsGrip && !physical.grip
             ? Math.sin(Math.PI * T.MathUtils.clamp(physical.extension / 0.55, 0, 1)) : 0;

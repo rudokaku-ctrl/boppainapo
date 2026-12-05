@@ -632,7 +632,7 @@ function holyGlove(fist, palette, side) {
   mesh(fist, auraShard, lilacGem, [0, 0.200, -0.044], [0.78, 0.26, 0.78]);
 }
 
-export function armMesh(scene, id, side, width = 1) {
+export function armMesh(scene, id, side, width = 1, impact = false) {
   const palette = palettes[id];
   const green = id === GREEN_PALETTE;
   const heavy = id === RED_PALETTE;
@@ -690,9 +690,75 @@ export function armMesh(scene, id, side, width = 1) {
   const chargeLight = holy ? mesh(fist, lightArc, new T.MeshBasicMaterial({ color: 0xffe9aa, transparent: true, depthWrite: false }),
     [0, 0, -0.012], [0.30, 0.30, 0.85]) : null;
   if (chargeLight) chargeLight.visible = false;
-  return { tube, fist, width, rows, green, heavy, swift, holy, chargeLight, points: Array.from({ length: 7 }, () => vec()), positions,
+  const impactInk = impact ? makeImpactInk(fist) : null;
+  return { tube, fist, width, rows, green, heavy, swift, holy, chargeLight, impactInk, points: Array.from({ length: 7 }, () => vec()), positions,
     point: vec(), tangent: vec(), normal: vec(), binormal: vec(), from: vec(), to: vec(), wristUp: vec(),
     wristMatrix: new T.Matrix4(), wristRotation: new T.Quaternion(), wristReady: false };
+}
+
+function makeImpactInk(fist) {
+  const levels = { value: vec(0, 0, -0.46) };
+  for (const piece of fist.children) {
+    piece.updateMatrix();
+    const m = piece.matrix.elements;
+    const depth = new T.Vector4(m[2], m[6], m[10], m[14]);
+    const material = piece.material.clone();
+    const pigment = new T.Color(piece.position.z > 0.14 ? 0x262132 : 0x14111c);
+    material.onBeforeCompile = shader => {
+      Object.assign(shader.uniforms, { inkLevels: levels, inkDepth: { value: depth }, inkPigment: { value: pigment } });
+      shader.vertexShader = shader.vertexShader.replace('#include <common>', `
+        #include <common>
+        uniform vec4 inkDepth;
+        varying float gloveDepth;
+      `).replace('#include <begin_vertex>', `
+        #include <begin_vertex>
+        gloveDepth = dot(vec4(position, 1.0), inkDepth);
+      `);
+      shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `
+        #include <common>
+        uniform vec3 inkLevels;
+        uniform vec3 inkPigment;
+        varying float gloveDepth;
+      `).replace('#include <color_fragment>', `
+        #include <color_fragment>
+        float dye = 1.0 - smoothstep(inkLevels.z - 0.07, inkLevels.z + 0.05, gloveDepth);
+        diffuseColor.rgb = mix(diffuseColor.rgb, inkPigment, mix(inkLevels.x, inkLevels.y, dye));
+      `);
+    };
+    piece.material = material;
+  }
+  const plume = new T.Group();
+  fist.add(plume);
+  plume.visible = false;
+  const aura = makeShadowAura(plume);
+  aura.materials.forEach((mat, i) => mat.color.setHex([0x171022, 0x39264e, 0x623a78][i]));
+  return { levels, aura };
+}
+
+export function updateImpactGlove({ impactInk }, level, changedAt, time) {
+  const { levels, aura } = impactInk;
+  const ink = [0, 0.63, 0.94, 1];
+  const progress = level ? T.MathUtils.smoothstep(time - changedAt, 0, 0.52) : 0;
+  levels.value.set(ink[Math.max(0, level - 1)], ink[level], -0.46 + progress * 0.86);
+  const strength = level ? (level - 1 + progress) / 3 : 0;
+  aura.root.visible = strength > 0.01;
+  if (!aura.root.visible) return;
+  aura.materials.forEach((mat, i) => { mat.opacity = strength * (0.27 + i * 0.13); });
+  for (const [i, arc] of aura.wisps.entries()) {
+    const age = (time * (0.68 + i * 0.04) + i / 5) % 1;
+    arc.position.set(0, 0.06 + age * 0.13, 0.06 - age * 0.27);
+    arc.rotation.set(-1 + i * 0.16, time * 1.8 + i * 1.9, time - i * 2);
+    arc.scale.setScalar(0.27 + age * 0.11 + strength * 0.06);
+    arc.visible = i < Math.ceil(strength * 5);
+  }
+  for (const [i, mote] of aura.motes.entries()) {
+    const angle = i * 2.4 + time * 1.8;
+    const life = (time * 0.72 + i / 8) % 1;
+    mote.position.set(0.31 * Math.cos(angle), 0.15 + 0.28 * life, -0.08 + 0.30 * Math.sin(angle));
+    mote.rotation.set(angle, angle * 0.5, life * 4);
+    mote.scale.set(0.5, 0.37 + (1 - life) * 0.62, 0.5);
+    mote.visible = i < Math.ceil(strength * 8);
+  }
 }
 
 export function updateHolyGlove(arm, focus, time) {

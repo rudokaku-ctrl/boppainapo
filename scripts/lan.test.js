@@ -210,9 +210,9 @@ test('two WebSocket peers share authoritative input, damage, intro, KO, three se
     assert.equal(intro.seat, 1);
     assert.equal(intro.state.fighters[1].charge, 0);
     await host.get('combat', e => e.report.type === 'special' && e.report.phase === 'reset');
-    const bigFist = await host.get('state', e => e.state.fighters[1].arms[1].bigUntil > e.state.time);
-    assert.deepEqual(await guest.get('state', e => e.state.time === bigFist.state.time), bigFist);
-    assert.ok(bigFist.state.fighters[1].arms[1].fistScale > 2);
+    const upgraded = await host.get('state', e => e.state.fighters[1].arms[1].impactLevel === 1);
+    assert.deepEqual(await guest.get('state', e => e.state.time === upgraded.state.time), upgraded);
+    assert.equal(upgraded.state.fighters[1].arms[1].fistScale, 1);
 
     let ko;
     for (let set = 1; set <= 3; set++) {
@@ -231,6 +231,7 @@ test('two WebSocket peers share authoritative input, damage, intro, KO, three se
         const reset = await host.get('start', e => e.set === set + 1);
         assert.ok(reset.startAt >= score.startAt + SET_CELEBRATION_DURATION * 1000);
         assert.deepEqual(reset.state.fighters.map(fighter => [fighter.hp, fighter.charge]), [[100, 0], [100, 0]]);
+        assert.equal(reset.state.fighters[1].arms[1].impactLevel, 0);
         const fresh = e => e.state.time > 0.03 && e.state.fighters[0].hp === 100 && e.state.fighters[1].hp === 100;
         const { eventId: resetId } = reset;
         const stateAfterReset = (peer, predicate) => peer.get('state', e => predicate(e) && peer.events.indexOf(e)

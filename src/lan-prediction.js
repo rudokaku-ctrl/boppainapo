@@ -1,5 +1,5 @@
 import { Euler, MathUtils, Quaternion, Vector3 } from 'three';
-import { RING } from './physics.js';
+import { armTravelRate, RING } from './physics.js';
 
 export const SNAPSHOT_INTERVAL = 32;
 export const INPUT_INTERVAL = 25;
@@ -11,7 +11,7 @@ export function predictArm(points, arm, fighter, input, serverInput) {
   const index = arm.side < 0 ? 0 : 1;
   const extending = input.held[index];
   const change = extending === serverInput.held[index] ? 0
-    : 0.07 * fighter.stats.response * (extending ? 5.9 * fighter.stats.extensionSpeed : -7.8);
+    : 0.07 * armTravelRate(fighter.stats, extending, arm.impactLevel);
   const extension = MathUtils.clamp(arm.extension + change, 0, 1);
   const difference = (angle, previous) => MathUtils.clamp(MathUtils.euclideanModulo(angle - previous + Math.PI, Math.PI * 2) - Math.PI, -0.40, 0.40);
   const rotation = basis(serverInput.yaw + difference(input.yaw, serverInput.yaw), serverInput.pitch + difference(input.pitch, serverInput.pitch))
@@ -24,7 +24,7 @@ export function predictArm(points, arm, fighter, input, serverInput) {
       .addScaledVector(forward, fraction * (extension - arm.extension) * 1.85 * fighter.stats.reach);
     point.x = MathUtils.clamp(point.x, -LIMIT, LIMIT);
     point.z = MathUtils.clamp(point.z, -LIMIT, LIMIT);
-    point.y = Math.max(index === points.length - 1 ? 0.285 * fighter.stats.armWidth : 0.12, point.y);
+    point.y = Math.max(index === points.length - 1 ? 0.285 * fighter.stats.armWidth * arm.fistScale : 0.12, point.y);
   });
   return extension;
 }

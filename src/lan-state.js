@@ -5,7 +5,7 @@ import { clampViewPitch } from './input.js';
 import { GAUGE_MAX } from './techniques.js';
 import { predictArm, SNAPSHOT_INTERVAL } from './lan-prediction.js';
 
-export const LAN_VERSION = 9;
+export const LAN_VERSION = 10;
 export const LAN_PORT = 4173;
 export const LAN_HOST = 'boppainapo.local';
 export const LAN_PUBLIC_ORIGIN = 'https://rudokaku-ctrl.github.io';
@@ -33,7 +33,8 @@ export function snapshot(match) {
       torso: xyz(fighter.body.translation()), rotation: quaternion(fighter.body.rotation()).toArray().map(round), velocity: xyz(fighter.body.linvel()),
       knockback: knockback && { large: knockback.large, origin: xyz(knockback.origin) }, charge: match.gauges[i].charge,
       special: special && { id: special.id, name: special.name, phase: special.phase, since: special.since },
-      arms: fighter.arms.map(arm => ({ extension: arm.extension, planted: arm.planted, phase: arm.phase, fistScale: arm.fistScale, bigUntil: arm.bigUntil,
+      arms: fighter.arms.map(arm => ({ extension: arm.extension, planted: arm.planted, phase: arm.phase, fistScale: arm.fistScale,
+        impactLevel: arm.impactLevel, impactChangedAt: arm.impactChangedAt,
         wantsGrip: arm.wantsGrip, grip: Boolean(arm.grip), links: arm.links.map(part => xyz(part.link.translation())) })),
     };
   }) };
@@ -118,7 +119,10 @@ export function createReplica(characters) {
         const { links, ...state } = arm;
         const visualArm = fighter.arms[i];
         const prevArm = prior.arms[i];
-        Object.assign(visualArm, state, { extension: prevArm.extension + (state.extension - prevArm.extension) * Math.min(1, mix) });
+        Object.assign(visualArm, state, {
+          extension: prevArm.extension + (state.extension - prevArm.extension) * Math.min(1, mix),
+          fistScale: MathUtils.lerp(prevArm.fistScale, state.fistScale, Math.min(1, mix)),
+        });
         const points = target.links[i];
         links.forEach((link, j) => points[j].fromArray(prevArm.links[j]).lerp(new Vector3(...link), mix));
         if (id !== seat || snap || confirmed.timeLocked) continue;

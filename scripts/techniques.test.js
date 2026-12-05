@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Euler, Quaternion, Vector3 } from 'three';
 import { armTip, canAimFighter, fighterPosition, newMatch, preparePhysics, RING, shoulderPosition, STEP, SUPER_FLY_DURATION,
-  BIG_FIST_DURATION, TIME_STOP_DURATION, TIME_STOP_HIT_DURATION } from '../src/physics.js';
+  TIME_STOP_DURATION, TIME_STOP_HIT_DURATION } from '../src/physics.js';
 import { chargeForContact, createTechniqueGauge, GAUGE_MAX } from '../src/techniques.js';
 import { CHARACTERS } from '../src/characters.js';
 
@@ -32,6 +32,15 @@ function finishIntro(match) {
 function prepareSpecial(match, yaw = 0) {
   assert.equal(match.beginSpecialIntro(yaw), true);
   finishIntro(match);
+}
+
+function finishImpact(match, yaw) {
+  prepareSpecial(match, yaw);
+  for (let i = 0; i < 270; i++) {
+    match.step({ ...idle, yaw }, false);
+    if (!match.fighters[0].special) return;
+  }
+  assert.fail('Big Impact did not recover');
 }
 
 test('every fighter charges only its own special and keeps it until spent', () => {
@@ -347,7 +356,7 @@ test('Super Fly keeps both fists in front and spins clockwise in the current vie
   } finally { match.free(); }
 });
 
-test('big impact passes one guard, stops at two, and keeps the right glove enlarged through recovery', () => {
+test('big impact passes one guard, stops at two, and gives the first upgrade after recovery', () => {
   for (const target of ['open', 'one', 'guard', 'miss']) {
     const match = newMatch(() => 0.5);
     const [player, cpu] = match.fighters;
@@ -403,33 +412,67 @@ test('big impact passes one guard, stops at two, and keeps the right glove enlar
       assert.equal(guards.length, target === 'guard' ? 1 : 0);
       if (target === 'one') assert.ok(hits[0].piercesGuard);
       assert.equal(player.special, null);
-      assert.equal(arm.fistScale, size);
+      assert.equal(arm.fistScale, 1);
       assert.equal(player.arms[0].fistScale, 1);
-      const recovered = match.time;
-      assert.equal(arm.bigUntil, recovered + BIG_FIST_DURATION);
+      assert.equal(arm.impactLevel, 1);
       assert.equal(arm.extension, 0);
       match.step({ ...idle, held: [false, true] }, false);
       assert.ok(arm.extension > 0);
-      while (match.time < recovered + BIG_FIST_DURATION - STEP * 1.5) match.step(idle, false);
-      assert.equal(arm.fistScale, size);
-      while (match.time < recovered + BIG_FIST_DURATION - STEP * 0.5) match.step(idle, false);
-      assert.equal(arm.fistScale, 1);
-      assert.equal(arm.bigUntil, 0);
       assert.ok(Math.abs(glove.collider.radius() - glove.radius) < 0.001);
     } finally { match.free(); }
   }
 });
 
-test('the enlarged right punch passes either single guard, while two arms stop it', () => {
-  for (const guards of [[-1], [1], [-1, 1]]) {
+test('Big Impact levels increase on each use, persist in a set and start at zero in a fresh set', () => {
+  const match = newMatch(() => 0.5, { practice: true });
+  const [player] = match.fighters;
+  const [left, right] = player.arms;
+  try {
+    for (const level of [1, 2, 3, 3]) {
+      fillGauge(match);
+      finishImpact(match, 0);
+      assert.equal(right.impactLevel, level);
+      if (level === 1) {
+        const controls = { ...idle, held: [true, true] };
+        stepFor(match, 0.08, controls);
+        assert.ok(right.extension > left.extension * 1.28);
+        stepFor(match, 0.25, controls);
+        const before = right.extension;
+        match.step(idle, false);
+        assert.ok(before - right.extension > (before - left.extension) * 1.28);
+        assert.equal(right.fistScale, 1);
+      }
+      if (level === 2) {
+        const trace = [];
+        for (let n = 0; n < 43; n++) {
+          match.step(idle, false);
+          trace.push(right.fistScale);
+          assert.ok(Math.abs(armTip(right).collider.radius() - armTip(right).radius * right.fistScale) < .001);
+        }
+        assert.ok(trace[0] < 1.2 && trace.at(-1) > 2 && Math.max(...trace) > trace.at(-1) + 0.04);
+      }
+      assert.equal(left.impactLevel, 0);
+      assert.equal(left.fistScale, 1);
+    }
+    stepFor(match, 5.2);
+    assert.equal(right.impactLevel, 3);
+    assert.ok(right.fistScale > 2);
+    const fresh = newMatch();
+    try { assert.equal(fresh.fighters[0].arms[1].impactLevel, 0); } finally { fresh.free(); }
+  } finally { match.free(); }
+});
+
+test('only the third-level right punch passes either single guard, while two arms stop it', () => {
+  for (const [level, guards] of [[2, [-1]], [3, [-1]], [3, [1]], [3, [-1, 1]]]) {
     const match = newMatch(() => 0.5);
     const [player, cpu] = match.fighters;
     try {
       slide(player, 0, -2.15);
-      fillGauge(match);
-      prepareSpecial(match, Math.PI);
-      match.step({ ...idle, yaw: Math.PI }, false);
-      while (player.special) match.step({ ...idle, yaw: Math.PI }, false);
+      for (let use = 0; use < level; use++) {
+        fillGauge(match);
+        finishImpact(match, Math.PI);
+      }
+      stepFor(match, 0.32, { ...idle, yaw: Math.PI });
       const arm = player.arms[1];
       const start = fighterPosition(player);
       slide(cpu, start.x - fighterPosition(cpu).x, start.z - 2.1 - fighterPosition(cpu).z);
@@ -454,6 +497,11 @@ test('the enlarged right punch passes either single guard, while two arms stop i
       }
       const hits = reports.filter(report => report.type === 'hit' && report.defender === 1);
       const blocked = reports.filter(report => report.type === 'guard' && report.defender === 1);
+      if (level === 2) {
+        assert.equal(blocked.length, 1);
+        assert.ok(hits.every(hit => !hit.piercesGuard));
+        continue;
+      }
       assert.equal(blocked.length, guards.length === 2 ? 1 : 0);
       assert.equal(hits.length, guards.length === 2 ? 0 : 1);
       if (hits.length) assert.ok(hits[0].piercesGuard && !hits[0].special && hits[0].attackSize > 2);

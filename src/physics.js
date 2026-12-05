@@ -13,7 +13,14 @@ const LIMIT = 0.62;
 const ATTACK_EXTENSION = 0.24;
 const RETRACTED_EXTENSION = 0.12;
 const BIG_FIST_SCALE = 2.38;
-export const BIG_FIST_DURATION = 5;
+export const MAX_IMPACT_LEVEL = 3;
+const IMPACT_GLOVE_SCALE = 2.05;
+const IMPACT_GROW_TIME = 0.30;
+const boostedScale = level => level >= 2 ? IMPACT_GLOVE_SCALE : 1;
+const puff = t => {
+  const progress = clamp(t, 0, 1);
+  return 1 - (1 - progress) ** 3 + Math.sin(progress * Math.PI) ** 2 * 0.32;
+};
 const FIST_SLIDE = 0.12;
 const FIST_GRIP = 4.5;
 const FIST_FRICTION = 1.10;
@@ -59,6 +66,8 @@ export const canAimFighter = fighter => canControlFighter(fighter)
   && (!fighter.special || ['fly', 'tackle', 'teleport'].includes(fighter.special.id));
 const ascending = fighter => fighter.special?.phase === 'rise';
 export const armTip = arm => arm.links.at(-1);
+export const armTravelRate = (stats, held, impactLevel = 0) =>
+  (held ? 5.9 * stats.extensionSpeed : -7.8) * stats.response * (impactLevel ? 1.32 : 1);
 export const fighterRotation = fighter => {
   const { x, y, z, w } = fighter.body.rotation();
   return new Quaternion(x, y, z, w);
@@ -97,7 +106,8 @@ function makeFighter(world, contacts, id, z, yaw, character) {
 
   for (const side of [-1, 1]) {
     const arm = { side, phase: 'guard', extension: 0, planted: false, links: [], attackAttempt: null, guardContacts: new Set(),
-      aimPitch: 0, aimYaw: yaw, attack: 'jab', attackTime: 0, extensionRate: 0, fistScale: 1, bigUntil: 0, fistGroup,
+      aimPitch: 0, aimYaw: yaw, attack: 'jab', attackTime: 0, extensionRate: 0, fistScale: 1, fistGroup,
+      impactLevel: 0, impactChangedAt: 0,
       strikeDirection: null, launchPitch: 0, heldSince: 0, lastYaw: yaw, lastPitch: 0, holding: false,
       aimedAtOpponent: false,
       grip: null, wantsGrip: false, nextGrip: 0, nextTrail: 0, nextDust: 0,
@@ -150,7 +160,7 @@ function steerArm(fighter, arm, held, pose = {}) {
     tip.collider.setFrictionCombineRule(grip ? rule.Max : sliding || guidedReturn ? rule.Min : rule.Average);
     tip.link.setAngularDamping(grip ? 61 : 3.5);
   }
-  arm.extension = sweepVelocity ? 1 : clamp(arm.extension + (held ? 5.9 * fighter.stats.extensionSpeed : -7.8) * fighter.stats.response * STEP, 0, 1);
+  arm.extension = sweepVelocity ? 1 : clamp(arm.extension + armTravelRate(fighter.stats, held, arm.impactLevel) * STEP, 0, 1);
   arm.extensionRate += (Math.max(0, (arm.extension - previousExtension) / STEP) - arm.extensionRate) * STEP * 15;
   const extension = arm.extension;
   const smooth = extension * (0.42 + 0.58 * extension * (3 - 2 * extension));
@@ -359,14 +369,10 @@ function stopSuperFly(fighter) {
 }
 
 function scaleFist(arm, scale) {
-  const changingSizeClass = (arm.fistScale > 1) !== (scale > 1);
   if (arm.fistScale === scale) return;
   arm.fistScale = scale;
   const tip = armTip(arm);
   tip.collider.setRadius(tip.radius * scale);
-  if (changingSizeClass) {
-    tip.collider.setActiveHooks(scale > 1 ? R.ActiveHooks.FILTER_CONTACT_PAIRS : R.ActiveHooks.NONE);
-  }
 }
 
 function brakeTackle(fighter, direction, factor) {
@@ -660,7 +666,7 @@ export function newMatch(random = Math.random, { practice = false, character = D
     }
     for (const arm of fighter.arms) {
       for (const key of ['heldSince', 'attackTime', 'bounceAt', 'nextGrip', 'nextTrail', 'nextDust']) arm[key] += paused;
-      if (arm.bigUntil) arm.bigUntil += paused;
+      if (arm.impactLevel) arm.impactChangedAt += paused;
       if (arm.grip) arm.grip.until += paused;
       if (arm.attackAttempt) arm.attackAttempt.shieldUntil += paused;
     }
@@ -754,9 +760,10 @@ export function newMatch(random = Math.random, { practice = false, character = D
       specialPhase(fighter, 'rise');
     } else if (id === 'impact') {
       const arm = fighter.arms[1];
-      arm.bigUntil = 0;
       arm.attackAttempt = null;
       fighter.special.guardArms = new Set();
+      fighter.special.fromScale = arm.fistScale;
+      armTip(arm).collider.setActiveHooks(R.ActiveHooks.FILTER_CONTACT_PAIRS);
       armTip(arm).collider.setCollisionGroups(arm.fistGroup & ~BODY_BIT[fighter.id]);
       // Hand the prepared pose off to the spring-driven strike after the camera returns.
       const shoulder = shoulderPosition(fighter, arm);
@@ -786,7 +793,14 @@ export function newMatch(random = Math.random, { practice = false, character = D
 
     const phase = move.phase;
     const progress = time - move.since;
-    scaleFist(arm, BIG_FIST_SCALE);
+    if (phase === 'strike') {
+      scaleFist(arm, move.fromScale + (BIG_FIST_SCALE - move.fromScale) * puff((progress + STEP) / 0.11));
+    } else {
+      move.returnScale ??= arm.fistScale;
+      const rest = boostedScale(arm.impactLevel);
+      const blend = phase === 'return' ? clamp(progress / 0.20, 0, 1) : 1;
+      scaleFist(arm, move.returnScale + (rest - move.returnScale) * blend);
+    }
     if (phase === 'reset') {
       // A growing collider can be wedged across two overlapping walls. Keep the arm
       // in its recovery phase and move only the trapped links back inside the ring.
@@ -808,7 +822,14 @@ export function newMatch(random = Math.random, { practice = false, character = D
       const settled = guard.distanceTo(from(fist.translation())) < 0.32
         && from(fist.linvel()).sub(from(fighter.body.linvel())).length() < 2.4;
       if (ready && progress > 0.26 && arm.extension === 0 && (settled || progress > 0.80)) {
-        arm.bigUntil = time + BIG_FIST_DURATION;
+        if (arm.impactLevel < MAX_IMPACT_LEVEL) {
+          arm.impactLevel++;
+          arm.impactChangedAt = time;
+        }
+        const boosted = arm.impactLevel === MAX_IMPACT_LEVEL;
+        armTip(arm).collider.setActiveHooks(boosted ? R.ActiveHooks.FILTER_CONTACT_PAIRS : R.ActiveHooks.NONE);
+        if (arm.impactLevel < 2) armTip(arm).collider.setCollisionGroups(arm.fistGroup);
+        arm.attackAttempt = null;
         arm.holding = false;
         fighter.special = null;
       }
@@ -963,9 +984,9 @@ export function newMatch(random = Math.random, { practice = false, character = D
   }
 
   function bigFistAttack(fist) {
-    if (fist?.kind !== 'fist' || fist.arm.fistScale <= 1 || fist.fighter.timeLocked || fist.fighter.phase !== 'ready') return null;
+    if (fist?.kind !== 'fist' || fist.arm.side < 0 || fist.fighter.timeLocked || fist.fighter.phase !== 'ready') return null;
     if (fist.fighter.special?.phase === 'strike') return fist.fighter.special;
-    return normalAttack(fist.arm, fist.fighter) ? fist.arm.attackAttempt : null;
+    return fist.arm.impactLevel === MAX_IMPACT_LEVEL && normalAttack(fist.arm, fist.fighter) ? fist.arm.attackAttempt : null;
   }
 
   function bypassGuard(fist, target) {
@@ -1103,7 +1124,7 @@ export function newMatch(random = Math.random, { practice = false, character = D
         const fist = armTip(arm);
         const point = from(fist.link.translation());
         const attempt = arm.attackAttempt;
-        if (arm.fistScale > 1) {
+        if (arm.impactLevel === MAX_IMPACT_LEVEL) {
           const defender = fighters[1 - fighter.id];
           if (defender && !attempt.hit && fist.velocity.lengthSq() > 2.45 ** 2) {
             recordBigGuard(fist, defender, attempt, point, Math.min(fist.velocity.length() / 13, 1), fist.velocity.clone().normalize());
@@ -1136,7 +1157,7 @@ export function newMatch(random = Math.random, { practice = false, character = D
         || target.fighter.phase !== 'ready') continue;
       const defender = target.fighter;
       const attempt = arm.attackAttempt;
-      const powered = arm.fistScale > 1;
+      const powered = arm.impactLevel === MAX_IMPACT_LEVEL;
       if (!attempt || attempt.hit || (attempt.guarded && attempt.guardArms)) continue;
       const targetCenter = from(target.collider.translation());
       const point = from(attacker.link.translation());
@@ -1261,10 +1282,8 @@ export function newMatch(random = Math.random, { practice = false, character = D
     }
     for (const fighter of fighters) {
       const right = fighter.arms[1];
-      if (!fighter.timeLocked && right.bigUntil && time >= right.bigUntil - 1e-8) {
-        right.bigUntil = 0;
-        scaleFist(right, 1);
-        armTip(right).collider.setCollisionGroups(right.fistGroup);
+      if (!fighter.timeLocked && !fighter.special && right.impactLevel === 2) {
+        scaleFist(right, 1 + (IMPACT_GLOVE_SCALE - 1) * puff((time - right.impactChangedAt) / IMPACT_GROW_TIME));
       }
       if (!fighter.timeLocked && fighter.phase !== 'ready') {
         driveRecoveringBody(fighter, time);

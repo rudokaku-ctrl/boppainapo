@@ -3,7 +3,6 @@ import { createView } from './visuals.js';
 import { clampViewPitch, GAME_KEYS, readControls } from './input.js';
 import { bindTouchPad, createTouchInput, createTouchSensitivity, DEFAULT_TOUCH_SENSITIVITY, isTouchPointer } from './touch.js';
 import { createDisplay } from './display.js';
-import { GAUGE_MAX } from './techniques.js';
 import { CHARACTERS, DEFAULT_CHARACTER } from './characters.js';
 import { createSeries } from './series.js';
 import { createKnockoutReplay } from './knockout.js';
@@ -93,12 +92,9 @@ const controls = {
 const techniqueViews = ['自分', 'CPU'].map((name, i) => {
   const hud = select('technique-template').content.firstElementChild.cloneNode(true);
   const meter = hud.querySelector('.special-meter');
-  const segments = Array.from({ length: GAUGE_MAX }, () => document.createElement('i'));
   meter.setAttribute('aria-label', `${name}のスペシャル技ゲージ`);
-  meter.setAttribute('aria-valuemax', GAUGE_MAX);
-  meter.append(...segments);
   select(i ? 'cpu-technique-slot' : 'player-technique-slot').append(hud);
-  return { hud, meter, segments, count: hud.querySelector('.technique-count'), status: hud.querySelector('.technique-status') };
+  return { hud, meter, segments: [], count: hud.querySelector('.technique-count'), status: hud.querySelector('.technique-status') };
 });
 const specialPhaseText = { strike: '攻撃', return: '拳を戻す', reset: '右腕を戻す', rise: '上昇中', fall: '降下中',
   land: '着地', dash: '突進', recover: '復帰', warp: '転移', spin: '回転攻撃' };
@@ -594,11 +590,16 @@ function syncSpecialIntro() {
 }
 
 function renderTechniques() {
-  const { charge, selected } = match.gauges[localSeat];
+  const { charge, max, selected } = match.gauges[localSeat];
   const active = own().special;
   for (const [i, gauge] of match.gauges.entries()) {
     const technique = techniqueViews[i === localSeat ? 0 : 1];
-    const count = `${gauge.charge} / ${GAUGE_MAX}`;
+    if (technique.segments.length !== gauge.max) {
+      technique.segments = Array.from({ length: gauge.max }, () => document.createElement('i'));
+      technique.meter.replaceChildren(...technique.segments);
+      technique.meter.setAttribute('aria-valuemax', gauge.max);
+    }
+    const count = `${gauge.charge} / ${gauge.max}`;
     if (technique.count.textContent !== count) {
       technique.count.textContent = count;
       technique.meter.setAttribute('aria-valuenow', gauge.charge);
@@ -620,7 +621,7 @@ function renderTechniques() {
   const playable = canPlay();
   const ready = playable && (network ? Boolean(selected && !active && own().phase === 'ready'
     && (!match.timeStop || match.time >= match.timeStop.endsAt) && (!selected.grounded || own().grounded)) : match.canActivateSpecial);
-  const chargeable = playable && match.practice && charge < GAUGE_MAX;
+  const chargeable = playable && match.practice && charge < max;
   touchSpecial.disabled = !ready && !chargeable;
   touchSpecial.toggleAttribute('data-charge', chargeable);
   const icon = own().character.special.icon;

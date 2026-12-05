@@ -3,7 +3,7 @@ import test from 'node:test';
 import { Euler, Quaternion, Vector3 } from 'three';
 import { armTip, canAimFighter, fighterPosition, newMatch, preparePhysics, RING, shoulderPosition, STEP, SUPER_FLY_DURATION,
   TIME_STOP_DURATION, TIME_STOP_HIT_DURATION } from '../src/physics.js';
-import { chargeForContact, createTechniqueGauge, GAUGE_MAX } from '../src/techniques.js';
+import { chargeForContact, createTechniqueGauge } from '../src/techniques.js';
 import { CHARACTERS } from '../src/characters.js';
 
 await preparePhysics();
@@ -44,20 +44,22 @@ function finishImpact(match, yaw) {
 }
 
 test('every fighter charges only its own special and keeps it until spent', () => {
-  for (const { special } of CHARACTERS) {
+  for (const { id, special } of CHARACTERS) {
     const gauge = createTechniqueGauge(special);
+    const max = id === 'yellow-piner' ? 4 : 8;
+    assert.equal(gauge.max, max);
     assert.equal(gauge.charge, 0);
     assert.equal(gauge.spend(), null);
-    for (let i = 1; i < GAUGE_MAX; i++) {
+    for (let i = 1; i < max; i++) {
       gauge.chargeFromContact({ type: 'guard', attackId: i });
       assert.equal(gauge.charge, i);
       assert.equal(gauge.selected, null);
     }
-    gauge.chargeFromContact({ type: 'guard', attackId: GAUGE_MAX });
+    gauge.chargeFromContact({ type: 'guard', attackId: max });
     const selected = gauge.selected;
     assert.equal(selected, special);
     gauge.chargeFromContact({ type: 'hit', attackId: 20, special: true });
-    assert.equal(gauge.charge, GAUGE_MAX);
+    assert.equal(gauge.charge, max);
     assert.equal(gauge.selected, selected);
     assert.equal(gauge.spend(), selected);
     assert.equal(gauge.selected, null);
@@ -80,14 +82,14 @@ test('actual guards and hits fill the player gauge and Space spends the selected
         guarded ||= report.type === 'guard';
         if (counted.has(report.attackId)) continue;
         counted.add(report.attackId);
-        charge = Math.min(GAUGE_MAX, charge + chargeForContact(report));
+        charge = Math.min(match.techniques.max, charge + chargeForContact(report));
       }
       assert.equal(match.techniques.charge, charge);
     }
     assert.ok(guarded);
-    assert.equal(match.techniques.charge, GAUGE_MAX);
+    assert.equal(match.techniques.charge, 4);
     assert.equal(match.techniques.selected.id, 'impact');
-    for (let frame = 0; frame < 120 && !match.canActivateSpecial; frame++) match.step(idle);
+    for (let frame = 0; frame < 360 && !match.canActivateSpecial; frame++) match.step(idle, false);
     assert.equal(match.canActivateSpecial, true);
     assert.deepEqual(match.step({ ...idle, special: true }), []);
     assert.equal(match.specialIntro.technique.id, 'impact');
@@ -99,7 +101,7 @@ test('actual guards and hits fill the player gauge and Space spends the selected
 });
 
 test('a guard and a light hit give one unit, a severe hit gives four, and one attack cannot charge twice', () => {
-  const gauge = createTechniqueGauge(CHARACTERS[0].special);
+  const gauge = createTechniqueGauge(CHARACTERS[1].special);
   const enemy = createTechniqueGauge(CHARACTERS[0].special);
   gauge.chargeFromContact({ type: 'hit', attackId: 1, damage: 5 });
   gauge.chargeFromContact({ type: 'guard', attackId: 2 });
@@ -113,9 +115,12 @@ test('a guard and a light hit give one unit, a severe hit gives four, and one at
   assert.equal(gauge.charge, 6);
   assert.equal(enemy.charge, 0);
   gauge.chargeFromContact({ type: 'hit', attackId: 4, force: 12 });
-  assert.equal(gauge.charge, GAUGE_MAX);
+  assert.equal(gauge.charge, 8);
   assert.ok(gauge.spend());
   assert.equal(gauge.charge, 0);
+  enemy.chargeFromContact({ type: 'hit', attackId: 1, force: 12 });
+  assert.equal(enemy.charge, 4);
+  assert.equal(enemy.spend(), CHARACTERS[0].special);
 });
 
 test('the CPU spends only its own gauge and plays its special intro before attacking', () => {
@@ -192,7 +197,7 @@ test('practice-only fill enables the selected special and a new round resets it'
     regular.step({ ...idle, special: true }, false);
     assert.equal(regular.techniques.charge, 0);
     assert.equal(practice.fillPracticeGauge(), true);
-    assert.equal(practice.techniques.charge, GAUGE_MAX);
+    assert.equal(practice.techniques.charge, 8);
     assert.equal(practice.techniques.selected, character.special);
     assert.equal(practice.canActivateSpecial, true);
     assert.equal(practice.fighters[0].special, null);
@@ -641,7 +646,7 @@ test('Hyper Teleport freezes the opponent and allows only 0.3 seconds of incomin
     assert.deepEqual(readPose(rival), before);
     assert.equal(canAimFighter(rival), false);
     assert.equal(match.specialIntro, null);
-    assert.equal(match.gauges[1].charge, GAUGE_MAX);
+    assert.equal(match.gauges[1].charge, 4);
     assert.ok(canAimFighter(player));
 
     const hit = [];

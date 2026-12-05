@@ -1,4 +1,4 @@
-export const GAUGE_MAX = 8;
+export const techniqueGaugeMax = technique => technique.gaugeMax ?? 8;
 export const NORMAL_CHARGE = 1;
 export const STRONG_CHARGE = 4;
 
@@ -8,24 +8,26 @@ export function chargeForContact({ type, blocked, damage, force, largeKnockback,
 }
 
 export function createTechniqueGauge(technique) {
+  const max = techniqueGaugeMax(technique);
   let charge = 0;
   const countedAttacks = new Set();
   return {
+    max,
     get charge() { return charge; },
-    get selected() { return charge === GAUGE_MAX ? technique : null; },
+    get selected() { return charge === max ? technique : null; },
     chargeFromContact(contact) {
       if (countedAttacks.has(contact.attackId)) return;
       // Consume the attack ID even while full so it cannot recharge after activation.
       countedAttacks.add(contact.attackId);
-      charge = Math.min(GAUGE_MAX, charge + chargeForContact(contact));
+      charge = Math.min(max, charge + chargeForContact(contact));
     },
     fill() {
-      if (charge === GAUGE_MAX) return false;
-      charge = GAUGE_MAX;
+      if (charge === max) return false;
+      charge = max;
       return true;
     },
     spend() {
-      if (charge !== GAUGE_MAX) return null;
+      if (charge !== max) return null;
       charge = 0;
       return technique;
     },

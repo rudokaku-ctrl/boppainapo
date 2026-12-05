@@ -7,7 +7,7 @@ const fighter = (id, name, type, palette, accent, special, stats = {}) => ({
 
 export const CHARACTERS = [
   fighter('yellow-piner', 'イエロパイナー', 'バランス型', 0, '#ffe14c',
-    { id: 'impact', name: 'ビッグインパクト', icon: '✦' }),
+    { id: 'impact', name: 'ビッグインパクト', icon: '✦', gaugeMax: 4 }),
   fighter('green-pple', 'グリンップル', '遠距離型', 2, '#a5f371',
     { id: 'fly', name: 'スーパーフライ', icon: '↑', grounded: true },
     { size: [0.79, 1.13, 0.83], reach: 1.29, armWidth: 0.79, power: 0.82, knockback: 0.89,

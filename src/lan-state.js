@@ -2,10 +2,10 @@ import { MathUtils, Quaternion, Vector3 } from 'three';
 import { CHARACTERS } from './characters.js';
 import { playKnockout } from './knockout.js';
 import { clampViewPitch } from './input.js';
-import { GAUGE_MAX } from './techniques.js';
+import { techniqueGaugeMax } from './techniques.js';
 import { predictArm, SNAPSHOT_INTERVAL } from './lan-prediction.js';
 
-export const LAN_VERSION = 10;
+export const LAN_VERSION = 11;
 export const LAN_PORT = 4173;
 export const LAN_HOST = 'boppainapo.local';
 export const LAN_PUBLIC_ORIGIN = 'https://rudokaku-ctrl.github.io';
@@ -41,7 +41,7 @@ export function snapshot(match) {
 }
 
 export function createReplica(characters) {
-  const gauges = characters.map(() => ({ charge: 0, selected: null }));
+  const gauges = characters.map(({ special }) => ({ charge: 0, max: techniqueGaugeMax(special), selected: null }));
   const positions = [];
   const fighters = characters.map((character, id) => {
     const stats = character.stats;
@@ -114,7 +114,7 @@ export function createReplica(characters) {
       target.rotation.copy(quaternion(prior.rotation)).slerp(quaternion(rotation), Math.min(1, mix));
       target.velocity.fromArray(velocity);
       gauges[id].charge = confirmed.charge;
-      gauges[id].selected = confirmed.charge === GAUGE_MAX ? fighter.character.special : null;
+      gauges[id].selected = confirmed.charge === gauges[id].max ? fighter.character.special : null;
       for (const [i, arm] of arms.entries()) {
         const { links, ...state } = arm;
         const visualArm = fighter.arms[i];

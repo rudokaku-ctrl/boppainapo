@@ -10,7 +10,7 @@ import { createReplica, decodeReplay, findCharacter, idleInput, LAN_HOST, LAN_PU
 import { addressAnswer } from './lan-discovery.mjs';
 import { createVictory } from '../src/victory.js';
 import { SET_CELEBRATION_DURATION } from '../src/set-celebration.js';
-import { chargeForContact, GAUGE_MAX, STRONG_CHARGE } from '../src/techniques.js';
+import { chargeForContact, STRONG_CHARGE } from '../src/techniques.js';
 
 test('LAN room codes preserve leading zeroes and optional endpoints stay local', () => {
   assert.equal(localServerOrigin('192.168.1.20'), 'http://192.168.1.20:4173');
@@ -200,7 +200,11 @@ test('two WebSocket peers share authoritative input, damage, intro, KO, three se
     for (const { report } of hits) {
       if (!charges.has(report.attackId)) charges.set(report.attackId, chargeForContact(report));
     }
-    assert.equal(strong.state.fighters[0].charge, Math.min(GAUGE_MAX, [...charges.values()].reduce((a, b) => a + b, 0)));
+    assert.equal(strong.state.fighters[0].charge, Math.min(4, [...charges.values()].reduce((a, b) => a + b, 0)));
+    const gaugeReplica = createReplica(start.characters.map(findCharacter));
+    gaugeReplica.push(strong.state, 0, true);
+    assert.equal(gaugeReplica.render(0).gauges[0].selected?.id, 'impact');
+    assert.equal(gaugeReplica.match.gauges[0].max, 4);
     assert.ok(strong.state.fighters[0].hp < 100);
 
     match.gauges[1].fill();

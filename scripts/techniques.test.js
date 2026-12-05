@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Euler, Quaternion, Vector3 } from 'three';
 import { armTip, canAimFighter, fighterPosition, newMatch, preparePhysics, RING, shoulderPosition, STEP, SUPER_FLY_DURATION,
-  TIME_STOP_DURATION, TIME_STOP_HIT_DURATION } from '../src/physics.js';
+  BIG_FIST_DURATION, TIME_STOP_DURATION, TIME_STOP_HIT_DURATION } from '../src/physics.js';
 import { chargeForContact, createTechniqueGauge, GAUGE_MAX } from '../src/techniques.js';
 import { CHARACTERS } from '../src/characters.js';
 
@@ -347,8 +347,8 @@ test('Super Fly keeps both fists in front and spins clockwise in the current vie
   } finally { match.free(); }
 });
 
-test('big impact tucks, strikes straight ahead, respects guarding and restores the glove', () => {
-  for (const target of ['open', 'guard', 'miss']) {
+test('big impact passes one guard, stops at two, and keeps the right glove enlarged through recovery', () => {
+  for (const target of ['open', 'one', 'guard', 'miss']) {
     const match = newMatch(() => 0.5);
     const [player, cpu] = match.fighters;
     try {
@@ -375,10 +375,16 @@ test('big impact tucks, strikes straight ahead, respects guarding and restores t
       prepareSpecial(match);
       const phases = new Set();
       const hits = [];
+      const guards = [];
       let guarded = false;
       let tuck = Infinity;
       let size = 1;
       for (let frame = 0; frame < 270; frame++) {
+        if (target === 'one' && (frame === 0 || player.special?.phase === 'strike')) {
+          const arm = cpu.arms[0];
+          arm.extension = 1;
+          for (const { link } of arm.links) link.setTranslation({ x: 1.9, y: 1.6, z: -3.2 }, true);
+        }
         const reports = match.step({ ...idle, held: [false, true] }, false);
         assert.ok(Math.abs(glove.collider.radius() - glove.radius * arm.fistScale) < 0.001);
         const phase = player.special?.phase;
@@ -387,18 +393,71 @@ test('big impact tucks, strikes straight ahead, respects guarding and restores t
         if (phase === 'reset') assert.equal(arm.extension, 0);
         size = Math.max(size, arm.fistScale);
         hits.push(...reports.filter(report => report.type === 'hit' && report.attack === 'impact'));
-        guarded ||= reports.some(report => report.type === 'guard' && report.defender === 1);
+        guards.push(...reports.filter(report => report.type === 'guard' && report.defender === 1));
+        guarded = guards.length > 0;
         if (frame > 0 && !phase) break;
       }
       assert.deepEqual([...phases], ['strike', 'return', 'reset']);
       assert.ok(tuck < 0.65 && size > 1.7, `${target}: tuck ${tuck}; size ${size}`);
-      assert.equal(hits.length, target === 'open' ? 1 : 0, `${target}: guarded=${guarded}, hp=${cpu.hp}`);
-      if (target === 'guard') assert.ok(guarded);
+      assert.equal(hits.length, ['open', 'one'].includes(target) ? 1 : 0, `${target}: guarded=${guarded}, hp=${cpu.hp}`);
+      assert.equal(guards.length, target === 'guard' ? 1 : 0);
+      if (target === 'one') assert.ok(hits[0].piercesGuard);
       assert.equal(player.special, null);
-      assert.equal(arm.fistScale, 1);
+      assert.equal(arm.fistScale, size);
+      assert.equal(player.arms[0].fistScale, 1);
+      const recovered = match.time;
+      assert.equal(arm.bigUntil, recovered + BIG_FIST_DURATION);
       assert.equal(arm.extension, 0);
       match.step({ ...idle, held: [false, true] }, false);
       assert.ok(arm.extension > 0);
+      while (match.time < recovered + BIG_FIST_DURATION - STEP * 1.5) match.step(idle, false);
+      assert.equal(arm.fistScale, size);
+      while (match.time < recovered + BIG_FIST_DURATION - STEP * 0.5) match.step(idle, false);
+      assert.equal(arm.fistScale, 1);
+      assert.equal(arm.bigUntil, 0);
+      assert.ok(Math.abs(glove.collider.radius() - glove.radius) < 0.001);
+    } finally { match.free(); }
+  }
+});
+
+test('the enlarged right punch passes either single guard, while two arms stop it', () => {
+  for (const guards of [[-1], [1], [-1, 1]]) {
+    const match = newMatch(() => 0.5);
+    const [player, cpu] = match.fighters;
+    try {
+      slide(player, 0, -2.15);
+      fillGauge(match);
+      prepareSpecial(match, Math.PI);
+      match.step({ ...idle, yaw: Math.PI }, false);
+      while (player.special) match.step({ ...idle, yaw: Math.PI }, false);
+      const arm = player.arms[1];
+      const start = fighterPosition(player);
+      slide(cpu, start.x - fighterPosition(cpu).x, start.z - 2.1 - fighterPosition(cpu).z);
+      const center = fighterPosition(cpu);
+      const setArm = (arm, point, speed = 0) => {
+        const shoulder = shoulderPosition(arm.links[0].fighter, arm);
+        arm.links.forEach(({ link }, index) => {
+          link.setTranslation(shoulder.clone().lerp(point, (index + 1) / arm.links.length), true);
+          link.setLinvel({ x: 0, y: 0, z: index + 1 === arm.links.length ? speed : 0 }, true);
+        });
+      };
+      const reports = [];
+      for (let tick = 0; tick < 5; tick++) {
+        for (const guard of cpu.arms) {
+          const covers = guards.includes(guard.side);
+          guard.extension = covers ? 0 : 1;
+          setArm(guard, center.clone().add(new Vector3(guard.side * (covers ? 0.35 : 1.8), 0.53, 0.70)));
+        }
+        arm.extension = 0.78;
+        setArm(arm, center.clone().add(new Vector3(0, 0.53, tick ? 1.03 : 1.28)), -15);
+        reports.push(...match.step({ ...idle, held: [false, true] }, false));
+      }
+      const hits = reports.filter(report => report.type === 'hit' && report.defender === 1);
+      const blocked = reports.filter(report => report.type === 'guard' && report.defender === 1);
+      assert.equal(blocked.length, guards.length === 2 ? 1 : 0);
+      assert.equal(hits.length, guards.length === 2 ? 0 : 1);
+      if (hits.length) assert.ok(hits[0].piercesGuard && !hits[0].special && hits[0].attackSize > 2);
+      else assert.equal(cpu.hp, 100);
     } finally { match.free(); }
   }
 });

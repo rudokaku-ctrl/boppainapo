@@ -210,6 +210,9 @@ test('two WebSocket peers share authoritative input, damage, intro, KO, three se
     assert.equal(intro.seat, 1);
     assert.equal(intro.state.fighters[1].charge, 0);
     await host.get('combat', e => e.report.type === 'special' && e.report.phase === 'reset');
+    const bigFist = await host.get('state', e => e.state.fighters[1].arms[1].bigUntil > e.state.time);
+    assert.deepEqual(await guest.get('state', e => e.state.time === bigFist.state.time), bigFist);
+    assert.ok(bigFist.state.fighters[1].arms[1].fistScale > 2);
 
     let ko;
     for (let set = 1; set <= 3; set++) {

@@ -1,4 +1,4 @@
-import { canAimFighter, canControlFighter, newMatch, preparePhysics, STEP, TIME_STOP_WAVE_DURATION } from './physics.js';
+import { BIG_FIST_DURATION, canAimFighter, canControlFighter, newMatch, preparePhysics, STEP, TIME_STOP_WAVE_DURATION } from './physics.js';
 import { createView } from './visuals.js';
 import { clampViewPitch, GAME_KEYS, readControls } from './input.js';
 import { bindTouchPad, createTouchInput, createTouchSensitivity, DEFAULT_TOUCH_SENSITIVITY, isTouchPointer } from './touch.js';
@@ -607,8 +607,14 @@ function renderTechniques() {
     technique.hud.toggleAttribute('data-ready', Boolean(gauge.selected));
   }
   const cpuGauge = match.gauges[opponentIndex()];
-  const cpuMove = match.fighters[opponentIndex()]?.special;
-  const cpuStatus = screen === 'result' ? '' : cpuMove?.name ?? (cpuGauge?.selected ? `${cpuGauge.selected.name}　準備完了` : '');
+  const rival = match.fighters[opponentIndex()];
+  const boostText = fighter => {
+    const until = fighter?.arms[1].bigUntil;
+    const seconds = Math.ceil(until - (fighter?.frozenAt ?? match.time));
+    return seconds > 0 ? `右拳巨大化　あと${Math.min(seconds, BIG_FIST_DURATION)}秒` : '';
+  };
+  const cpuStatus = screen === 'result' ? '' : rival?.special?.name ?? (boostText(rival)
+    || (cpuGauge?.selected ? `${cpuGauge.selected.name}　準備完了` : ''));
   const enemyStatus = techniqueViews[1].status;
   if (enemyStatus.textContent !== cpuStatus) enemyStatus.textContent = cpuStatus;
 
@@ -628,8 +634,10 @@ function renderTechniques() {
   else if (game.hasAttribute('data-special')) delete game.dataset.special;
 
   let message = '';
+  const boost = boostText(own());
   if (screen === 'result') message = '';
   else if (active) message = `${active.name}　${specialPhaseText[active.phase]}`;
+  else if (boost) message = boost;
   else if (selected) {
     const prompt = ready ? (touchMode ? '発動可能' : 'Spaceで発動')
       : own().phase === 'ready' ? '着地後に発動' : '復帰後に発動';

@@ -190,6 +190,8 @@ test('two WebSocket peers share authoritative input, damage, intro, KO, three se
     await setup(14);
     const strongHit = await host.get('combat', e => e.eventId > setup.last && e.report.type === 'hit'
       && e.report.defender === 0 && chargeForContact(e.report) === STRONG_CHARGE);
+    assert.deepEqual(await guest.get('combat', e => e.eventId === strongHit.eventId), strongHit);
+    assert.ok(Number.isFinite(strongHit.report.at));
     const strong = await host.get('state', e => host.events.indexOf(e) > host.events.indexOf(strongHit));
     assert.deepEqual(await guest.get('state', e => e.state.time === strong.state.time), strong);
     const hits = host.events.slice(0, host.events.indexOf(strong)).filter(e => e.type === 'combat'

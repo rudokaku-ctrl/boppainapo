@@ -74,7 +74,7 @@ export function playKnockout(hit, frames) {
       const effectDt = rebegun ? 0 : Math.max(0, time - previousTime);
       currentShot = shot;
       previousTime = time;
-      return { poses, shot, hit, side, direction, alternate, time, effectDt, rebegun, title: elapsed >= titleAt,
+      return { poses, shot, hit, side, direction, alternate, time, elapsed, effectDt, rebegun, title: elapsed >= titleAt,
         complete: elapsed >= titleAt + TITLE_HOLD };
     },
   };

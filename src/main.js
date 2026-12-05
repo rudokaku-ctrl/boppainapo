@@ -690,6 +690,7 @@ function handleReports(reports) {
     if (report.type === 'hit' && match.fighters[report.attacker]?.character.id === 'red-palun') {
       view.burst({ ...report, heavy: true });
     } else view.burst(report);
+    view.crowdHit(report, match.time);
     if (report.type === 'special' && report.attack === 'teleport' && report.phase === 'warp') flash = Math.max(flash, 0.28);
     if (report.type === 'special' && report.strength > 0.8) {
       sound('guard', 0.74);
@@ -716,6 +717,7 @@ function handleReports(reports) {
 
 function beginReplay(replay, startAt = 0) {
   knockoutReplay = replay;
+  view.crowdKO(replay.hit);
   delete koPresentation.dataset.scene;
   setResult.textContent = '';
   cutAt = startAt;
@@ -816,7 +818,7 @@ function requestPause() {
 
 function renderKnockout(dt) {
   const frame = knockoutReplay.advance(cinematicDelta(dt));
-  view.render(match, 'replay', look, frame.effectDt, 0, frame, null, localSeat);
+  view.render(match, 'replay', look, frame.effectDt, 0, frame, null, localSeat, null, knockoutReplay.duration);
   koPresentation.hidden = rotationBlocked;
   if (frame.rebegun) {
     replayAngle.textContent = frame.shot === 0 ? 'リプレイ 1 / 2　全体' : 'リプレイ 2 / 2　クローズアップ';

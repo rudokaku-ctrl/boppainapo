@@ -8,6 +8,7 @@ import { createSpecialView } from './special-view.js';
 import { frameKnockoutCamera } from './knockout.js';
 import { frameVictoryCamera } from './victory.js';
 import { frameSetCamera, setParticlePosition } from './set-celebration.js';
+import { createCrowd, STAND_TIERS, standCenter } from './crowd.js';
 
 const color = (value, options = {}) => new T.MeshStandardMaterial({ color: value, roughness: 0.78, ...options });
 const vec = (x = 0, y = 0, z = 0) => new T.Vector3(x, y, z);
@@ -123,21 +124,15 @@ function stadium(scene) {
     }
   }
 
-  const crowd = [0xbda4d4, 0x8968a4, 0xc487a9, 0xb197c7, 0x9a89b8].map(value => color(value));
   for (let direction = 0; direction < 4; direction++) {
     const stand = new T.Group();
     stand.rotation.y = direction * Math.PI / 2;
     scene.add(stand);
-    for (let tier = 0; tier < 4; tier++) {
+    for (let tier = 0; tier < STAND_TIERS; tier++) {
       const y = tier * 0.50 - 0.20;
-      const z = -8.25 - tier * 0.94;
+      const z = standCenter(tier);
       box(stand, tier % 2 ? plum : dark, [0, y, z], [17.5, 0.52, 0.98]);
-      for (let i = 0; i < 23; i++) {
-        const x = (i - 11) * 0.74;
-        if ((i * 3 + tier * 5 + direction) % 9 === 0) continue;
-        const size = 0.18 + ((i * 13 + tier * 9) % 6) * 0.023;
-        ball(stand, crowd[(i * 7 + tier + direction) % crowd.length], [x, y + 0.42, z], [size, size * 1.42, size]);
-      }
+      box(stand, plum, [0, y + 0.47, z - 0.16], [15.6, 0.13, 0.34]);
     }
     const banner = mesh(stand, new T.PlaneGeometry(7.6, 1.42), new T.MeshBasicMaterial({ map: bannerTexture() }), [0, 3.75, -12.5], [1, 1, 1]);
     box(stand, dark, [0, 3.75, -12.63], [7.9, 1.59, 0.2]);
@@ -171,6 +166,8 @@ export function createView(canvas) {
   renderer.toneMapping = T.ACESFilmicToneMapping;
   const scene = new T.Scene();
   stadium(scene);
+  const crowd = createCrowd(scene);
+  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
   const camera = new T.PerspectiveCamera(SCENE_FOV, 1, 0.045, 65);
   const combatCamera = createCombatCamera();
   const specialView = createSpecialView();
@@ -309,7 +306,7 @@ export function createView(canvas) {
     return image;
   }
 
-  function render(match, screen, input, dt, shake, replay, victory, local = 0, setBurst = null) {
+  function render(match, screen, input, dt, shake, replay, victory, local = 0, setBurst = null, knockoutDuration = 0) {
     const title = screen === 'title';
     const end = Boolean(victory);
     const player = match.fighters[local];
@@ -513,6 +510,8 @@ export function createView(canvas) {
         piece.rotation.set(i + age * 5, i * 2.4 + age * 4, i * 0.7 + age * 6);
       }
     }
+    const ko = knockoutDuration ? { elapsed: replay.elapsed, duration: knockoutDuration } : null;
+    crowd.update(camera, match.time, ko, mobileDisplay.matches, reducedMotion.matches, match.fighters);
     effects.update(camera, setBurst ? dt : replay?.effectDt ?? dt);
     renderer.render(scene, camera);
     return blend;
@@ -531,11 +530,12 @@ export function createView(canvas) {
       return [T.MathUtils.clamp((projected.x + 1) * 50, 0, 100), T.MathUtils.clamp((1 - projected.y) * 50, 0, 100)];
     },
     renderSpecial(fighter, intro, frame, reduced) { specialView.draw(renderer, camera, scene, fighter, intro, frame, reduced); },
-    render, renderSelection, portrait, burst: effects.burst, reset() {
+    render, renderSelection, portrait, burst: effects.burst, crowdHit: crowd.react, crowdKO: crowd.knockout, reset() {
       combatCamera.reset();
       specialView.reset();
       fruitPieces.visible = false;
       effects.reset();
+      crowd.reset();
       for (const model of playerModels.values()) {
         for (const arm of model.arms) arm.wristReady = false;
         if (model.motion) {

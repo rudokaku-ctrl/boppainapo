@@ -678,6 +678,7 @@ export function newMatch(random = Math.random, { practice = false, character = D
   }
 
   function reportHit(hit) {
+    hit.at = time;
     reports.push(hit);
     gauges[hit.defender].chargeFromContact(hit);
     if (fighters[hit.defender].hp <= 0) {

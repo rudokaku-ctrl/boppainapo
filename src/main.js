@@ -183,6 +183,7 @@ function sound(type, strength, attack) {
     const source = audio.createBufferSource();
     const volume = audio.createGain();
     source.buffer = soundBuffers[sample];
+    if (type === 'guard') source.playbackRate.value = 1.08 - strength * 0.24;
     volume.gain.value = Math.min(0.8, 0.3 + strength * 0.35);
     source.connect(volume).connect(audio.destination);
     source.start(start, soundOffsets[sample] ?? 0);
@@ -619,7 +620,7 @@ function renderTechniques() {
   if (enemyStatus.textContent !== cpuStatus) enemyStatus.textContent = cpuStatus;
 
   const playable = canPlay();
-  const ready = playable && (network ? Boolean(selected && !active && own().phase === 'ready'
+  const ready = playable && (network ? Boolean(selected && !active && !own().guardStunned && own().phase === 'ready'
     && (!match.timeStop || match.time >= match.timeStop.endsAt) && (!selected.grounded || own().grounded)) : match.canActivateSpecial);
   const chargeable = playable && match.practice && charge < max;
   touchSpecial.disabled = !ready && !chargeable;
@@ -695,6 +696,7 @@ function handleReports(reports) {
       touch.consumeLook();
       continue;
     }
+    if (report.blocked && report.type === 'hit') continue;
     if (report.type === 'hit' && match.fighters[report.attacker]?.character.id === 'red-palun') {
       view.burst({ ...report, heavy: true });
     } else view.burst(report);
@@ -709,16 +711,16 @@ function handleReports(reports) {
       if (report.largeKnockback) shake = Math.max(shake, report.strength * 0.64);
     }
     if (report.type !== 'hit' && report.type !== 'guard') continue;
-    sound(report.type, report.strength, report.blocked ? undefined : report.attack);
+    sound(report.type, report.strength, report.attack);
     if (report.defender === localSeat && report.type === 'hit' && !report.largeKnockback) shake = 0;
     else if (report.type === 'guard' || report.largeKnockback) {
       shake = Math.max(shake, report.strength * (report.defender === localSeat ? 1 : 0.48));
     }
     if (report.type === 'hit' && report.defender === localSeat) flash = Math.max(flash, 0.37 + report.strength * 0.42);
-    if (report.type === 'hit' && report.blocked) continue;
     const guard = report.type === 'guard';
     callout.classList.toggle('small', guard);
-    callout.textContent = report.piercesGuard ? 'ガード貫通!' : guard ? 'GUARD' : report.launched ? 'BOP!' : 'HIT!';
+    callout.textContent = report.piercesGuard ? 'ガード貫通!'
+      : guard ? (report.launched ? 'ガードで吹っ飛び!' : 'GUARD') : report.launched ? 'BOP!' : 'HIT!';
     callUntil = match.time + 0.27;
   }
 }

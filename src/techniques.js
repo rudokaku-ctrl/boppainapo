@@ -2,9 +2,9 @@ export const techniqueGaugeMax = technique => technique.gaugeMax ?? 8;
 export const NORMAL_CHARGE = 1;
 export const STRONG_CHARGE = 4;
 
-export function chargeForContact({ type, blocked, damage, force, largeKnockback, attackSize, special }) {
-  const strong = type === 'hit' && !blocked && (special || largeKnockback || damage >= 18 || force >= 11 || attackSize >= 1.30);
-  return strong ? STRONG_CHARGE : NORMAL_CHARGE;
+export function chargeForContact({ type, strong, blocked, damage, force, largeKnockback, attackSize, special }) {
+  const heavyHit = type === 'hit' && !blocked && (special || largeKnockback || damage >= 18 || force >= 11 || attackSize >= 1.30);
+  return (type === 'guard' ? strong : heavyHit) ? STRONG_CHARGE : NORMAL_CHARGE;
 }
 
 export function createTechniqueGauge(technique) {

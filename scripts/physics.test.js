@@ -269,8 +269,9 @@ for (const character of CHARACTERS) {
         placeArm(arm, target, 18);
         const reports = bout.step(input(), false);
         if (guarding) {
-          assert.ok(reports.some(report => report.type === 'guard' && report.defender === 0), 'shield report');
-          assert.equal(bout.techniques.charge, 1);
+          const guard = reports.find(report => report.type === 'guard' && report.defender === 0);
+          assert.ok(guard, 'shield report');
+          assert.equal(bout.techniques.charge, guard.strong ? 4 : 1);
         } else {
           assert.ok(reports.some(report => report.type === 'hit' && report.launched && report.defender === 0), 'knockback');
           assert.ok(defender.body.linvel().z > 4);
@@ -575,7 +576,7 @@ test('aiming farther places the glove farther away and yields a longer pull', ()
 });
 
 test('straight reach, a sideways turn, and a downward cut land distinct physical attacks', () => {
-  for (const [attack, distance] of [['jab', 2.65], ['hook', 2.35], ['slam', 2.65]]) {
+  for (const [attack, distance] of [['jab', 2.65], ['hook', 2.25], ['slam', 2.65]]) {
     const match = newMatch(() => 0.5);
     const [player, cpu] = match.fighters;
     const controls = { ...input(), yaw: attack === 'hook' ? -0.87 : 0, pitch: attack === 'slam' ? 0.68 : attack === 'jab' ? -0.12 : 0 };

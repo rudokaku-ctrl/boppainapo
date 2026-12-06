@@ -3,7 +3,7 @@ import test from 'node:test';
 import { WebSocket } from 'ws';
 import { Vector3 } from 'three';
 import { startLanServer } from './lan-server.mjs';
-import { newMatch, armTip, preparePhysics, shoulderPosition } from '../src/physics.js';
+import { newMatch, armTip, preparePhysics, RING, shoulderPosition } from '../src/physics.js';
 import { readControls } from '../src/input.js';
 import { localServerOrigin } from '../src/lan-client.js';
 import { createReplica, decodeReplay, findCharacter, idleInput, LAN_HOST, LAN_PUBLIC_ORIGIN, LAN_VERSION, snapshot, validRoomCode } from '../src/lan-state.js';
@@ -47,14 +47,14 @@ function client(origin, pageOrigin) {
     } };
 }
 
-function contact(match, speed, { guard = false, lethal = false } = {}) {
+function contact(match, speed, { guard = false, lethal = false, offset = 0 } = {}) {
   const [player, cpu] = match.fighters;
   for (const [i, fighter] of match.fighters.entries()) {
     fighter.phase = 'ready';
     fighter.immuneUntil = 0;
     fighter.body.setRotation({ x: 0, y: i, z: 0, w: 1 - i }, true);
     fighter.body.setAngvel(new Vector3(), true);
-    fighter.body.setTranslation({ x: 0, y: 0.86, z: i === 0 ? 5 : 3 }, true);
+    fighter.body.setTranslation({ x: 0, y: 0.86, z: (i === 0 ? 5 : 3) + offset }, true);
     fighter.body.setLinvel(new Vector3(), true);
     for (const arm of fighter.arms) {
       arm.extension = 0;
@@ -64,6 +64,7 @@ function contact(match, speed, { guard = false, lethal = false } = {}) {
       const shoulder = shoulderPosition(fighter, arm);
       for (const [i, part] of arm.links.entries()) {
         const t = i + 1;
+        part.link.setLinvel(new Vector3(), true);
         part.link.setTranslation(shoulder.clone().add(new Vector3(arm.side * t * (guard ? -0.035 : 0.09), -0.11,
           (fighter.id === 0 ? -1 : 1) * t * 0.17)), true);
       }
@@ -73,11 +74,55 @@ function contact(match, speed, { guard = false, lethal = false } = {}) {
   arm.extension = 0.75;
   const shoulder = shoulderPosition(cpu, arm);
   for (const [i, part] of arm.links.entries()) {
-    part.link.setTranslation(shoulder.clone().lerp(new Vector3(0, 1.50, 4.26), (i + 1) / arm.links.length), true);
+    part.link.setTranslation(shoulder.clone().lerp(new Vector3(0, 1.50, 4.26 + offset), (i + 1) / arm.links.length), true);
   }
   armTip(arm).link.setLinvel({ x: 0, y: 0, z: speed }, true);
   if (lethal) player.hp = 1;
 }
+
+test('guard reactions scale from a grounded push to a brief launch and recover at the wall', async () => {
+  await preparePhysics();
+  let lightPush;
+  for (const [speed, strong, launched] of [[7, false, false], [19, true, false], [22, true, true]]) {
+    const match = newMatch(() => 0.25);
+    const player = match.fighters[0];
+    const idle = idleInput(0);
+    const held = { ...idle, held: [true, false] };
+    try {
+      const origin = launched ? RING - 1.05 : 5;
+      contact(match, speed, { guard: true, offset: origin - 5 });
+      const reports = match.step(idle, false);
+      const guard = reports.find(report => report.type === 'guard');
+      assert.ok(guard);
+      assert.equal(guard.strong, strong);
+      assert.equal(guard.launched, launched);
+      assert.equal(match.techniques.charge, strong ? 4 : 1);
+      assert.equal(player.guardStunned, true);
+      assert.equal(player.phase, launched ? 'launch' : 'ready');
+      assert.equal(player.grounded, !launched);
+      const velocity = player.body.linvel();
+      assert.ok(velocity.z > 0.5);
+      if (!strong) lightPush = velocity.z;
+      else assert.ok(velocity.z > lightPush);
+      assert.ok(launched ? velocity.y > 1 : velocity.y === 0);
+      const hit = reports.find(report => report.type === 'hit');
+      assert.ok(launched ? !hit && player.hp === 100 : hit.blocked && !hit.launched && player.hp > 100 - 13);
+
+      for (let i = 0; i < 100 && (player.guardStunned || player.phase !== 'ready'); i++) {
+        const following = match.step(held, false);
+        assert.ok(!following.some(report => report.type === 'guard' && report.attackId === guard.attackId));
+        if (player.guardStunned && player.phase === 'ready') assert.equal(player.arms[0].holding, false);
+        assert.ok(player.body.translation().z < RING);
+        if (!launched) assert.ok(Math.abs(player.body.translation().y - 0.858) < 0.001);
+      }
+      assert.equal(player.guardStunned, false);
+      assert.equal(player.phase, 'ready');
+      assert.equal(player.grounded, true);
+      match.step(held, false);
+      assert.equal(player.arms[0].holding, true);
+    } finally { match.free(); }
+  }
+});
 
 test('prediction moves only the local glove before confirmation and converges to the server pose', async () => {
   await preparePhysics();
@@ -174,7 +219,7 @@ test('two WebSocket peers share authoritative input, damage, intro, KO, three se
     assert.deepEqual(await guest.get('restored'), restored);
     assert.equal(restored.state.time, stopped);
     guest.send('pause');
-    await host.get('pause');
+    const initialPause = await host.get('pause');
     const frozen = match.time;
     host.send('resume');
     assert.equal(match.time, frozen);
@@ -182,22 +227,35 @@ test('two WebSocket peers share authoritative input, damage, intro, KO, three se
     await host.get('resume');
 
     let sequence = 2, hostSequence = 2;
+    let lastPause = initialPause.eventId;
     async function setup(speed, options = {}) {
       guest.send('pause');
-      const pause = await host.get('pause', e => e.eventId > (setup.last ?? 0));
-      setup.last = pause.eventId;
+      const pause = await host.get('pause', e => e.eventId > lastPause);
+      lastPause = pause.eventId;
       contact(match, speed, options);
       guest.send('resume');
       guest.send('input', { ...idleInput(Math.PI), sequence: sequence++ });
     }
     await setup(14, { guard: true });
-    const guard = await host.get('combat', e => e.eventId > setup.last && e.report.type === 'guard');
+    const guard = await host.get('combat', e => e.eventId > lastPause && e.report.type === 'guard');
     assert.deepEqual(await guest.get('combat', e => e.eventId === guard.eventId), guard);
-    const guarded = await host.get('state', e => e.state.fighters[0].charge === 1);
+    const guarded = await host.get('state', e => e.state.fighters[0].charge === 1 && e.state.fighters[0].guardStunned);
+    assert.deepEqual(await guest.get('state', e => e.state.time === guarded.state.time), guarded);
     assert.equal(guarded.state.fighters[1].charge, 0);
+    assert.equal(guarded.state.fighters[0].grounded, true);
+    assert.equal(guarded.state.fighters[0].velocity[1], 0);
     await host.get('state', e => e.state.time > guarded.state.time + 0.30);
+    await setup(26, { guard: true });
+    const launchGuard = await host.get('combat', e => e.eventId > lastPause && e.report.type === 'guard');
+    assert.equal(launchGuard.report.launched, true, JSON.stringify(launchGuard.report));
+    assert.deepEqual(await guest.get('combat', e => e.eventId === launchGuard.eventId), launchGuard);
+    const guardFlight = await host.get('state', e => e.state.fighters[0].phase === 'launch' && e.state.fighters[0].knockback?.guarded);
+    assert.deepEqual(await guest.get('state', e => e.state.time === guardFlight.state.time), guardFlight);
+    assert.equal(guardFlight.state.fighters[0].charge, 4);
+    const recovered = await host.get('state', e => e.state.time > guardFlight.state.time && e.state.fighters[0].phase === 'ready');
+    await host.get('state', e => e.state.time > recovered.state.time + 0.40);
     await setup(14);
-    const strongHit = await host.get('combat', e => e.eventId > setup.last && e.report.type === 'hit'
+    const strongHit = await host.get('combat', e => e.eventId > lastPause && e.report.type === 'hit'
       && e.report.defender === 0 && chargeForContact(e.report) === STRONG_CHARGE);
     assert.deepEqual(await guest.get('combat', e => e.eventId === strongHit.eventId), strongHit);
     assert.ok(Number.isFinite(strongHit.report.at));

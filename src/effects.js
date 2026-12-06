@@ -132,7 +132,7 @@ export function createEffects(scene) {
     const color = wall ? 0xa7faff : guard ? 0x94ffe5 : heavy ? 0xff7958 : heat;
     const size = (wall || launched ? 0.58 : 0.33) + strength * 0.74;
     emit('star', point, 0xffffff, size, 0.14, still);
-    if (wall || launched || strength > 0.7) emit('ring', point, color, size * 1.32, 0.20, still);
+    if (wall || guard || launched || strength > 0.7) emit('ring', point, color, size * (guard ? 1.1 : 1.32), 0.20, still);
     if (wall) {
       emit('line', point.clone().addScaledVector(travel, size * 0.55), color, size * 1.42, 0.19, still, travel);
     }

@@ -100,6 +100,12 @@ test('prediction moves only the local glove before confirmation and converges to
     assert.ok(first > 0 && first < 0.42);
     for (let now = 60; now < 300; now += 16) replica.render(now, 0, input);
     assert.ok(replica.match.fighters[0].arms[0].extension < 0.01);
+    const tip = () => replica.match.fighters[0].arms[0].links.at(-1).link.translation().toArray();
+    replica.push(confirmed, 300, true, [input, controls[1]]);
+    replica.render(301, 0, input);
+    const aligned = tip();
+    replica.render(318, 0, { ...input, yaw: Math.PI, pitch: -1.2 });
+    assert.deepEqual(tip(), aligned, 'a local camera flick cannot pivot the already launched glove before host confirmation');
   } finally { match.free(); }
 });
 

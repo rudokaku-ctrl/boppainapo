@@ -8,6 +8,7 @@ import { PerspectiveCamera, Quaternion, Vector3 } from 'three';
 import { armTip, canControlFighter, fighterPosition, fighterRotation, newMatch, preparePhysics, RING, shoulderPosition, STEP } from '../src/physics.js';
 import { CHARACTERS } from '../src/characters.js';
 import { centerAimDirection, directionToAim, firstPersonPosition } from '../src/aim.js';
+import { shortestArmTurn } from '../src/arm-aim.js';
 
 await preparePhysics();
 
@@ -605,6 +606,41 @@ test('both fists launch toward the center ray in level, rising, falling and diag
       const actual = pos(glove.link).sub(shoulderPosition(fighter, arm));
       assert.ok(actual.length() > 1.5 && actual.normalize().dot(expected) > 0.91, `${yaw}, ${pitch}: ${actual.dot(expected)}`);
       assert.ok(pos(glove.collider).distanceTo(pos(glove.link)) < 1e-5);
+    } finally { match.free(); }
+  }
+});
+
+test('combined yaw and pitch obey each fighter’s turn limit while the view updates immediately', () => {
+  const angle = degrees => degrees * Math.PI / 180;
+  assert.ok(Math.abs(shortestArmTurn(angle(350), angle(10)) - angle(20)) < 1e-12);
+  assert.ok(Math.abs(shortestArmTurn(angle(10), angle(350)) - angle(-20)) < 1e-12);
+  assert.equal(shortestArmTurn(0, Math.PI), Math.PI);
+  assert.equal(shortestArmTurn(0, -Math.PI), Math.PI);
+  for (const character of CHARACTERS) {
+    const match = newMatch(seeded(), { practice: true, character });
+    const [fighter] = match.fighters;
+    const [arm] = fighter.arms;
+    const controls = input();
+    try {
+      arm.aimYaw = angle(350);
+      Object.assign(controls, { yaw: angle(10), pitch: -0.8 });
+      match.step(controls, false);
+      assert.ok(shortestArmTurn(angle(350), arm.aimYaw) > 0);
+      let fastest = 0;
+      for (let frame = 0; frame < 100; frame++) {
+        Object.assign(controls, frame < 15 ? { yaw: -2.8, pitch: 0.52, held: [true, false] }
+          : frame < 29 ? { yaw: 1.8, pitch: -1.5 }
+            : { yaw: -0.2, pitch: 0.2, held: [false, false] });
+        const { aimYaw, aimPitch } = arm;
+        match.step(controls, false);
+        const step = Math.hypot(shortestArmTurn(aimYaw, arm.aimYaw), arm.aimPitch - aimPitch);
+        assert.ok(step <= character.stats.armTurnRate * STEP + 1e-12, character.id);
+        fastest = Math.max(fastest, step / STEP);
+        assert.equal(fighter.yaw, controls.yaw);
+        assert.equal(fighter.pitch, controls.pitch);
+      }
+      assert.ok(Math.abs(fastest - character.stats.armTurnRate) < 1e-7);
+      assert.ok(Math.abs(shortestArmTurn(arm.aimYaw, controls.yaw)) < 0.04);
     } finally { match.free(); }
   }
 });

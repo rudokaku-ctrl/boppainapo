@@ -461,7 +461,9 @@ export function createView(canvas) {
             point.y = Math.max(0.22, point.y);
           }
         });
-        updateTube(visual, up, replay?.effectDt ?? fighterDt);
+        if (replay?.rebegun) visual.wristReady = false;
+        const wristLimit = replay || end || physical.phase === 'special' ? Infinity : fighter.stats.armTurnRate;
+        updateTube(visual, up, replay?.effectDt ?? fighterDt, wristLimit);
         visual.fist.scale.setScalar((end && !physical.impactLevel ? 1 : physical.fistScale) * visual.width);
         if (visual.impactInk) updateImpactGlove(visual, physical.impactLevel, physical.impactChangedAt, visualTime);
         if (holy) {

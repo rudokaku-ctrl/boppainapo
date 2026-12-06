@@ -32,6 +32,20 @@ test('steep and folded arm poses preserve a valid tube and wrist orientation', (
   assert.ok(arm.fist.quaternion.toArray().every(Number.isFinite));
 });
 
+test('the rendered fist follows the physics tip but cannot instantly turn at the wrist', () => {
+  const arm = armMesh(new Scene(), 0, 1);
+  const up = new Vector3(0, 1, 0);
+  for (const [i, p] of arm.points.entries()) p.set(0, 0, -i * 0.25);
+  updateTube(arm);
+  const before = arm.fist.quaternion.clone();
+  for (const [i, p] of arm.points.entries()) p.set(i * 0.25, 0, 0);
+  updateTube(arm, up, 1 / 60, 9);
+  assert.ok(Math.abs(before.angleTo(arm.fist.quaternion) - 9 / 60) < 1e-8);
+  assert.ok(arm.fist.position.equals(arm.points.at(-1)));
+  for (let i = 0; i < 60; i++) updateTube(arm, up, 1 / 60, 9);
+  assert.ok(new Vector3(0, 0, -1).applyQuaternion(arm.fist.quaternion).x > 0.999);
+});
+
 test('planted shoes keep their soles on the floor during body tilt', () => {
   const { root, fruit, legs } = pineapple(new Scene(), 0);
   root.position.set(3, 0.15, -2);

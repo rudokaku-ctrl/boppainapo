@@ -797,7 +797,7 @@ function projectNormal(normal, tangent) {
   return normal.normalize();
 }
 
-export function updateTube(visual, up = legUp, dt = 0) {
+export function updateTube(visual, up = legUp, dt = 0, turnRate = Infinity) {
   const { tangent, normal, binormal, point, from, wristUp, wristMatrix, wristRotation } = visual;
   tangent.set(0, 0, -1);
   normal.copy(up);
@@ -839,7 +839,10 @@ export function updateTube(visual, up = legUp, dt = 0) {
   binormal.crossVectors(tangent, wristUp);
   wristMatrix.makeBasis(binormal, wristUp, tangent.negate());
   wristRotation.setFromRotationMatrix(wristMatrix);
-  if (visual.wristReady && dt > 0) visual.fist.quaternion.slerp(wristRotation, 1 - Math.exp(-dt * 32));
-  else visual.fist.quaternion.copy(wristRotation);
+  if (!visual.wristReady || (dt === 0 && turnRate === Infinity)) visual.fist.quaternion.copy(wristRotation);
+  else if (dt > 0) {
+    const angle = visual.fist.quaternion.angleTo(wristRotation);
+    if (angle > 1e-8) visual.fist.quaternion.slerp(wristRotation, Math.min(1 - Math.exp(-dt * 32), turnRate * dt / angle));
+  }
   visual.wristReady = true;
 }

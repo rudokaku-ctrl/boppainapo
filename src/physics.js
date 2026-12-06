@@ -4,6 +4,7 @@ import { createTechniqueGauge } from './techniques.js';
 import { CPU_CHARACTER, DEFAULT_CHARACTER } from './characters.js';
 import { createSpecialIntro } from './special-intro.js';
 import { centerAimDirection, directionToAim, firstPersonPosition } from './aim.js';
+import { advanceArmAim, shortestArmTurn } from './arm-aim.js';
 
 export const STEP = 1 / 120;
 export const RING = 5.7;
@@ -283,14 +284,14 @@ function pullOnGrip(fighter, arm, shoulder) {
 }
 
 function steerAimedArm(fighter, arm, held, yaw, pitch, time, floor, pickAim) {
-  const turn = wrap(yaw - arm.aimYaw);
+  const turn = shortestArmTurn(arm.aimYaw, yaw);
   const tilt = pitch - arm.aimPitch;
   const down = Math.max(0, -tilt);
   const fresh = held && !arm.holding;
   const released = !held && arm.holding;
   if (fresh) arm.heldSince = time;
   const heldTime = time - arm.heldSince;
-  const flick = Math.max(Math.abs(wrap(yaw - arm.lastYaw)), arm.lastPitch - pitch) > 0.055;
+  const flick = Math.max(Math.abs(shortestArmTurn(arm.lastYaw, yaw)), arm.lastPitch - pitch) > 0.055;
   const swing = held && arm.extension > 0.30 && (down > 0.16 || Math.abs(turn) > 0.20);
   if (swing && (!pickAim || (!arm.aimedAtOpponent && heldTime > 0.22 && flick))) {
     arm.attack = down > Math.abs(turn) * 0.82 ? 'slam' : 'hook';
@@ -315,12 +316,8 @@ function steerAimedArm(fighter, arm, held, yaw, pitch, time, floor, pickAim) {
   arm.holding = held;
   arm.lastYaw = yaw;
   arm.lastPitch = pitch;
-  const follow = 1 - Math.exp(-STEP * (25 - arm.extension * 8) * fighter.stats.response * (fighter.grounded ? 1 : fighter.stats.air));
-  arm.aimYaw += turn * follow;
-  arm.aimPitch += tilt * follow;
   const floorRelease = floor && !arm.aimedAtOpponent && heldTime > 0.25;
   // Blend into the separate floor-grab motion after a sustained look down.
-  const strikeWeight = floorRelease ? clamp((pitch + 0.68) / 0.54, 0, 1) : 1;
   arm.wantsGrip = held && floor && pitch < GRIP_PITCH && (!arm.strikeDirection || floorRelease);
   if (arm.grip && (held || !floor || time >= arm.grip.until)) arm.grip = null;
   // A release anchors the actual contact location from the last physics step.
@@ -328,13 +325,20 @@ function steerAimedArm(fighter, arm, held, yaw, pitch, time, floor, pickAim) {
     arm.grip = { point: from(armTip(arm).link.translation()), start: time,
       until: time + GRIP_RELEASE_TIME * fighter.stats.grip * fighter.stats.releaseGrip };
   }
-  let strikeDirection = arm.strikeDirection;
-  // Keep the initial punch on its launch ray, then let the held arm lift with the view.
-  const lift = Math.max(0, arm.aimPitch - arm.launchPitch) * clamp((heldTime - 0.18) / 0.10, 0, 1);
-  if (strikeDirection && lift > 0) {
-    const right = v(-strikeDirection.z, 0, strikeDirection.x).normalize();
-    strikeDirection = strikeDirection.clone().applyAxisAngle(right, lift);
+  const shot = arm.strikeDirection;
+  if (shot && !arm.wantsGrip) {
+    const planar = Math.hypot(shot.x, shot.z);
+    yaw = planar < 1e-6 ? arm.aimYaw : Math.atan2(-shot.x, -shot.z);
+    // Only allow an upward follow-through after the launch window has ended.
+    const lift = Math.max(0, pitch - arm.launchPitch) * clamp((heldTime - 0.22) / 0.12, 0, 1);
+    const launchPitch = Math.min(Math.PI / 2, Math.atan2(shot.y, planar) + lift);
+    const plantBlend = floorRelease ? clamp((0.04 - pitch) / 0.48, 0, 1) : 0;
+    pitch = launchPitch + (pitch - launchPitch) * plantBlend;
   }
+  const follow = 1 - Math.exp(-STEP * (25 - arm.extension * 8) * fighter.stats.response * (fighter.grounded ? 1 : fighter.stats.air));
+  advanceArmAim(arm, yaw, pitch, fighter.stats.armTurnRate * STEP, follow);
+  const strikeDirection = shot && v(0, 0, -1).applyQuaternion(aimRotation(arm.aimYaw, arm.aimPitch));
+  const strikeWeight = floorRelease ? clamp((arm.aimPitch + 0.68) / 0.54, 0, 1) : 1;
   steerArm(fighter, arm, held, {
     yaw: arm.aimYaw, pitch: arm.aimPitch, floor: arm.wantsGrip,
     swing: arm.attack === 'slam' ? Math.min(43, down * 75) : 0,
@@ -1190,7 +1194,7 @@ export function newMatch(random = Math.random, { practice = false, character = D
       const horizontal = direction.clone().setY(0);
       if (horizontal.lengthSq() < 0.05) horizontal.copy(targetCenter).sub(fighterPosition(attacker.fighter)).setY(0);
       const travel = relative.clone().setY(0).normalize();
-      const facing = arm.strikeDirection?.clone().setY(0).normalize() ?? v(0, 0, -1).applyQuaternion(yawRotation(arm.aimYaw));
+      const facing = v(0, 0, -1).applyQuaternion(yawRotation(arm.aimYaw));
       horizontal.normalize().multiplyScalar(0.40).addScaledVector(travel, attack === 'hook' ? 0.85 : 0.49);
       if (attack !== 'hook') horizontal.addScaledVector(facing, attack === 'slam' ? 0.65 : 0.31);
       if (attack === 'slam') horizontal.addScaledVector(facing, Math.max(0, 0.55 - horizontal.dot(facing)));

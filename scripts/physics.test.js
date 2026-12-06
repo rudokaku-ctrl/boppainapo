@@ -159,7 +159,7 @@ test('a light player hit stays in first person and a hard hit can rebound off th
         assert.equal(player.phase, 'launch');
         assert.equal(player.yaw, 0.3);
         assert.ok(player.arms[0].extension > 0);
-        for (let i = 0; i < 75 && player.phase !== 'ready'; i++) {
+        for (let i = 0; i < 140 && player.phase !== 'ready'; i++) {
           match.step(state, false);
           assert.equal(canControlFighter(player), true);
         }
@@ -521,25 +521,23 @@ test('both arms lift clear of the floor and settle back into guard for every fig
   }
 });
 
-test('an airborne sweep has no pull and cannot propel the assembly forward', () => {
+test('an airborne sweep has no floor pull and cannot propel the torso forward', () => {
   const match = newMatch(seeded(), { practice: true });
   const [player] = match.fighters;
   const controls = { ...input(), held: [true, true] };
   const bodies = [player.body, ...player.arms.flatMap(arm => arm.links.map(part => part.link))];
   try {
     stepFor(match, input(), 0.40);
-    const mass = bodies.reduce((sum, body) => sum + body.mass(), 0);
-    const forwardCenter = () => bodies.reduce((sum, body) => sum + body.mass() * body.worldCom().z, 0) / mass;
     for (const body of bodies) {
       body.setTranslation(pos(body).add(new Vector3(0, 4, 0)), true);
       body.setLinvel(new Vector3(), true);
     }
-    const start = forwardCenter();
+    const start = fighterPosition(player).z;
     pitchOver(match, controls, -1.24, 0.18);
     pitchOver(match, controls, 0, 0.18);
     stepFor(match, controls, 0.14);
     assert.ok(player.arms.every(arm => !arm.planted && !arm.grip));
-    assert.ok(Math.abs(forwardCenter() - start) < 0.02);
+    assert.ok(Math.abs(fighterPosition(player).z - start) < 0.003);
   } finally {
     match.free();
   }
@@ -812,7 +810,7 @@ test('an angled reticle punch damages an opponent above or below the launch poin
   }
 });
 
-test('a slow plant stays on the floor; a fast downward strike rebounds and both gloves can lift the body', () => {
+test('a fast downward strike rebounds at the fists without lifting the body', () => {
   function strike(duration, held) {
     const match = newMatch(seeded(), { practice: true });
     const [player] = match.fighters;
@@ -829,6 +827,7 @@ test('a slow plant stays on the floor; a fast downward strike rebounds and both 
       for (let i = 1; i <= frames + 265; i++) {
         state.pitch = -Math.PI / 2 * Math.min(1, i / frames);
         match.step(state, false);
+        assert.ok(player.grounded);
         if (i < frames + 120) peak = Math.max(peak, fighterPosition(player).y);
         for (const arm of player.arms) {
           const glove = armTip(arm);
@@ -855,9 +854,30 @@ test('a slow plant stays on the floor; a fast downward strike rebounds and both 
   const quick = strike(0.08, [true, true]);
   assert.deepEqual(new Set(quick.bounced.map(([side]) => side)), new Set([-1, 1]));
   assert.ok(quick.bounced.every(([, , speed]) => speed > 1));
-  assert.ok(quick.lift > 0.40 && quick.lift < 1.6);
+  assert.ok(quick.lift < 0.003);
   const single = strike(0.08, [true, false]);
-  assert.ok(quick.lift > single.lift + 0.16);
+  assert.ok(single.lift < 0.003);
+});
+
+test('repeated swings, jabs and returns cannot move a fighter without a floor grip or a hit', () => {
+  for (const character of CHARACTERS) {
+    const match = newMatch(seeded(), { practice: true, character });
+    const [fighter] = match.fighters;
+    const control = input();
+    try {
+      stepFor(match, control, 0.45);
+      const origin = fighterPosition(fighter);
+      for (let i = 0; i < 540; i++) {
+        const cycle = i % 90;
+        Object.assign(control, { yaw: Math.sin(i * 0.48) * 1.45, pitch: Math.sin(i * 0.31) * 0.38,
+          held: [cycle < 44, cycle > 25 && cycle < 68] });
+        match.step(control, false);
+        assert.ok(fighterPosition(fighter).distanceTo(origin) < 0.003, character.id);
+        assert.ok(fighter.grounded && !fighter.knockback);
+        assert.ok(Math.abs(fighter.body.linvel().y) < 0.003);
+      }
+    } finally { match.free(); }
+  }
 });
 
 test('CPU approaches on planted fists and can start a fight', () => {

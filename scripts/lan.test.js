@@ -150,6 +150,7 @@ test('two WebSocket peers share authoritative input, damage, intro, KO, three se
     guest.send('input', { ...readControls(new Set(), [true, false], 2.8, -0.32), sequence: 1, fighterId: 0, hp: 0 });
     const moved = await host.get('state', e => e.state.fighters[0].arms[1].extension > 0.2 && e.state.fighters[1].arms[0].extension > 0.2);
     assert.deepEqual(await guest.get('state', e => e.state.time === moved.state.time), moved);
+    assert.ok(moved.state.fighters.every(fighter => fighter.grounded && fighter.velocity[1] === 0));
     assert.ok(Math.abs(moved.state.fighters[0].yaw - 0.24) < 1e-9);
     assert.equal(moved.state.fighters[1].hp, 100);
     assert.equal(moved.state.fighters[1].yaw, 2.8);
@@ -200,6 +201,11 @@ test('two WebSocket peers share authoritative input, damage, intro, KO, three se
       && e.report.defender === 0 && chargeForContact(e.report) === STRONG_CHARGE);
     assert.deepEqual(await guest.get('combat', e => e.eventId === strongHit.eventId), strongHit);
     assert.ok(Number.isFinite(strongHit.report.at));
+    assert.equal(strongHit.report.launched, true);
+    const flying = await host.get('state', e => e.state.time > strongHit.report.at
+      && e.state.fighters[0].phase === 'launch' && e.state.fighters[0].velocity[1] > 0.5);
+    assert.equal(flying.state.fighters[0].grounded, false);
+    assert.deepEqual(await guest.get('state', e => e.state.time === flying.state.time), flying);
     const strong = await host.get('state', e => host.events.indexOf(e) > host.events.indexOf(strongHit));
     assert.deepEqual(await guest.get('state', e => e.state.time === strong.state.time), strong);
     const hits = host.events.slice(0, host.events.indexOf(strong)).filter(e => e.type === 'combat'

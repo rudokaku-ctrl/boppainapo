@@ -114,7 +114,8 @@ test('extended arms meet the ring wall while links stay attached during quick tu
 });
 
 test('a light player hit stays in first person and a hard hit can rebound off the wall', () => {
-  for (const [speed, guarded] of [[4, false], [14, true], [8, false], [14, false]]) {
+  // The small launch needs enough speed after the arm solver damps the injected velocity.
+  for (const [speed, guarded] of [[4, false], [14, true], [8.6, false], [14, false]]) {
     const match = newMatch(seeded());
     const [player, cpu] = match.fighters;
     const state = input();
@@ -723,6 +724,42 @@ test('both gloves can follow a smooth upward look after a level punch has extend
       assert.ok(pos(armTip(arm).collider).distanceTo(pos(armTip(arm).link)) < 1e-5);
     } finally { match.free(); }
   }
+});
+
+test('a long glove stays steady during small aim motions and still settles after a flick and release', () => {
+  const match = newMatch(seeded(), { practice: true, character: CHARACTERS[1] });
+  const [fighter] = match.fighters;
+  const [arm] = fighter.arms;
+  const glove = armTip(arm).link;
+  const controls = input();
+  const relativeTip = () => pos(glove).sub(shoulderPosition(fighter, arm));
+  try {
+    stepFor(match, controls, 0.55);
+    controls.held[0] = true;
+    stepFor(match, controls, 0.68);
+    let previous = relativeTip();
+    let energy = 0;
+    for (let i = 0; i < 100; i++) {
+      controls.yaw = Math.sin(i * 0.42) * 0.04;
+      controls.pitch = Math.sin(i * 0.53) * 0.035;
+      match.step(controls, false);
+      const point = relativeTip();
+      if (i >= 10) energy += point.distanceToSquared(previous);
+      previous = point;
+    }
+    assert.ok(Math.sqrt(energy / 90) < 0.004);
+    Object.assign(controls, { yaw: 0.94, pitch: 0.28 });
+    const before = relativeTip();
+    stepFor(match, controls, 0.45);
+    assert.ok(relativeTip().distanceTo(before) > 0.9);
+    controls.held[0] = false;
+    stepFor(match, controls, 0.48);
+    assert.equal(arm.phase, 'guard');
+    assert.equal(arm.extension, 0);
+    const returned = relativeTip();
+    stepFor(match, controls, 0.18);
+    assert.ok(relativeTip().distanceTo(returned) < 0.18);
+  } finally { match.free(); }
 });
 
 test('the center ray falls back to facing if the aim point is near or behind the shoulder', () => {

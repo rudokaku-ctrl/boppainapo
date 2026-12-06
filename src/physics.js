@@ -32,6 +32,7 @@ export const FLOOR_AIM_EXIT = -0.36;
 const GRIP_RELEASE_TIME = 0.21;
 const RETURN_CLEARANCE = 0.34;
 const RETURN_FRICTION = 0.18;
+const ARM_AIM_DEAD_ZONE = 0.022;
 const GRIP_SPEED = 4.7;
 export const SUPER_FLY_DURATION = 3;
 export const TIME_STOP_DURATION = 2;
@@ -184,6 +185,9 @@ function steerArm(fighter, arm, held, pose = {}) {
   const gap = (specialReach ? Math.max(0.48, specialReach.length())
     : reach + (targetLength - reach) * (grip ? 1 : floorBlend)) / SEGMENTS;
   const bodyVelocity = from(fighter.body.linvel());
+  const dampSwing = !loose && !specialReach && !grip;
+  const settledReturn = guidedReturn && dampSwing ? clamp(1 - extension / 0.60, 0, 1) : 0;
+  const jointDamping = dampSwing ? 13 + (guidedReturn ? 5 * settledReturn : 2.5) * fighter.stats.armDamping : 13;
   const reaction = v();
   let settled = extension === 0;
   const thrust = held && arm.attack === 'jab' && !floor && !sweepVelocity ? (strikeDirection?.clone() ?? v(0, 0, -1).applyQuaternion(aim))
@@ -224,14 +228,21 @@ function steerArm(fighter, arm, held, pose = {}) {
       positionGoal.y = Math.max(positionGoal.y, clearance);
       settled &&= position.distanceToSquared(positionGoal) < 0.16 ** 2;
     }
-    // A positional spring pulls each mass toward the opening of the guard.
-    // Lower stiffness at the fist lets the outer end trail and overshoot.
-    const stiffness = guidedReturn ? 175 - 30 * t : (125 - 60 * t) * (0.90 + 0.30 * smooth)
+    // The spring remains softer toward the glove so the arm can still bend on contact.
+    const stiffness = guidedReturn ? (175 - 30 * t) * (1 + settledReturn * 0.19) : (125 - 60 * t) * (0.90 + 0.30 * smooth)
       * (loose ? 0.15 : 1 + 0.35 * floorBlend + (specialReach ? 1.15 : 0));
-    const damping = guidedReturn ? 18 - 2 * t : 6 - 2.8 * t;
+    const returnDamping = 18 + 3 * settledReturn;
+    const damping = guidedReturn ? returnDamping - 2 * t : 6 - 2.8 * t;
     const relativeVelocity = velocity.sub(bodyVelocity);
     if (guidedReturn) settled &&= relativeVelocity.lengthSq() < 1.65 ** 2;
     const acceleration = positionGoal.sub(position).multiplyScalar(stiffness).addScaledVector(relativeVelocity, -damping);
+    if (dampSwing) {
+      // Dampen motion across the guide rather than braking a punch along its aim.
+      const axis = positionGoal.clone().sub(shoulder).normalize();
+      const lateral = relativeVelocity.clone().addScaledVector(axis, -relativeVelocity.dot(axis));
+      const stability = (2.4 + (4.9 + 2.7 * settledReturn) * t) * fighter.stats.armDamping;
+      acceleration.addScaledVector(lateral, -stability * (1 - 0.65 * floorBlend));
+    }
     if (sweepVelocity) {
       // Track a moving target while the rope and ring contacts still constrain the glove.
       const tangent = v().crossVectors(sweepVelocity, specialReach).multiplyScalar(t);
@@ -255,7 +266,7 @@ function steerArm(fighter, arm, held, pose = {}) {
       separation.multiplyScalar(1 / distance);
       const radialSpeed = from(link.linvel()).sub(from(preceding.velocityAtPoint(anchor))).dot(separation);
       const reducedMass = mass * preceding.mass() / (mass + preceding.mass());
-      const springSpeed = clamp(-560 * (distance - gap) - 13 * radialSpeed, -225, 225);
+      const springSpeed = clamp(-560 * (distance - gap) - jointDamping * radialSpeed, -225, 225);
       const impulse = separation.multiplyScalar(springSpeed * reducedMass * STEP);
       link.applyImpulse(impulse, true);
       preceding.applyImpulseAtPoint(impulse.negate(), anchor, true);
@@ -343,13 +354,13 @@ function steerAimedArm(fighter, arm, held, yaw, pitch, time, floor, pickAim) {
     const planar = Math.hypot(shot.x, shot.z);
     yaw = planar < 1e-6 ? arm.aimYaw : Math.atan2(-shot.x, -shot.z);
     // Only allow an upward follow-through after the launch window has ended.
-    const lift = Math.max(0, pitch - arm.launchPitch) * clamp((heldTime - 0.22) / 0.12, 0, 1);
+    const lift = Math.max(0, pitch - arm.launchPitch - ARM_AIM_DEAD_ZONE) * clamp((heldTime - 0.22) / 0.12, 0, 1);
     const launchPitch = Math.min(Math.PI / 2, Math.atan2(shot.y, planar) + lift);
     const plantBlend = floorRelease ? clamp((0.04 - pitch) / 0.48, 0, 1) : 0;
     pitch = launchPitch + (pitch - launchPitch) * plantBlend;
   }
   const follow = 1 - Math.exp(-STEP * (25 - arm.extension * 8) * fighter.stats.response * (fighter.grounded ? 1 : fighter.stats.air));
-  advanceArmAim(arm, yaw, pitch, fighter.stats.armTurnRate * STEP, follow);
+  advanceArmAim(arm, yaw, pitch, fighter.stats.armTurnRate * STEP, follow, shot && !arm.wantsGrip ? 0 : ARM_AIM_DEAD_ZONE);
   const strikeDirection = shot && v(0, 0, -1).applyQuaternion(aimRotation(arm.aimYaw, arm.aimPitch));
   const strikeWeight = floorRelease ? clamp((arm.aimPitch + 0.68) / 0.54, 0, 1) : 1;
   steerArm(fighter, arm, held, {

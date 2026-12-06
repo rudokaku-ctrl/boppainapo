@@ -9,12 +9,12 @@ export function shortestArmTurn(from, to) {
   return delta;
 }
 
-export function advanceArmAim(arm, yaw, pitch, maxStep, follow) {
-  const turn = shortestArmTurn(arm.aimYaw, yaw);
-  const tilt = pitch - arm.aimPitch;
+export function advanceArmAim(arm, targetYaw, targetPitch, maxStep, follow, deadZone) {
+  const turn = shortestArmTurn(arm.aimYaw, targetYaw);
+  const tilt = targetPitch - arm.aimPitch;
   const distance = Math.hypot(turn, tilt);
-  if (!distance) return;
-  const step = Math.min(follow, maxStep / distance);
+  if (distance <= deadZone) return;
+  const step = Math.min((distance - deadZone) * follow, maxStep) / distance;
   arm.aimYaw = (arm.aimYaw + turn * step) % TURN;
   arm.aimPitch += tilt * step;
 }

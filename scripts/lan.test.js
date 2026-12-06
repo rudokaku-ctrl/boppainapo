@@ -157,6 +157,8 @@ test('two WebSocket peers share authoritative input, damage, intro, KO, three se
     assert.ok(moved.state.fighters[0].arms[0].extension < 0.1 && moved.state.fighters[1].arms[1].extension < 0.1);
     assert.deepEqual(moved.appliedInputs, [1, 1]);
     assert.deepEqual(moved.controls.map(input => input.held), [[false, true], [true, false]]);
+    assert.equal(moved.state.fighters[0].arms[1].floorContactEnabled, true);
+    assert.equal(moved.state.fighters[1].arms[0].floorContactEnabled, false);
     guest.socket.terminate();
     await host.get('interrupted');
     const stopped = match.time;

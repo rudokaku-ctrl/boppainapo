@@ -5,7 +5,8 @@ import { createVictory, frameVictoryCamera } from '../src/victory.js';
 import { createSetCelebration, frameSetCamera, setParticlePosition, SET_CELEBRATION_DURATION } from '../src/set-celebration.js';
 import test from 'node:test';
 import { PerspectiveCamera, Quaternion, Vector3 } from 'three';
-import { armTip, canControlFighter, fighterPosition, fighterRotation, newMatch, preparePhysics, RING, shoulderPosition, STEP } from '../src/physics.js';
+import { armTip, canControlFighter, fighterPosition, fighterRotation, FLOOR_AIM_ENTER, FLOOR_AIM_EXIT,
+  newMatch, preparePhysics, RING, shoulderPosition, STEP } from '../src/physics.js';
 import { CHARACTERS } from '../src/characters.js';
 import { centerAimDirection, directionToAim, firstPersonPosition } from '../src/aim.js';
 import { shortestArmTurn } from '../src/arm-aim.js';
@@ -380,7 +381,6 @@ test('a held glove slides across the floor and grips its latest position on rele
     const towards = point.clone().sub(start).setY(0).normalize();
 
     controls.held[0] = false;
-    controls.pitch = 0;
     for (let i = 0; i < 18; i++) {
       match.step(controls, false);
       assert.ok(arm.planted && arm.grip);
@@ -398,6 +398,59 @@ test('a held glove slides across the floor and grips its latest position on rele
   } finally {
     match.free();
   }
+});
+
+test('looking away clears floor grip, and a returning fist can re-enable contact without jumping out of the floor', () => {
+  const match = newMatch(seeded(), { practice: true });
+  const [fighter] = match.fighters;
+  const [arm] = fighter.arms;
+  const tip = armTip(arm);
+  const controls = { ...input(), pitch: -0.78, held: [true, false] };
+  try {
+    stepFor(match, controls, 0.55);
+    assert.ok(arm.floorContactEnabled && arm.planted);
+    assert.equal(arm.grip, null);
+    const buffer = (FLOOR_AIM_ENTER + FLOOR_AIM_EXIT) / 2;
+    controls.pitch = buffer;
+    match.step(controls, false);
+    assert.ok(arm.lookingDown && arm.floorContactEnabled, 'small motions keep contact on when already looking down');
+    controls.held[0] = false;
+    match.step(controls, false);
+    assert.ok(arm.grip);
+
+    controls.pitch = 0;
+    match.step(controls, false);
+    assert.equal(arm.grip, null);
+    assert.equal(arm.planted, false);
+    assert.equal(arm.floorContactEnabled, false);
+    assert.equal(arm.phase, 'return');
+    controls.held[0] = true;
+    controls.pitch = buffer;
+    match.step(controls, false);
+    assert.ok(!arm.lookingDown && !arm.floorContactEnabled, 'small motions keep contact off until the lower threshold is crossed');
+
+    const point = pos(tip.link);
+    tip.link.setTranslation(point.setY(tip.radius - 0.14), true);
+    tip.link.setLinvel(new Vector3(), true);
+    controls.pitch = -0.78;
+    match.step(controls, false);
+    assert.ok(arm.lookingDown && !arm.floorContactEnabled && !arm.planted);
+    assert.ok(tip.link.translation().y < tip.radius - 0.04);
+    stepFor(match, controls, 0.75);
+    assert.ok(arm.floorContactEnabled && arm.planted, 'the fist clears the floor and can plant again');
+
+    controls.pitch = 0.30;
+    controls.yaw = 1.1;
+    match.step(controls, false);
+    assert.ok(!arm.floorContactEnabled && !arm.planted && !arm.grip);
+    controls.held[0] = false;
+    match.step(controls, false);
+    assert.equal(arm.grip, null);
+    stepFor(match, controls, 0.78);
+    assert.equal(arm.phase, 'guard');
+    assert.equal(arm.extension, 0);
+    assert.ok(fighter.grounded);
+  } finally { match.free(); }
 });
 
 test('Black Papo strengthens the floor grip only after releasing an extended glove', () => {

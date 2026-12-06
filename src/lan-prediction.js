@@ -21,7 +21,9 @@ export function predictArm(points, arm, fighter, input, serverInput) {
     point.addScaledVector(forward, fraction * (extension - arm.extension) * 1.85 * fighter.stats.reach);
     point.x = MathUtils.clamp(point.x, -LIMIT, LIMIT);
     point.z = MathUtils.clamp(point.z, -LIMIT, LIMIT);
-    point.y = Math.max(index === points.length - 1 ? 0.285 * fighter.stats.armWidth * arm.fistScale : 0.12, point.y);
+    if (arm.floorContactEnabled) {
+      point.y = Math.max(index === points.length - 1 ? 0.285 * fighter.stats.armWidth * arm.fistScale : 0.12, point.y);
+    }
   });
   return extension;
 }

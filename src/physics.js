@@ -27,7 +27,8 @@ const FIST_GRIP = 4.5;
 const FIST_FRICTION = 1.10;
 const FIST_BOUNCE_SPEED = 8.4;
 const FIST_BOUNCE_COOLDOWN = 0.27;
-const GRIP_PITCH = -0.44;
+export const FLOOR_AIM_ENTER = -0.44;
+export const FLOOR_AIM_EXIT = -0.36;
 const GRIP_RELEASE_TIME = 0.21;
 const RETURN_CLEARANCE = 0.34;
 const RETURN_FRICTION = 0.18;
@@ -47,6 +48,7 @@ const ARM_BIT = [4, 16];
 const BODY_BIT = [2, 8];
 const FIST_BIT = [32, 64];
 const env = 1;
+const floorBit = 128;
 const zero = { x: 0, y: 0, z: 0 };
 const v = (x = 0, y = 0, z = 0) => new Vector3(x, y, z);
 const from = ({ x, y, z }) => v(x, y, z);
@@ -82,15 +84,15 @@ function makeFighter(world, contacts, id, z, yaw, character) {
   const girth = Math.max(width, depth);
   const opponent = 1 - id;
   const opposing = BODY_BIT[opponent] | ARM_BIT[opponent] | FIST_BIT[opponent];
-  const bodyGroup = groups(BODY_BIT[id], env | opposing | FIST_BIT[id]);
-  const armGroup = groups(ARM_BIT[id], env | opposing);
-  const fistGroup = groups(FIST_BIT[id], env | opposing | BODY_BIT[id]);
+  const bodyGroup = groups(BODY_BIT[id], env | floorBit | opposing | FIST_BIT[id]);
+  const armGroup = groups(ARM_BIT[id], env | floorBit | opposing);
+  const fistGroup = groups(FIST_BIT[id], env | floorBit | opposing | BODY_BIT[id]);
   const body = world.createRigidBody(R.RigidBodyDesc.dynamic().setTranslation(0, BODY_Y * height, z)
     .setRotation(yawRotation(yaw)).setLinearDamping(LINEAR_DRAG).setAngularDamping(0.7)
     .setAdditionalMass(5.5 * stats.weight).setCcdEnabled(true));
   const foot = world.createCollider(R.ColliderDesc.ball(0.36 * height).setTranslation(0, -0.50 * height, 0)
     .setMass(0.8).setFriction(0.14).setFrictionCombineRule(R.CoefficientCombineRule.Min).setRestitution(0)
-    .setCollisionGroups(groups(BODY_BIT[id], env)), body);
+    .setCollisionGroups(groups(BODY_BIT[id], env | floorBit)), body);
   const fighter = { id, character, stats, body, yaw, bodyYaw: yaw, pitch: 0, hp: 100, special: null,
     immuneUntil: 0, wobble: 0, landing: 0, tilt: v(), arms: [], timeLocked: false, frozenAt: null,
     foot, hull: [foot], grounded: true, phase: 'ready', phaseSince: 0,
@@ -111,7 +113,7 @@ function makeFighter(world, contacts, id, z, yaw, character) {
       impactLevel: 0, impactChangedAt: 0,
       strikeDirection: null, launchPitch: 0, heldSince: 0, lastYaw: yaw, lastPitch: 0, holding: false,
       aimedAtOpponent: false,
-      grip: null, wantsGrip: false, nextGrip: 0, nextTrail: 0, nextDust: 0,
+      grip: null, lookingDown: false, floorContactEnabled: true, wantsGrip: false, nextGrip: 0, nextTrail: 0, nextDust: 0,
       bounceAt: -Infinity, anchor: v(side * 0.50 * width, 0.64 * height, -0.20 * depth) };
     const shoulder = shoulderPosition(fighter, arm);
     let previous = body;
@@ -143,14 +145,16 @@ function makeFighter(world, contacts, id, z, yaw, character) {
 
 function steerArm(fighter, arm, held, pose = {}) {
   const { yaw = fighter.yaw, pitch = fighter.pitch, loose = false, swing = 0, floor = false,
-    specialReach = null, returnToGuard = false, shield = null, strikeDirection = null, strikeWeight = 1, sweepVelocity = null } = pose;
+    specialReach = null, returnToGuard = false, shield = null, strikeDirection = null, strikeWeight = 1, sweepVelocity = null,
+    floorCollision = true } = pose;
   const previousExtension = arm.extension;
   const guidedReturn = !loose && (returnToGuard || (!held && !arm.grip && !specialReach
     && (previousExtension > 0 || arm.phase === 'return' || arm.phase === 'grip-release')));
   const grip = arm.grip;
   arm.phase = loose ? 'loose' : specialReach ? 'special' : guidedReturn ? 'return' : grip ? 'grip-release'
     : !held ? 'guard' : previousExtension < ATTACK_EXTENSION ? 'extend' : 'attack';
-  const sliding = held && (floor || arm.planted);
+  if (!floorCollision) arm.planted = false;
+  const sliding = held && floorCollision && (floor || arm.planted);
   // Use the lower contact coefficient during positioning and the higher one only during the pull.
   const friction = grip ? FIST_GRIP : guidedReturn ? RETURN_FRICTION : sliding ? FIST_SLIDE : FIST_FRICTION;
   if (arm.friction !== friction) {
@@ -188,7 +192,7 @@ function steerArm(fighter, arm, held, pose = {}) {
   let anchor = shoulder;
 
   for (let i = 0; i < SEGMENTS; i++) {
-    const { link, mass, radius } = arm.links[i];
+    const { link, collider, mass, radius } = arm.links[i];
     const t = (i + 1) / SEGMENTS;
     const position = from(link.translation());
     const velocity = from(link.linvel());
@@ -206,6 +210,14 @@ function steerArm(fighter, arm, held, pose = {}) {
       .addScaledVector(UP, -0.14 * Math.sin(t * Math.PI)), strikeWeight);
     if (shield) positionGoal.lerp(shield.clone().sub(shoulder).multiplyScalar(t), t);
     positionGoal.add(shoulder);
+    const size = i === SEGMENTS - 1 ? radius * arm.fistScale : radius;
+    const mask = collider.collisionGroups();
+    // An arm that passed below the floor must clear it before restoring contact.
+    const clearingFloor = floorCollision && !(mask & floorBit) && position.y < size - 0.025;
+    if (clearingFloor) positionGoal.y = Math.max(positionGoal.y, size + 0.14);
+    const touchesFloor = floorCollision && !clearingFloor;
+    if (Boolean(mask & floorBit) !== touchesFloor) collider.setCollisionGroups(touchesFloor ? mask | floorBit : mask & ~floorBit);
+    if (i === SEGMENTS - 1) arm.floorContactEnabled = touchesFloor;
     if (returnToGuard || guidedReturn || specialReach) insideRing(positionGoal, i === SEGMENTS - 1 ? radius * arm.fistScale : radius);
     if (guidedReturn) {
       const clearance = radius * (i === SEGMENTS - 1 ? arm.fistScale : 1) + RETURN_CLEARANCE;
@@ -289,6 +301,7 @@ function steerAimedArm(fighter, arm, held, yaw, pitch, time, floor, pickAim) {
   const down = Math.max(0, -tilt);
   const fresh = held && !arm.holding;
   const released = !held && arm.holding;
+  arm.lookingDown = floor && pitch <= (arm.lookingDown ? FLOOR_AIM_EXIT : FLOOR_AIM_ENTER);
   if (fresh) arm.heldSince = time;
   const heldTime = time - arm.heldSince;
   const flick = Math.max(Math.abs(shortestArmTurn(arm.lastYaw, yaw)), arm.lastPitch - pitch) > 0.055;
@@ -306,7 +319,7 @@ function steerAimedArm(fighter, arm, held, yaw, pitch, time, floor, pickAim) {
     arm.attack = 'jab';
     arm.launchPitch = pitch;
     arm.aimedAtOpponent = Boolean(aimed?.opponent);
-    arm.strikeDirection = aimed && (!floor || pitch >= GRIP_PITCH || aimed.opponent)
+    arm.strikeDirection = aimed && (!arm.lookingDown || aimed.opponent)
       ? directionToAim(shoulderPosition(fighter, arm), aimed.point, aimed.forward) : null;
   }
   if (!held) {
@@ -318,10 +331,10 @@ function steerAimedArm(fighter, arm, held, yaw, pitch, time, floor, pickAim) {
   arm.lastPitch = pitch;
   const floorRelease = floor && !arm.aimedAtOpponent && heldTime > 0.25;
   // Blend into the separate floor-grab motion after a sustained look down.
-  arm.wantsGrip = held && floor && pitch < GRIP_PITCH && (!arm.strikeDirection || floorRelease);
-  if (arm.grip && (held || !floor || time >= arm.grip.until)) arm.grip = null;
+  arm.wantsGrip = held && arm.lookingDown && (!arm.strikeDirection || floorRelease);
+  if (arm.grip && (held || !arm.lookingDown || time >= arm.grip.until)) arm.grip = null;
   // A release anchors the actual contact location from the last physics step.
-  if (released && floor && arm.planted && arm.extension > 0.28 && time >= arm.nextGrip && time - arm.bounceAt >= 0.085) {
+  if (released && arm.lookingDown && arm.planted && arm.extension > 0.28 && time >= arm.nextGrip && time - arm.bounceAt >= 0.085) {
     arm.grip = { point: from(armTip(arm).link.translation()), start: time,
       until: time + GRIP_RELEASE_TIME * fighter.stats.grip * fighter.stats.releaseGrip };
   }
@@ -341,6 +354,7 @@ function steerAimedArm(fighter, arm, held, yaw, pitch, time, floor, pickAim) {
   const strikeWeight = floorRelease ? clamp((arm.aimPitch + 0.68) / 0.54, 0, 1) : 1;
   steerArm(fighter, arm, held, {
     yaw: arm.aimYaw, pitch: arm.aimPitch, floor: arm.wantsGrip,
+    floorCollision: held ? arm.lookingDown : Boolean(arm.grip) || (arm.extension === 0 && arm.phase === 'guard'),
     swing: arm.attack === 'slam' ? Math.min(43, down * 75) : 0,
     strikeDirection, strikeWeight,
   });
@@ -558,7 +572,7 @@ function driveCpu(cpu, player, time, ai, random, specialReady) {
       steerArm(cpu, arm, false, { yaw: target, pitch: 0, returnToGuard: true, shield: ai.cover.clone().add(offset) });
     } else if (stroke?.side === side) {
       const holding = time < stroke.release;
-      steerAimedArm(cpu, arm, holding, stroke.yaw, holding ? (plan.stroke < 0.6 ? -0.88 : -0.73) : 0.03, time, true);
+      steerAimedArm(cpu, arm, holding, stroke.yaw, plan.stroke < 0.6 ? -0.88 : -0.73, time, true);
     } else {
       const swing = ai.swing && attacking ? arm.side * 0.62 * Math.cos((time - ai.start) * 10) : 0;
       const held = attacking && side === ai.side;
@@ -609,7 +623,7 @@ export function newMatch(random = Math.random, { practice = false, character = D
   const contacts = new Map();
   const fixed = world.createRigidBody(R.RigidBodyDesc.fixed());
   const floor = world.createCollider(R.ColliderDesc.cuboid(RING + 0.3, 0.12, RING + 0.3)
-    .setTranslation(0, -0.12, 0).setCollisionGroups(groups(env, 0xffff))
+    .setTranslation(0, -0.12, 0).setCollisionGroups(groups(floorBit, 0xffff))
     .setRestitution(0.14).setFriction(0.68), fixed);
   const bounds = [
     [0, 6, RING + 1.8, RING + 0.3, 6, 1.8],
@@ -1391,7 +1405,7 @@ export function newMatch(random = Math.random, { practice = false, character = D
         const tip = armTip(arm);
         const wasPlanted = arm.planted;
         let floorNormal;
-        world.contactPair(tip.collider, floor, manifold => {
+        if (arm.floorContactEnabled) world.contactPair(tip.collider, floor, manifold => {
           if (manifold.numSolverContacts() === 0) return;
           const normal = from(manifold.normal());
           if (normal.y < 0) normal.negate();

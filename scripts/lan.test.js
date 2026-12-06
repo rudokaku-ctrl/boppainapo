@@ -154,6 +154,47 @@ test('prediction moves only the local glove before confirmation and converges to
   } finally { match.free(); }
 });
 
+test('LAN peers receive the same Super Fly arm pose and authoritative hit', { timeout: 15_000 }, async () => {
+  const server = await startLanServer({ port: 0, host: '127.0.0.1', makeMatch(random, options) {
+    const match = newMatch(random, options);
+    match.techniques.fill();
+    const rival = match.fighters[1];
+    for (const body of [rival.body, ...rival.arms.flatMap(arm => arm.links.map(part => part.link))]) {
+      body.setTranslation(new Vector3().copy(body.translation()).add(new Vector3(0, 0, 0.4)), true);
+    }
+    return match;
+  } });
+  const origin = `http://127.0.0.1:${server.port}`;
+  const host = client(origin, LAN_PUBLIC_ORIGIN), guest = client(origin, LAN_PUBLIC_ORIGIN);
+  try {
+    await Promise.all([host.open, guest.open]);
+    host.send('create', { version: LAN_VERSION, id: '1027' });
+    await host.get('connected');
+    guest.send('join', { version: LAN_VERSION, id: '1027' });
+    await guest.get('connected');
+    host.send('ready', { character: 'green-pple' });
+    guest.send('ready', { character: 'yellow-piner' });
+    const start = await host.get('start');
+    assert.deepEqual(await guest.get('start'), start);
+    await guest.get('state', e => e.state.time > 0.05);
+    guest.send('input', { ...idleInput(0), sequence: 1 });
+    await host.get('state', e => e.state.time > 0.75 && e.state.fighters[1].yaw === 0);
+    host.send('input', { ...idleInput(0), sequence: 1, special: true });
+    const intro = await host.get('intro');
+    assert.deepEqual(await guest.get('intro'), intro);
+    const hit = await host.get('combat', e => e.report.type === 'hit' && e.report.attack === 'fly');
+    assert.deepEqual(await guest.get('combat', e => e.eventId === hit.eventId), hit);
+    assert.equal(hit.report.damage, findCharacter('green-pple').special.damage);
+    const flight = await host.get('state', e => e.state.time >= hit.report.at && e.state.fighters[0].special?.phase === 'rise');
+    assert.deepEqual(await guest.get('state', e => e.state.time === flight.state.time), flight);
+    assert.ok(flight.state.fighters[0].arms.every(arm => arm.extension === 1));
+    assert.equal(flight.state.fighters[1].hp, 100 - hit.report.damage);
+    await host.get('state', e => e.state.fighters[0].special?.phase === 'fall');
+    assert.equal(host.events.filter(e => e.type === 'combat' && e.report.type === 'hit'
+      && e.report.attackId === hit.report.attackId).length, 1);
+  } finally { await server.close(); }
+});
+
 test('two WebSocket peers share authoritative input, damage, intro, KO, three sets and exits', { timeout: 40_000 }, async () => {
   let match;
   const server = await startLanServer({ port: 0, host: '127.0.0.1', makeMatch(random, options) {

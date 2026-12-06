@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import R from '@dimforge/rapier3d-compat';
 import { Euler, Quaternion, Vector3 } from 'three';
 import { armTip, canAimFighter, fighterPosition, newMatch, preparePhysics, RING, shoulderPosition, STEP, SUPER_FLY_DURATION,
   TIME_STOP_DURATION, TIME_STOP_HIT_DURATION } from '../src/physics.js';
@@ -297,7 +298,7 @@ test('Super Fly needs charge and climbs to center over three seconds before fall
 test('a tackle damages an ascending Green Pple without interrupting Super Fly', () => {
   const match = newMatch(() => 0.5, { character: CHARACTERS[2], opponent: CHARACTERS[1] });
   const [player, opponent] = match.fighters;
-  const rival = { ...idle, yaw: Math.PI };
+  const rival = idle;
   try {
     slide(player, 0, -2.15);
     slide(opponent, 0, -0.57);
@@ -350,14 +351,110 @@ test('Super Fly keeps both fists in front and spins clockwise in the current vie
       const axis = right.sub(left).applyQuaternion(toView);
       assert.ok(Math.abs(axis.z) < 0.65, 'the two fists should share the view plane');
       const angle = Math.atan2(axis.y, axis.x);
-      if (previous !== undefined) sweep += Math.atan2(Math.sin(angle - previous), Math.cos(angle - previous));
+      if (previous !== undefined) {
+        const delta = Math.atan2(Math.sin(angle - previous), Math.cos(angle - previous));
+        assert.ok(delta < 0.012, `arm reversed at frame ${i}: ${delta}`);
+        sweep += delta;
+      }
       previous = angle;
     }
-    assert.ok(sweep < -Math.PI * 4, `clockwise sweep: ${sweep}`);
+    assert.ok(sweep < -Math.PI * 7, `clockwise sweep: ${sweep}`);
     assert.equal(player.special.phase, 'fall');
     match.step({ ...idle, held: [true, false] }, false);
     assert.equal(player.arms[0].extension, 1);
     assert.ok(player.arms[1].extension < 1);
+  } finally { match.free(); }
+});
+
+test('Green Pple normal head hits deal less damage and travel much less than before', () => {
+  const current = CHARACTERS[1];
+  const previous = { ...current, stats: { ...current.stats, power: 0.82, knockback: 0.89, normalKnockback: undefined } };
+  const results = [previous, current].map(opponent => {
+    const match = newMatch(() => 0.5, { opponent });
+    const [target, attacker] = match.fighters;
+    try {
+      const origin = fighterPosition(target);
+      slide(attacker, 0, origin.z - 2.1 - fighterPosition(attacker).z);
+      const head = target.hull.at(-1);
+      const strike = attacker.arms[0];
+      const end = position(head.translation()).setZ(origin.z - head.radius() - armTip(strike).radius + 0.04);
+      for (const arm of [...target.arms, ...attacker.arms]) {
+        const shoulder = shoulderPosition(arm.links[0].fighter, arm);
+        const goal = arm === strike ? end : end.clone().add(new Vector3(arm.side * 1.2, 0, 0.10));
+        for (const [i, { link }] of arm.links.entries()) {
+          link.setTranslation(shoulder.clone().lerp(goal, (i + 1) / arm.links.length), true);
+          link.setLinvel(new Vector3(0, 0, arm === strike && i === arm.links.length - 1 ? 18 : 0), true);
+        }
+      }
+      strike.extension = 0.78;
+      const hit = match.step(idle, false).find(report => report.type === 'hit' && report.defender === 0);
+      assert.ok(hit && !hit.blocked && !hit.special);
+      const speed = target.body.linvel().z;
+      stepFor(match, 0.25);
+      return { hit, speed, distance: fighterPosition(target).z - origin.z };
+    } finally { match.free(); }
+  });
+  const [before, after] = results;
+  assert.ok(before.hit.launched && !after.hit.launched);
+  assert.ok(Math.abs(after.hit.damage / before.hit.damage - current.stats.power / previous.stats.power) < 1e-9);
+  assert.ok(after.speed > 0 && after.speed < before.speed * 0.30);
+  assert.ok(after.distance > 0 && after.distance < before.distance * 0.35);
+});
+
+test('Super Fly sweeps the glove and arm between physics steps, with one hit per use', () => {
+  for (const kind of ['glove', 'arm']) {
+    const match = newMatch(() => 0.5, { character: CHARACTERS[1] });
+    const [player, rival] = match.fighters;
+    try {
+      slide(rival, 3, 1.3);
+      fillGauge(match);
+      prepareSpecial(match);
+      for (let i = 0; i < 115; i++) match.step(idle, false, idle);
+      const left = player.arms[0];
+      const tips = player.arms.map(arm => position(armTip(arm).link.translation()));
+      const crossing = kind === 'glove' ? tips[0] : position(left.links[1].link.translation())
+        .lerp(position(left.links[2].link.translation()), 0.5);
+      const start = crossing.clone().add(new Vector3(2, -0.65, 0));
+      const end = crossing.clone().add(new Vector3(-2, -0.65, 0));
+      rival.body.setBodyType(R.RigidBodyType.KinematicPositionBased, true);
+      rival.body.setTranslation(start, true);
+      rival.body.setNextKinematicTranslation(end);
+      rival.grounded = false;
+      const hits = match.step(idle, false, idle).filter(report => report.type === 'hit' && report.attack === 'fly');
+      assert.equal(hits.length, 1);
+      const [hit] = hits;
+      assert.equal(hit.damage, CHARACTERS[1].special.damage);
+      assert.ok(hit.launched && !hit.piercesGuard);
+      const tipDistance = Math.min(...tips.map(tip => tip.distanceTo(hit.point)));
+      assert.ok(kind === 'glove' ? tipDistance < 0.45 : tipDistance > 1, `contact ${kind}: ${tipDistance}`);
+      assert.ok(fighterPosition(rival).distanceTo(end) < 0.005);
+      assert.ok(hit.point.distanceTo(crossing) < 0.75);
+
+      rival.immuneUntil = 0;
+      rival.phase = 'ready';
+      rival.body.setNextKinematicTranslation(start);
+      assert.ok(!match.step(idle, false, idle).some(report => report.attackId === hit.attackId));
+      assert.equal(rival.hp, 100 - CHARACTERS[1].special.damage);
+    } finally { match.free(); }
+  }
+});
+
+test('a short arm can guard Super Fly and prevent further hits from that use', () => {
+  const match = newMatch(() => 0.5, { character: CHARACTERS[1] });
+  const [, rival] = match.fighters;
+  const look = { ...idle, pitch: -0.24 };
+  try {
+    slide(rival, 0, 1.15);
+    stepFor(match, 0.75, look);
+    match.techniques.fill();
+    prepareSpecial(match);
+    const contacts = [];
+    for (let i = 0; i < 100; i++) {
+      contacts.push(...match.step(look, false).filter(report => report.attack === 'fly' && report.attackId));
+    }
+    assert.deepEqual(contacts.map(report => report.type), ['guard']);
+    assert.equal(rival.hp, 100);
+    assert.equal(match.gauges[1].charge, 4);
   } finally { match.free(); }
 });
 

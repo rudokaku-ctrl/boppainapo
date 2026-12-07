@@ -49,6 +49,18 @@ export const TIME_STOP_WAVE_DURATION = 0.36;
 const SUPER_FLY_HEIGHT = 3.15;
 const SUPER_FLY_ORBIT_RADIUS = 0.88;
 const ARM_REACH = 2.96;
+export const CLOSE_ARM = {
+  startDistance: 2.20,
+  fullDistance: 1.25,
+  maxHeightDifference: 1.15,
+  minReach: 0.48, // Minimum fraction of the extra reach above the resting arm length.
+  shortenRate: 14,
+  restoreRate: 9,
+  stallTime: 0.24,
+  stallTravel: 0.065,
+  escapeTime: 0.22,
+  escapeCooldown: 0.18,
+};
 const LINEAR_DRAG = 0.72;
 export const BODY_Y = 0.86;
 const STANDING_SLOP = 0.002;
@@ -125,7 +137,8 @@ function makeFighter(world, contacts, id, z, yaw, character) {
   for (const side of [-1, 1]) {
     const arm = { side, phase: 'guard', extension: 0, planted: false, links: [], attackAttempt: null, guardContacts: new Set(),
       aimPitch: 0, aimYaw: yaw, attack: 'jab', attackTime: 0, extensionRate: 0, fistScale: 1, fistGroup,
-      impactLevel: 0, impactChangedAt: 0,
+      impactLevel: 0, impactChangedAt: 0, reachScale: 1, untangling: false,
+      escapeUntil: 0, nextEscape: 0, stall: null,
       strikeDirection: null, launchPitch: 0, heldSince: 0, lastYaw: yaw, lastPitch: 0, holding: false,
       aimedAtOpponent: false,
       grip: null, lookingDown: false, floorContactEnabled: true, wantsGrip: false, nextGrip: 0, nextTrail: 0, nextDust: 0,
@@ -186,9 +199,12 @@ function followTorso(fighter) {
 }
 
 function steerArm(fighter, arm, held, pose = {}) {
-  const { yaw = fighter.yaw, pitch = fighter.pitch, loose = false, swing = 0, floor = false,
-    specialReach = null, returnToGuard = false, shield = null, strikeDirection = null, strikeWeight = 1, sweepVelocity = null,
-    floorCollision = true } = pose;
+  const { yaw = fighter.yaw, pitch = fighter.pitch, loose = false, swing = 0, specialReach = null,
+    returnToGuard = false, shield = null, strikeDirection = null, strikeWeight = 1, sweepVelocity = null } = pose;
+  const close = !loose && !specialReach && !fighter.special && fighter.phase === 'ready';
+  const escaping = close && arm.untangling;
+  const floor = pose.floor && !escaping;
+  const floorCollision = !escaping && (pose.floorCollision ?? true);
   const previousExtension = arm.extension;
   const guidedReturn = !loose && (returnToGuard || (!held && !arm.grip && !specialReach
     && (previousExtension > 0 || arm.phase === 'return' || arm.phase === 'grip-release')));
@@ -211,20 +227,25 @@ function steerArm(fighter, arm, held, pose = {}) {
   arm.extensionRate += (Math.max(0, (arm.extension - previousExtension) / STEP) - arm.extensionRate) * STEP * 15;
   const extension = arm.extension;
   const smooth = extension * (0.42 + 0.58 * extension * (3 - 2 * extension));
-  const reach = (1.11 + (ARM_REACH - 1.11) * smooth) * fighter.stats.reach;
+  const reachScale = close ? arm.reachScale : 1;
+  const closeBlend = Math.min(fighter.closePressure ?? 0, (1 - reachScale) / (1 - CLOSE_ARM.minReach));
+  const reach = (1.11 + (ARM_REACH - 1.11) * smooth * reachScale) * fighter.stats.reach;
   const shoulder = shoulderPosition(fighter, arm);
   const attackPitch = Math.max(pitch, -0.25 - smooth * 1.32);
   const aim = loose ? fighterRotation(fighter) : aimRotation(yaw, guidedReturn ? Math.max(-0.25, attackPitch) : attackPitch);
   const flatAim = yawRotation(yaw);
   const floorBlend = floor ? clamp((-pitch - 0.33) / 0.32, 0, 1) * clamp(extension * 2.5, 0, 1) : 0;
   const sightReach = (shoulder.y - 0.25) / Math.tan(Math.max(0.36, -pitch));
-  const flatReach = clamp(sightReach, 0.30 + 0.31 * smooth, (0.47 + 1.90 * smooth) * fighter.stats.reach);
+  const flatReach = clamp(sightReach, 0.30 + 0.31 * smooth * reachScale,
+    (0.47 + 1.90 * smooth * reachScale) * fighter.stats.reach);
   const downReach = clamp(shoulder.y + 0.28, 0, 2.45);
   const toPlant = grip?.point.clone().sub(shoulder);
   const floorLength = Math.hypot(flatReach, Math.max(0, downReach - 0.35));
   const targetLength = grip ? clamp(toPlant.length() * 0.89, 0.95, 3.08 * Math.max(0.9, fighter.stats.reach)) : Math.max(reach, floorLength);
-  const gap = (specialReach ? Math.max(0.48, specialReach.length())
-    : reach + (targetLength - reach) * (grip ? 1 : floorBlend)) / SEGMENTS;
+  const length = specialReach ? Math.max(0.48, specialReach.length()) : reach + (targetLength - reach) * (grip ? 1 : floorBlend);
+  const gap = (length - (escaping ? Math.max(0, length - 1.30 * fighter.stats.reach) * arm.escapeBlend : 0)) / SEGMENTS;
+  const escapeDirection = escaping ? v(arm.side * 0.52, -0.18, -0.55).applyQuaternion(yawRotation(fighter.bodyYaw)) : null;
+  const reachPlane = fighter.closeAxis && Math.max(fighter.reachPlane, shoulder.dot(fighter.closeAxis) + 0.25);
   const bodyVelocity = from(fighter.body.linvel());
   const dampSwing = !loose && !specialReach && !grip;
   const settledReturn = guidedReturn && dampSwing ? clamp(1 - extension / 0.60, 0, 1) : 0;
@@ -254,7 +275,18 @@ function steerArm(fighter, arm, held, pose = {}) {
       .addScaledVector(UP, -0.14 * Math.sin(t * Math.PI)), strikeWeight);
     if (shield) positionGoal.lerp(shield.clone().sub(shoulder).multiplyScalar(t), t);
     positionGoal.add(shoulder);
+    if (close && fighter.closeAxis && !grip && !shield && !returnToGuard && extension > 0.12) {
+      // At close range aim within the opponent's near side rather than around their back.
+      const overreach = positionGoal.dot(fighter.closeAxis) - reachPlane;
+      if (overreach > 0) positionGoal.addScaledVector(fighter.closeAxis, -overreach * closeBlend);
+    }
     const size = i === SEGMENTS - 1 ? radius * arm.fistScale : radius;
+    if (escaping) {
+      const path = escapeDirection.clone().multiplyScalar(t).add(shoulder);
+      positionGoal.lerp(path, arm.escapeBlend);
+      positionGoal.y = Math.max(positionGoal.y, size + RETURN_CLEARANCE);
+      insideRing(positionGoal, size);
+    }
     const mask = collider.collisionGroups();
     // An arm that passed below the floor must clear it before restoring contact.
     const clearingFloor = floorCollision && !(mask & floorBit) && position.y < size - 0.025;
@@ -273,7 +305,7 @@ function steerArm(fighter, arm, held, pose = {}) {
       * (loose ? 0.15 : 1 + 0.35 * floorBlend + (specialReach ? 1.15 : 0));
     const returnDamping = 18 + 3 * settledReturn;
     const idleDamping = dampSwing && held && arm.extensionRate < 0.18 && !floor ? 3.5 * fighter.stats.armDamping : 0;
-    const damping = guidedReturn ? returnDamping - 2 * t : 6 - 2.8 * t + idleDamping;
+    const damping = guidedReturn ? returnDamping - 2 * t : 6 - 2.8 * t + idleDamping + (escaping ? 4 * arm.escapeBlend : 0);
     const relativeVelocity = velocity.sub(bodyVelocity);
     if (guidedReturn) settled &&= relativeVelocity.lengthSq() < 1.65 ** 2;
     const acceleration = positionGoal.sub(position).multiplyScalar(stiffness).addScaledVector(relativeVelocity, -damping);
@@ -404,7 +436,8 @@ function steerAimedArm(fighter, arm, held, yaw, pitch, time, floor, pickAim) {
   arm.wantsGrip = held && arm.lookingDown && (!arm.strikeDirection || floorRelease);
   if (arm.grip && (held || !arm.lookingDown || time >= arm.grip.until)) arm.grip = null;
   // A release anchors the actual contact location from the last physics step.
-  if (released && arm.lookingDown && arm.planted && arm.extension > 0.28 && time >= arm.nextGrip && time - arm.bounceAt >= 0.085) {
+  if (released && !arm.untangling && arm.lookingDown && arm.planted && arm.extension > 0.28
+    && time >= arm.nextGrip && time - arm.bounceAt >= 0.085) {
     arm.grip = { point: from(armTip(arm).link.translation()), start: time,
       until: time + GRIP_RELEASE_TIME * fighter.stats.grip * fighter.stats.releaseGrip };
   }
@@ -777,6 +810,9 @@ export function newMatch(random = Math.random, { practice = false, character = D
       for (const key of ['heldSince', 'attackTime', 'bounceAt', 'nextGrip', 'nextTrail', 'nextDust']) arm[key] += paused;
       if (arm.impactLevel) arm.impactChangedAt += paused;
       if (arm.grip) arm.grip.until += paused;
+      arm.escapeUntil += paused;
+      arm.nextEscape += paused;
+      if (arm.stall) arm.stall.since += paused;
       if (arm.attackAttempt) {
         arm.attackAttempt.shieldUntil += paused;
         if (arm.attackAttempt.dash) arm.attackAttempt.nextTrail += paused;
@@ -981,8 +1017,8 @@ export function newMatch(random = Math.random, { practice = false, character = D
       arm.attackAttempt = null;
       fighter.special.guardArms = new Set();
       fighter.special.fromScale = arm.fistScale;
-      armTip(arm).collider.setActiveHooks(R.ActiveHooks.FILTER_CONTACT_PAIRS);
       armTip(arm).collider.setCollisionGroups(arm.fistGroup & ~BODY_BIT[fighter.id]);
+      armTip(arm).collider.setActiveHooks(R.ActiveHooks.FILTER_CONTACT_PAIRS);
       // Hand the prepared pose off to the spring-driven strike after the camera returns.
       const shoulder = shoulderPosition(fighter, arm);
       const hand = v(0.08, -0.37, 0.08).applyQuaternion(yawRotation(yaw));
@@ -1388,6 +1424,16 @@ export function newMatch(random = Math.random, { practice = false, character = D
       // Keep the contact manifold for the first guarding arm, but skip its physical pushback.
       if (winner === null && first?.arm && second?.arm && first.fighter !== second.fighter
         && (bypassGuard(first, second) || bypassGuard(second, first))) return R.SolverFlags.EMPTY;
+      if (first && second && first.fighter !== second.fighter && first.fighter.closeAxis && second.fighter.closeAxis) {
+        // Soften links in a clinch without removing fist contact or either fighter's hurtboxes.
+        if (first.kind !== 'fist' && second.kind !== 'fist' && (first.arm || second.arm)
+          && first.fighter.closePressure >= 0.45) return R.SolverFlags.EMPTY;
+        for (const part of [first, second]) {
+          const freeing = part.arm?.untangling || (part.fighter.closePressure >= 0.45 && part.arm?.phase === 'return');
+          if (freeing && (!part.arm.holding || !part.arm.attackAttempt
+            || part.arm.attackAttempt.hit || part.arm.attackAttempt.guarded)) return R.SolverFlags.EMPTY;
+        }
+      }
       return R.SolverFlags.COMPUTE_IMPULSE;
     },
   };
@@ -1716,6 +1762,82 @@ export function newMatch(random = Math.random, { practice = false, character = D
     return true;
   }
 
+  function updateCloseArms() {
+    if (fighters.length < 2) return;
+    const positions = fighters.map(fighterPosition);
+    const between = positions[1].clone().sub(positions[0]);
+    const distance = Math.hypot(between.x, between.z);
+    const nearby = winner === null && Math.abs(between.y) < CLOSE_ARM.maxHeightDifference
+      && fighters.every(fighter => fighter.phase === 'ready' && !fighter.timeLocked && !fighter.special);
+    const proximity = nearby ? clamp((CLOSE_ARM.startDistance - distance)
+      / (CLOSE_ARM.startDistance - CLOSE_ARM.fullDistance), 0, 1) : 0;
+    const pressure = proximity ** 2 * (3 - 2 * proximity);
+    for (const fighter of fighters) {
+      const axis = between.clone().setY(0).normalize().multiplyScalar(fighter.id === 0 ? 1 : -1);
+      fighter.closePressure = pressure;
+      fighter.closeAxis = pressure > 0 && distance > 0.001 ? axis : null;
+      fighter.reachPlane = positions[1 - fighter.id].dot(axis) + 0.05;
+      for (const arm of fighter.arms) {
+        if (fighter.timeLocked) continue;
+        arm.untangling = Boolean(fighter.closeAxis && time < arm.escapeUntil);
+        arm.escapeBlend = arm.untangling
+          ? clamp((arm.escapeUntil - time) / 0.08, 0, 1) * clamp((time + CLOSE_ARM.escapeTime - arm.escapeUntil) / 0.05, 0, 1) : 0;
+        const target = 1 - (1 - CLOSE_ARM.minReach) * Math.max(pressure, arm.escapeBlend);
+        const rate = target < arm.reachScale ? CLOSE_ARM.shortenRate : CLOSE_ARM.restoreRate;
+        arm.reachScale += (target - arm.reachScale) * (1 - Math.exp(-rate * STEP));
+        if (Math.abs(target - arm.reachScale) < 0.001) arm.reachScale = target;
+        const soften = Boolean(fighter.closeAxis && (pressure >= 0.45 || arm.untangling));
+        if (soften !== Boolean(arm.softContacts)) {
+          arm.softContacts = soften;
+          for (const { collider, kind } of arm.links) {
+            const impact = kind === 'fist' && arm.side > 0 && (fighter.special?.id === 'impact' || arm.impactLevel === MAX_IMPACT_LEVEL);
+            collider.setActiveHooks(soften || impact ? R.ActiveHooks.FILTER_CONTACT_PAIRS : R.ActiveHooks.NONE);
+          }
+        }
+      }
+    }
+  }
+
+  function checkArmTangle(fighter, arm) {
+    if (!fighter.closeAxis || arm.untangling || time < arm.nextEscape || arm.phase === 'guard') {
+      arm.stall = null;
+      return;
+    }
+    const tip = from(armTip(arm).link.translation());
+    let touching = arm.planted && arm.phase === 'return';
+    let crossing = false;
+    for (const part of arm.links) {
+      if (crossing) break;
+      world.contactPairsWith(part.collider, other => {
+        const target = contacts.get(other.handle);
+        if (!target || target.fighter === fighter) return;
+        world.contactPair(part.collider, other, manifold => {
+          for (let i = 0; i < manifold.numContacts(); i++) {
+            if (manifold.contactDist(i) > 0.025) continue;
+            touching = true;
+            if (target.arm && tip.dot(fighter.closeAxis) > fighter.reachPlane + 0.20) crossing = true;
+            break;
+          }
+        });
+      });
+    }
+    if (!touching) {
+      arm.stall = null;
+      return;
+    }
+    const relative = tip.sub(shoulderPosition(fighter, arm));
+    if (!arm.stall || relative.distanceToSquared(arm.stall.point) > CLOSE_ARM.stallTravel ** 2) {
+      arm.stall = { point: relative, since: time };
+    }
+    if (!crossing && time - arm.stall.since < CLOSE_ARM.stallTime) return;
+    arm.stall = null;
+    arm.escapeUntil = time + CLOSE_ARM.escapeTime;
+    arm.nextEscape = arm.escapeUntil + CLOSE_ARM.escapeCooldown;
+    arm.grip = null;
+    arm.planted = false;
+    return true;
+  }
+
   function step(input, cpuActive = true, rivalInput = null) {
     if (knockout || specialIntro) return [];
     const [player, cpu] = fighters;
@@ -1749,6 +1871,7 @@ export function newMatch(random = Math.random, { practice = false, character = D
       preparedSpecial = null;
       startSpecial(fighters[fighterId], technique, yaw, direction);
     }
+    updateCloseArms();
     for (const fighter of fighters) {
       const right = fighter.arms[1];
       if (!fighter.timeLocked && !fighter.special && right.impactLevel === 2) {
@@ -1903,6 +2026,7 @@ export function newMatch(random = Math.random, { practice = false, character = D
         });
         arm.planted = Boolean(floorNormal);
         if (!arm.planted) arm.grip = null;
+        if (checkArmTangle(fighter, arm)) floorNormal = undefined;
         const returning = arm.phase === 'return';
         if (floorNormal && !returning && !wasPlanted && time >= arm.bounceAt + FIST_BOUNCE_COOLDOWN) {
           const incoming = -tip.velocity.dot(floorNormal);

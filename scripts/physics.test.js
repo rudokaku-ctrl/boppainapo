@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
+import R from '@dimforge/rapier3d-compat';
 import { createKnockoutReplay, frameKnockoutCamera } from '../src/knockout.js';
 import { createSeries } from '../src/series.js';
 import { createVictory, frameVictoryCamera } from '../src/victory.js';
 import { createSetCelebration, frameSetCamera, setParticlePosition, SET_CELEBRATION_DURATION } from '../src/set-celebration.js';
 import test from 'node:test';
 import { PerspectiveCamera, Quaternion, Vector3 } from 'three';
-import { armTip, canControlFighter, fighterPosition, fighterRotation, FLOOR_AIM_ENTER, FLOOR_AIM_EXIT,
+import { armTip, canControlFighter, CLOSE_ARM, fighterPosition, fighterRotation, FLOOR_AIM_ENTER, FLOOR_AIM_EXIT,
   newMatch, preparePhysics, RING, shoulderPosition, STEP } from '../src/physics.js';
 import { CHARACTERS } from '../src/characters.js';
 import { centerAimDirection, directionToAim, firstPersonPosition } from '../src/aim.js';
@@ -682,6 +683,118 @@ test('only new airborne presses start a dash punch, with a faster shortest-path 
     right.aimYaw = windup.yaw;
     assert.ok(!match.step(aim, false).some(report => report.type === 'dash-punch-start'));
     assert.ok(Math.abs(shortestArmTurn(windup.yaw, right.aimYaw)) <= regularLimit + 1e-9);
+  } finally { match.free(); }
+});
+
+test('close arms shorten and separate smoothly even when both fighters swing', () => {
+  const match = newMatch(() => 0.5);
+  const [player, rival] = match.fighters;
+  const arm = player.arms[0], fist = armTip(arm);
+  const left = { ...input(), held: [true, false] };
+  const opposite = { ...left, yaw: Math.PI };
+  const reach = () => pos(fist.link).distanceTo(shoulderPosition(player, arm));
+  function spaceApart(distance) {
+    for (const fighter of match.fighters) {
+      const z = distance / 2 * (fighter === player ? 1 : -1);
+      const shift = new Vector3(0, 0, z - fighter.body.translation().z);
+      for (const body of [fighter.body, ...fighter.arms.flatMap(arm => arm.links.map(part => part.link))]) {
+        body.setTranslation(pos(body).add(shift), true);
+        body.setLinvel(new Vector3(), true);
+      }
+    }
+  }
+  try {
+    stepFor(match, left, 0.55);
+    const far = reach();
+    assert.equal(arm.reachScale, 1);
+    spaceApart(1.28);
+    match.step(left, false, opposite);
+    assert.ok(arm.reachScale < 1 && arm.reachScale > 0.90);
+    let escaped = false;
+    for (let i = 0; i < 65; i++) {
+      const pitch = i < 27 ? -0.8 : 0.15;
+      match.step({ ...left, yaw: Math.sin(i * 0.2) * 0.7, pitch }, false, opposite);
+      if (arm.untangling) {
+        escaped = true;
+        assert.equal(arm.grip, null);
+        assert.equal(arm.floorContactEnabled, false);
+      }
+    }
+    assert.ok(escaped);
+    assert.ok(arm.reachScale < 0.58 && arm.reachScale >= CLOSE_ARM.minReach);
+    assert.ok(reach() < far * 0.76);
+    assert.equal(arm.extension, 1);
+    assert.ok(rival.arms[0].reachScale < 0.58);
+    stepFor(match, input(), 0.78);
+    assert.equal(arm.extension, 0);
+    assert.ok(!arm.untangling && !arm.grip && reach() < 1.45);
+    spaceApart(4.6);
+    match.step(left, false, opposite);
+    assert.ok(arm.reachScale < 0.65);
+    stepFor(match, left, 0.8);
+    assert.equal(arm.reachScale, 1);
+    assert.ok(reach() > far * 0.85);
+  } finally { match.free(); }
+});
+
+test('a shortened fist still hits an opening and can be stopped by a close guard', () => {
+  for (const [distance, guard] of [[1.28, false], [1.55, true]]) {
+    const match = newMatch(() => 0.5);
+    const [player, defender] = match.fighters;
+    const cover = { ...input(), yaw: guard ? 0 : Math.PI };
+    try {
+      for (const fighter of match.fighters) {
+        const shift = new Vector3(0, 0, (fighter === player ? distance / 2 : -distance / 2) - fighter.body.translation().z);
+        for (const body of [fighter.body, ...fighter.arms.flatMap(arm => arm.links.map(part => part.link))]) {
+          body.setTranslation(pos(body).add(shift), true);
+        }
+      }
+      for (let i = 0; i < 100; i++) match.step(input(), false, cover);
+      assert.ok(player.arms[0].reachScale < 0.7);
+      const punch = { ...input(), pitch: -0.14, held: [true, false] };
+      let contact;
+      for (let i = 0; i < 45 && !contact; i++) {
+        contact = match.step(punch, false, cover).find(report => report.type === (guard ? 'guard' : 'hit'));
+      }
+      assert.ok(contact && contact.defender === 1);
+      assert.ok(contact.point.distanceTo(pos(armTip(player.arms[0]).link)) < 0.5);
+      assert.equal(defender.hp < 100, !guard);
+    } finally { match.free(); }
+  }
+});
+
+test('a stalled arm touching the opponent releases after the timeout without a crossing', () => {
+  const match = newMatch(() => 0.5);
+  const [player] = match.fighters;
+  const arm = player.arms[0];
+  const glove = new Vector3(0, 1.50, -0.24);
+  const extending = { ...input(), held: [true, false] };
+  try {
+    for (const fighter of match.fighters) {
+      const shift = new Vector3(0, 0, (fighter.id === 0 ? 0.7 : -0.7) - fighter.body.translation().z);
+      for (const body of [fighter.body, ...fighter.arms.flatMap(arm => arm.links.map(part => part.link))]) {
+        body.setTranslation(pos(body).add(shift), true);
+      }
+    }
+    for (let i = 0; i < 100; i++) match.step(input(), false, input());
+    for (const { body } of match.fighters) {
+      body.setEnabledTranslations(false, false, false, true);
+      body.setEnabledRotations(false, false, false, true);
+    }
+    const shoulder = shoulderPosition(player, arm);
+    for (const { link } of arm.links) link.setBodyType(R.RigidBodyType.KinematicPositionBased, true);
+    const before = match.time;
+    while (match.time - before < CLOSE_ARM.stallTime + STEP * 5 && !arm.untangling) {
+      arm.links.forEach(({ link }, i) => {
+        link.setNextKinematicTranslation(shoulder.clone().lerp(glove, (i + 1) / arm.links.length));
+      });
+      match.step(extending, false, input());
+    }
+    assert.ok(arm.untangling && match.time - before >= CLOSE_ARM.stallTime);
+    for (const { link } of arm.links) link.setBodyType(R.RigidBodyType.Dynamic, true);
+    for (let i = 0; i < 80; i++) match.step(input(), false, input());
+    assert.ok(!arm.untangling && pos(armTip(arm).link).distanceTo(glove) > 0.3);
+    assert.equal(arm.extension, 0);
   } finally { match.free(); }
 });
 

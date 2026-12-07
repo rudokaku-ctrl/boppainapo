@@ -187,6 +187,59 @@ test('prediction moves only the local glove before confirmation and converges to
   } finally { match.free(); }
 });
 
+test('LAN sends the same shortened arms, untangling and restored reach to both seats', { timeout: 15_000 }, async () => {
+  const server = await startLanServer({ port: 0, host: '127.0.0.1', makeMatch(random, options) {
+    const match = newMatch(random, options);
+    const step = match.step;
+    const reposition = (distance, at) => {
+      if (match.time < at || match.time - at >= 1 / 120) return;
+      for (const fighter of match.fighters) {
+        const z = (fighter.id === 0 ? distance : -distance) / 2;
+        const delta = new Vector3(0, 0, z - fighter.body.translation().z);
+        for (const body of [fighter.body, ...fighter.arms.flatMap(arm => arm.links.map(part => part.link))]) {
+          body.setTranslation(new Vector3().copy(body.translation()).add(delta), true);
+          body.setLinvel(new Vector3(), true);
+        }
+      }
+    };
+    match.step = (input, ...args) => {
+      reposition(1.28, 0.45);
+      reposition(4.6, 1.09);
+      return step(input, ...args);
+    };
+    return match;
+  } });
+  const origin = `http://127.0.0.1:${server.port}`;
+  const host = client(origin, LAN_PUBLIC_ORIGIN), guest = client(origin, LAN_PUBLIC_ORIGIN);
+  try {
+    await Promise.all([host.open, guest.open]);
+    host.send('create', { version: LAN_VERSION, id: '4059' });
+    await host.get('connected');
+    guest.send('join', { version: LAN_VERSION, id: '4059' });
+    await guest.get('connected');
+    host.send('ready', { character: 'yellow-piner' });
+    guest.send('ready', { character: 'yellow-piner' });
+    const far = await host.get('state', e => e.state.time > 0.08);
+    assert.equal(far.state.fighters[0].arms[0].reachScale, 1);
+    host.send('input', { ...idleInput(0), sequence: 1, held: [true, false] });
+    guest.send('input', { ...idleInput(Math.PI), sequence: 1, held: [true, false] });
+    const close = await host.get('state', e => e.state.fighters.every(fighter => fighter.arms[0].reachScale < 0.77)
+      && e.state.fighters.some(fighter => fighter.arms[0].untangling));
+    assert.deepEqual(await guest.get('state', e => e.state.time === close.state.time), close);
+    const character = findCharacter('yellow-piner');
+    const replica = createReplica([character, character]);
+    replica.push(close.state, 100, true);
+    for (const [i, fighter] of replica.render(100, 1).fighters.entries()) {
+      const confirmed = close.state.fighters[i].arms[0];
+      assert.equal(fighter.arms[0].untangling, confirmed.untangling);
+      assert.deepEqual(armTip(fighter.arms[0]).link.translation().toArray(), confirmed.links.at(-1));
+    }
+    const recovered = await host.get('state', e => e.state.time > 1.6 && e.state.fighters.every(fighter =>
+      fighter.arms.every(arm => !arm.untangling && arm.reachScale > 0.99)));
+    assert.deepEqual(await guest.get('state', e => e.state.time === recovered.state.time), recovered);
+  } finally { await server.close(); }
+});
+
 test('LAN peers receive the same Super Fly arm pose and authoritative hit', { timeout: 15_000 }, async () => {
   const server = await startLanServer({ port: 0, host: '127.0.0.1', makeMatch(random, options) {
     const match = newMatch(random, options);
@@ -549,7 +602,7 @@ test('two WebSocket peers share authoritative input, damage, intro, KO, three se
     for (let set = 1; set <= 3; set++) {
       match.fighters[0].phase = 'ready';
       match.fighters[0].immuneUntil = 0;
-      await setup(14, { lethal: true });
+      await setup(14, { lethal: true, separation: 2.45 });
       ko = await host.get('ko', e => !ko || e.eventId > ko.eventId);
       assert.deepEqual(await guest.get('ko', e => e.eventId === ko.eventId), ko);
       assert.equal(ko.state.winner, 1);
@@ -572,7 +625,10 @@ test('two WebSocket peers share authoritative input, damage, intro, KO, three se
         guest.send('input', { ...readControls(new Set(['KeyD']), [false, false], 3, 0), sequence: sequence++ });
         const firstMoves = await stateAfterReset(host, e => e.state.fighters[0].arms[0].extension > 0.2 && e.state.fighters[1].arms[1].extension > 0.2);
         assert.deepEqual(await stateAfterReset(guest, e => e.state.time === firstMoves.state.time), firstMoves);
-        await new Promise(resolve => setTimeout(resolve, 240));
+        host.send('input', { ...idleInput(0), sequence: hostSequence++ });
+        guest.send('input', { ...idleInput(Math.PI), sequence: sequence++ });
+        await stateAfterReset(host, e => e.state.time > firstMoves.state.time
+          && e.state.fighters.every(fighter => fighter.arms.every(arm => arm.extension === 0)));
       }
     }
     const victory = await host.get('victory');

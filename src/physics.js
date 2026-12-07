@@ -13,6 +13,9 @@ const KNOCKBACK_CAMERA = { speed: 8.2, distance: 2.0, height: 0.92 };
 const GUARD_KNOCKBACK_CAMERA = { speed: 4.7, distance: 1.15, height: 0.28 };
 const GUARD_STRONG_FORCE = 16;
 const GUARD_LAUNCH_FORCE = 19;
+const GUARD_CLOSE_RANGE = 1.15;
+const GUARD_FAR_RANGE = 2.0;
+const GUARD_CLOSE_IMPULSE = 0.36;
 const SEGMENTS = 6;
 const LIMIT = 0.62;
 const ATTACK_EXTENSION = 0.24;
@@ -859,7 +862,10 @@ export function newMatch(random = Math.random, { practice = false, character = D
     const force = specialForce ?? speed * (attacker.stats.normalKnockback ?? attacker.stats.knockback)
       * (attack === 'slam' ? 1.07 : 1) * (arm.fistScale > 1.30 ? 1.22 : 1);
     const strength = clamp(force / 20, 0.18, 1);
-    const direction = fighterPosition(defender).sub(fighterPosition(attacker)).setY(0).normalize();
+    const direction = fighterPosition(defender).sub(fighterPosition(attacker)).setY(0);
+    const proximity = clamp((GUARD_FAR_RANGE - direction.length()) / (GUARD_FAR_RANGE - GUARD_CLOSE_RANGE), 0, 1);
+    const impulseScale = 1 + GUARD_CLOSE_IMPULSE * proximity ** 2 * (3 - 2 * proximity);
+    direction.normalize();
     const planar = incoming.clone().setY(0).normalize();
     if (direction.lengthSq() === 0) direction.copy(planar);
     else if (planar.lengthSq() > 0 && planar.dot(direction) >= 0) direction.lerp(planar, 0.66).normalize();
@@ -878,9 +884,9 @@ export function newMatch(random = Math.random, { practice = false, character = D
     defender.wobble = Math.max(defender.wobble, strength * 0.62);
     if (launched) {
       attempt.launched = true;
-      launch(defender, direction, point, clamp((force - GUARD_STRONG_FORCE) / 11, 0.25, 1), time, attack, true);
+      launch(defender, direction, point, clamp((force - GUARD_STRONG_FORCE) / 11, 0.25, 1), time, attack, true, impulseScale);
     } else if (!ascending(defender)) {
-      const push = clamp(0.22 + force * 0.135, 0.38, 2.75) / defender.stats.resistance;
+      const push = clamp(0.22 + force * 0.135, 0.38, 2.75) * impulseScale / defender.stats.resistance;
       const velocity = from(defender.body.linvel()).dot(direction);
       defender.body.applyImpulse(direction.clone().multiplyScalar(Math.max(0, push - velocity * 0.55) * defender.body.mass()), true);
     }

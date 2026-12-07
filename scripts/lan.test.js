@@ -47,14 +47,14 @@ function client(origin, pageOrigin) {
     } };
 }
 
-function contact(match, speed, { guard = false, lethal = false, offset = 0 } = {}) {
+function contact(match, speed, { guard = false, lethal = false, offset = 0, separation = 2 } = {}) {
   const [player, cpu] = match.fighters;
   for (const [i, fighter] of match.fighters.entries()) {
     fighter.phase = 'ready';
     fighter.immuneUntil = 0;
     fighter.body.setRotation({ x: 0, y: i, z: 0, w: 1 - i }, true);
     fighter.body.setAngvel(new Vector3(), true);
-    fighter.body.setTranslation({ x: 0, y: 0.86, z: (i === 0 ? 5 : 3) + offset }, true);
+    fighter.body.setTranslation({ x: 0, y: 0.86, z: 5 + offset - i * separation }, true);
     fighter.body.setLinvel(new Vector3(), true);
     for (const arm of fighter.arms) {
       arm.extension = 0;
@@ -121,6 +121,38 @@ test('guard reactions scale from a grounded push to a brief launch and recover a
       match.step(held, false);
       assert.equal(player.arms[0].holding, true);
     } finally { match.free(); }
+  }
+});
+
+test('closer guarded punches push or launch farther without changing damage or charge', async () => {
+  await preparePhysics();
+  for (const speed of [12, 27]) {
+    const results = [2, 1.55, 1.15].map(separation => {
+      const match = newMatch(() => 0.25);
+      const [defender] = match.fighters;
+      try {
+        contact(match, speed, { guard: true, offset: -4, separation });
+        const reports = match.step(idleInput(0), false);
+        const event = reports.find(report => report.type === 'guard');
+        assert.ok(event, `guard should register at ${separation}`);
+        assert.ok(reports.filter(report => report.type === 'hit').every(report => report.blocked));
+        const velocity = defender.body.linvel();
+        const hp = defender.hp;
+        const origin = defender.body.translation().z;
+        for (let frame = 0; frame < 18; frame++) match.step(idleInput(0), false);
+        return { speed: velocity.z, lift: velocity.y, distance: defender.body.translation().z - origin,
+          launched: event.launched, hp, charge: match.techniques.charge };
+      } finally { match.free(); }
+    });
+    const [far, mid, close] = results;
+    assert.ok(far.speed < mid.speed && mid.speed < close.speed, JSON.stringify(results));
+    assert.ok(close.speed > far.speed * 1.24);
+    assert.ok(results.every(result => result.charge === far.charge && result.launched === (speed === 27)));
+    assert.ok(far.distance < mid.distance && mid.distance < close.distance, JSON.stringify(results));
+    if (speed === 27) {
+      assert.ok(far.lift < mid.lift && mid.lift < close.lift);
+      assert.ok(results.every(result => result.hp === 100));
+    } else assert.ok(results.every(result => result.lift === 0 && result.hp > 87));
   }
 });
 
@@ -329,7 +361,7 @@ test('two WebSocket peers share authoritative input, damage, intro, KO, three se
     assert.equal(guarded.state.fighters[0].grounded, true);
     assert.equal(guarded.state.fighters[0].velocity[1], 0);
     await host.get('state', e => e.state.time > guarded.state.time + 0.30);
-    await setup(26, { guard: true });
+    await setup(26, { guard: true, separation: 1.55 });
     const launchGuard = await host.get('combat', e => e.eventId > lastPause && e.report.type === 'guard');
     assert.equal(launchGuard.report.launched, true, JSON.stringify(launchGuard.report));
     assert.deepEqual(await guest.get('combat', e => e.eventId === launchGuard.eventId), launchGuard);

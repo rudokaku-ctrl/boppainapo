@@ -10,6 +10,7 @@ import { createVictory } from './victory.js';
 import { createSetCelebration } from './set-celebration.js';
 import { createLanSession } from './lan-session.js';
 import { findCharacter } from './lan-state.js';
+import { createHomeMenu } from './home-menu.js';
 
 const select = id => document.getElementById(id);
 const game = select('game');
@@ -25,7 +26,8 @@ const specialIcon = select('special-icon');
 const specialButtonText = select('special-button-text');
 const overlay = select('overlay');
 const primary = select('primary');
-const practiceStart = select('practice-start');
+const homeStatus = select('home-status');
+const menuSettings = select('menu-settings');
 const practiceIndicator = select('practice-indicator');
 const selection = select('character-select');
 const roster = select('character-roster');
@@ -61,7 +63,7 @@ const setNumber = select('set-number');
 const keys = new Set();
 const buttons = [false, false];
 const look = { yaw: 0, pitch: 0 };
-let match, view, audio, soundBufferPromise, screen = 'title', starting = false, leaving = false, fallback = false;
+let match, view, audio, soundBufferPromise, screen = 'boot', starting = false, leaving = false, fallback = false;
 const soundBuffers = {};
 const soundFiles = { guard: 'defense.wav', jab: 'punch.wav', hook: 'side-swing.wav', slam: 'down-swing.wav' };
 const soundOffsets = { hook: 0.125, slam: 0.155 };
@@ -81,6 +83,17 @@ let touchMode = primaryPointer.matches;
 const touch = createTouchInput();
 const touchPad = bindTouchPad(touchSurface, touch, () => touchMode && canPlay());
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+const homeMenu = createHomeMenu(select('home-screen'), {
+  reducedMotion, getAudio,
+  onFinish: () => show('title'),
+  onChoose(id) {
+    if (screen !== 'title' || starting || leaving || !match) return;
+    if (id === 'lan-open') {
+      show('lan');
+      lan.show();
+    } else openSelection(id === 'practice-start');
+  },
+});
 
 const controls = {
   hud: select('hud'), reticle: select('reticle'), grips: select('grips'),
@@ -204,6 +217,14 @@ function sound(type, strength, attack) {
   osc.stop(start + 0.18);
 }
 
+function getAudio(create = false) {
+  if (create && !audio) {
+    const Context = window.AudioContext ?? window.webkitAudioContext;
+    try { if (Context) audio = new Context(); } catch { /* Audio is optional. */ }
+  }
+  return audio;
+}
+
 function introSound({ style }, strong = false) {
   if (!audio || audio.state !== 'running') return;
   for (const [i, frequency] of style.notes.entries()) {
@@ -264,26 +285,26 @@ function resetRoundView(practice, character, keepSeries) {
 
 function show(next) {
   screen = next;
+  homeMenu.show(next === 'title');
   if (!['play', 'pause'].includes(next)) timeStopTint.hidden = true;
-  overlay.hidden = ['play', 'select', 'replay', 'victory', 'lan'].includes(next);
+  overlay.hidden = next !== 'pause' && next !== 'result';
   overlay.dataset.screen = next;
   selection.hidden = next !== 'select';
   game.toggleAttribute('data-selecting', next === 'select');
   game.toggleAttribute('data-lan-select', network && next === 'select');
   lanRosterStatus.hidden = !network || next !== 'select';
   if (next !== 'victory' && next !== 'result') victoryTitle.hidden = true;
-  practiceStart.hidden = next !== 'title';
-  select('lan-open').hidden = next !== 'title';
+  const settingsHost = select(next === 'title' ? 'home-settings-panel' : 'pause-settings');
+  if (menuSettings.parentNode !== settingsHost) settingsHost.append(menuSettings);
   controls.reticle.hidden = next !== 'play';
   syncOrientation();
   touch.setLocked(!canPlay());
   syncDisplayLabel();
-  displayMode.hidden = next === 'result';
+  menuSettings.hidden = next === 'result';
   restart.hidden = next !== 'pause' || network;
   chooseAgain.hidden = next !== 'result';
   if (next === 'play') {
     primary.blur();
-    practiceStart.blur();
     if (network && !touchMode) canvas.focus({ preventScroll: true });
     renderTechniques();
     return;
@@ -292,20 +313,17 @@ function show(next) {
   if (next !== 'replay' && document.pointerLockElement === canvas) document.exitPointerLock();
   callout.textContent = '';
   status.textContent = '';
-  if (next === 'select' || next === 'replay' || next === 'victory' || next === 'lan') return;
-  secondary.hidden = next === 'title';
-  secondary.textContent = next === 'result' ? 'タイトルへ' : '終了';
   select('controls').hidden = select('touch-guide').hidden = next === 'result';
   select('landscape-hint').hidden = next === 'result';
   if (next === 'title') {
-    headline.replaceChildren(...['ボッ', 'パイナポー！'].map(text => {
-      const span = document.createElement('span');
-      span.textContent = text;
-      return span;
-    }));
-    subtitle.textContent = '伸ばして、振って、パインを飛ばせ。';
-    primary.textContent = '1人用';
-  } else if (next === 'pause') {
+    syncStartButtons();
+    if (!touchMode && match && !leaving) homeMenu.focus();
+    return;
+  }
+  if (next === 'select' || next === 'replay' || next === 'victory' || next === 'lan') return;
+  secondary.hidden = false;
+  secondary.textContent = next === 'result' ? 'タイトルへ' : '終了';
+  if (next === 'pause') {
     headline.textContent = 'ポーズ';
     subtitle.textContent = pauseOwner === 'peer' ? '相手がポーズ中です。' : 'リングに戻る準備はいい？';
     primary.textContent = match.practice ? 'テストプレイに戻る' : '対戦に戻る';
@@ -317,8 +335,8 @@ function show(next) {
 }
 
 function syncStartButtons() {
-  select('lan-open').disabled = starting || leaving;
-  practiceStart.disabled = restart.disabled = starting || leaving;
+  homeMenu.setReady(Boolean(match) && screen === 'title' && !starting && !leaving);
+  restart.disabled = starting || leaving;
   primary.disabled = starting || leaving || (screen === 'pause' && pauseOwner === 'peer');
   selectStart.disabled = !selectedCharacter || starting || leaving || Boolean(network && lobby?.seats[localSeat]?.ready);
 }
@@ -331,7 +349,7 @@ function openSelection(practice) {
   if (!cpuChoice.hidden) cpuCharacter.value = match.fighters[1]?.character.id ?? DEFAULT_CHARACTER.id;
   previewAge = 0;
   showCharacterDetails(DEFAULT_CHARACTER);
-  select('select-mode').textContent = network ? 'ローカル対戦' : practice ? 'テストプレイ' : '1人用';
+  select('select-mode').textContent = network ? 'ローカル対戦' : practice ? 'テストプレイ' : 'CPU対戦';
   selectStart.textContent = network ? '準備完了' : practice ? 'テストプレイ開始' : '対戦開始';
   for (const slot of roster.children) slot.setAttribute('aria-pressed', 'false');
   show('select');
@@ -380,9 +398,7 @@ async function startFromClick({ reset = false, practice = match?.practice ?? fal
   syncStartButtons();
   status.textContent = '';
   try {
-    const AudioContextClass = window.AudioContext ?? window.webkitAudioContext;
-    if (AudioContextClass) {
-      audio ??= new AudioContextClass();
+    if (getAudio(true)) {
       audio.resume().catch(() => {});
       soundBufferPromise ??= Promise.all(Object.entries(soundFiles).map(async ([name, file]) => {
         try {
@@ -459,11 +475,9 @@ select('touch-sensitivity-reset').addEventListener('click', () => {
 });
 showTouchSensitivity();
 touchPause.addEventListener('click', () => { if (screen === 'play') requestPause(); });
-select('lan-open').addEventListener('click', () => { show('lan'); lan.show(); });
 select('lan-back').addEventListener('click', quitMatch);
 primary.addEventListener('click', () => {
-  if (screen === 'title') openSelection(false);
-  else if (network && screen === 'result') lan.send('rematch');
+  if (network && screen === 'result') lan.send('rematch');
   else if (network && screen === 'pause') {
     if (!touchMode) void lockPointer().catch(() => { fallback = true; });
     lan.send('resume');
@@ -471,21 +485,16 @@ primary.addEventListener('click', () => {
   else void startFromClick();
 });
 chooseAgain.addEventListener('click', () => { if (network) lan.send('roster'); else openSelection(false); });
-practiceStart.addEventListener('click', () => openSelection(true));
 select('select-back').addEventListener('click', () => {
   if (starting) return;
   if (network) { void quitMatch(); return; }
   show('title');
-  (selectingPractice ? practiceStart : primary).focus({ preventScroll: true });
 });
 selectStart.addEventListener('click', () => {
   if (!selectedCharacter || starting || screen !== 'select') return;
   if (network) {
     if (lobby.seats[localSeat]?.ready) return;
-    try {
-      const AudioContextClass = window.AudioContext ?? window.webkitAudioContext;
-      if (AudioContextClass) { audio ??= new AudioContextClass(); audio.resume().catch(() => {}); }
-    } catch { /* Audio is optional. */ }
+    getAudio(true)?.resume().catch(() => {});
     if (!touchMode) void lockPointer().catch(() => { fallback = true; });
     if (display.preferred && !display.active()) void display.enter(touchMode);
     lan.send('ready', { character: selectedCharacter.id });
@@ -501,6 +510,7 @@ selectStart.addEventListener('click', () => {
 });
 restart.addEventListener('click', () => { void startFromClick({ reset: true }); });
 async function quitMatch() {
+  if (leaving) return;
   leaving = true;
   syncStartButtons();
   lan.stop();
@@ -514,6 +524,7 @@ async function quitMatch() {
   leaving = false;
   syncDisplayLabel();
   syncStartButtons();
+  if (!touchMode) homeMenu.focus();
 }
 secondary.addEventListener('click', quitMatch);
 select('rotate-exit').addEventListener('click', quitMatch);
@@ -532,6 +543,11 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden && screen === 'play' && !rotationBlocked && !starting) { clearInput(); if (!network) show('pause'); }
 });
 document.addEventListener('keydown', event => {
+  if (event.code === 'Escape' && screen === 'lan' && !event.repeat) {
+    event.preventDefault();
+    void quitMatch();
+    return;
+  }
   if (event.code === 'Escape' && screen === 'select') {
     event.preventDefault();
     select('select-back').click();
@@ -909,6 +925,10 @@ function renderTimeStop() {
 function render(now) {
   const dt = Math.min((now - (previousFrame || now)) / 1000, 0.057);
   previousFrame = now;
+  if (screen === 'boot' || screen === 'title') {
+    requestAnimationFrame(render);
+    return;
+  }
   if (knockoutReplay) {
     renderKnockout(dt);
     requestAnimationFrame(render);
@@ -1003,17 +1023,18 @@ function render(now) {
 }
 
 syncControlVisibility();
+homeMenu.start();
 try {
   await preparePhysics();
   view = createView(canvas);
   populateRoster();
   newRound();
   for (let n = 0; n < 48; n++) match.step(readControls(keys, buttons, look.yaw, look.pitch), false);
-  show('title');
+  homeStatus.textContent = '';
   syncStartButtons();
+  if (screen === 'title' && !touchMode) homeMenu.focus();
   requestAnimationFrame(render);
 } catch (error) {
   console.error(error);
-  primary.textContent = '起動できませんでした';
-  status.textContent = 'WebGL 2 に対応したブラウザでページを開き直してください。';
+  homeStatus.textContent = '起動できませんでした。WebGL 2 に対応したブラウザで開き直してください。';
 }

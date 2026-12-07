@@ -6,6 +6,7 @@
   <meta name="description" content="伸ばして、振って、パインを飛ばせ。一人称3D物理ボクシング。">
   <title>ボッパイナポー！</title>
   <link rel="stylesheet" href="/src/style.css">
+  <link rel="stylesheet" href="/src/home.css">
 </head>
 <body>
   <main id="game">
@@ -114,21 +115,64 @@
       </footer>
     </section>
     <p id="lan-roster-status" role="status" hidden></p>
-    <section id="overlay" data-screen="title">
+    <section id="home-screen" data-phase="boot" aria-label="ボッパイナポー">
+      <canvas id="home-paint" aria-hidden="true"></canvas>
+      <div id="launch-title">
+        <h1 class="pine-wordmark" aria-label="ボッパイナポー！"><span class="pine-letters" aria-hidden="true"></span></h1>
+        <div class="launch-actions">
+          <button id="launch-sound" class="home-utility" type="button">サウンドをオン</button>
+          <button id="launch-skip" class="home-utility" type="button">スキップ <span aria-hidden="true">⏵⏵</span></button>
+        </div>
+      </div>
+      <div id="home-content" hidden>
+        <nav class="home-modes" aria-label="ゲームモード">
+          <button id="cpu-start" class="home-mode" type="button" aria-current="true" disabled>
+            <svg viewBox="0 0 48 48" aria-hidden="true"><path d="M28 4 10 26h12l-2 18 18-24H26Z"/></svg>
+            <span>CPU対戦</span>
+          </button>
+          <button id="practice-start" class="home-mode" type="button" disabled>
+            <svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="16"/><circle cx="24" cy="24" r="6"/><path d="M24 3v9m0 24v9M3 24h9m24 0h9"/></svg>
+            <span>テストプレイ</span>
+          </button>
+          <button id="lan-open" class="home-mode" type="button" disabled>
+            <svg viewBox="0 0 48 48" aria-hidden="true"><rect x="4" y="8" width="15" height="14" rx="2"/><rect x="29" y="8" width="15" height="14" rx="2"/><path d="M11.5 22v10h25V22M24 32v8m-5 0h10"/></svg>
+            <span>ローカル対戦</span>
+          </button>
+        </nav>
+        <svg class="home-emblem" viewBox="0 0 350 220" aria-hidden="true">
+          <path fill="#133d23" d="M27 169c31 32 135 19 221-21 45-21 72-44 79-61 6 30-25 64-89 93-96 44-198 45-211-11Z"/>
+          <path fill="#ffda37" d="M42 177c44 14 128 0 212-41 34-17 61-36 73-52-1 26-39 57-94 82-78 35-156 41-191 11Z"/>
+          <path fill="#17482a" stroke="#fff6b6" stroke-width="4" stroke-linejoin="round" d="M175 186 116 131 57 112l61-7 33 20-22-54 12-44 35 50 11 40 28-69 45-46-7 69-27 54 43-27 43-1-49 36-41 48Z"/>
+          <path fill="#94d638" d="m175 176-53-65 33 16-22-56 9-34 32 46 15 47 30-79 35-36-15 69-31 56 54-35 36-4-41 30-40 44Z"/>
+          <path fill="#f6ee67" d="m175 172-39-69 16-41 10 29 24 56 34-82-15 80 55-34-39 54-27 17Z"/>
+          <path fill="#218543" d="m176 177-21-83 30 50 19-49-5 60 40-22-25 41-19 8Z"/>
+          <path fill="#ffdf43" stroke="#17482a" stroke-width="5" stroke-linejoin="round" d="m176 171 40-5-6 31-18 16-19-13-14-20Z"/>
+          <path fill="#ad7816" d="m176 174 17 8 21-11-5 15-17 21Z"/>
+          <path fill="#fff6b6" d="m30 79 11-13 15 8-15 13Zm256 75 11-13 13 5-11 12ZM78 48l9-9 9 7-10 9Z"/>
+        </svg>
+        <h1 class="pine-wordmark" aria-label="ボッパイナポー"><span class="pine-letters" aria-hidden="true"></span></h1>
+        <p id="home-status" role="status">読み込み中…</p>
+        <details id="home-settings">
+          <summary class="home-utility">操作・設定</summary>
+          <div id="home-settings-panel"></div>
+        </details>
+      </div>
+    </section>
+    <section id="overlay" data-screen="pause" hidden>
       <div class="shade"></div>
       <div class="sheet">
         <div class="eyebrow"><i></i> PINEAPPLE BOXING</div>
-        <h1 id="headline"><span>ボッ</span><span>パイナポー！</span></h1>
-        <p id="subtitle">伸ばして、振って、パインを飛ばせ。</p>
+        <h1 id="headline">ポーズ</h1>
+        <p id="subtitle"></p>
         <div id="actions">
-          <button id="primary" type="button" disabled>読み込み中…</button>
-          <button id="practice-start" class="menu-alt" type="button" disabled>テストプレイ</button>
-          <button id="lan-open" class="menu-alt" type="button" disabled>ローカル対戦</button>
-          <button id="display-mode" class="menu-alt" type="button">ウィンドウ表示を使う</button>
+          <button id="primary" type="button" disabled>対戦に戻る</button>
           <button id="restart" class="menu-alt" type="button" hidden>リスタート</button>
           <button id="choose-again" class="menu-alt" type="button" hidden>キャラクター選択</button>
           <button id="secondary" class="menu-alt" type="button" hidden>終了</button>
         </div>
+        <div id="pause-settings">
+        <div id="menu-settings">
+        <button id="display-mode" class="menu-alt" type="button">ウィンドウ表示を使う</button>
         <p id="status" role="status"></p>
         <div id="touch-sensitivity-settings" hidden>
           <label for="touch-sensitivity">視点感度</label>
@@ -154,6 +198,8 @@
         </dl>
         <p class="footnote desktop-guide">キーボード＋マウス <span>／</span> Esc でポーズ</p>
         <p id="landscape-hint" class="footnote touch-guide">横画面にしてプレイしてください。</p>
+        </div>
+        </div>
       </div>
     </section>
     <section id="rotate-prompt" role="status" hidden>

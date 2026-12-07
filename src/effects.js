@@ -15,6 +15,8 @@ function pixelTexture(kind) {
       const r = Math.hypot(dx, dy);
       const lit = kind === 'star' ? (dx + dy < 6 || (Math.min(dx, dy) < 2 && dx + dy < 11))
         : kind === 'ring' ? r >= 8 && r < 10.7 && !(dx < 2 && dy > 8)
+        : kind === 'crack' ? r < 11 && (Math.abs(x - (y < 11 ? 13 - y * 0.32 : 10 + (y - 11) * 0.42)) < 0.9
+          || Math.abs(y - (x < 11 ? 6 + x * 0.43 : 11 - (x - 11) * 0.34)) < 0.9)
         : kind === 'line' ? dx < 10 && dy < 2.1 - dx * 0.13
         : kind === 'dust' ? (dx < 6 && dy < 4) || (Math.abs(x - 7) < 4 && Math.abs(y - 8) < 3)
           || (Math.abs(x - 18) < 2 && Math.abs(y - 12) < 2)
@@ -29,7 +31,7 @@ function pixelTexture(kind) {
 }
 
 export function createEffects(scene) {
-  const maps = Object.fromEntries(['star', 'ring', 'line', 'dust', 'pixel'].map(kind => [kind, pixelTexture(kind)]));
+  const maps = Object.fromEntries(['star', 'ring', 'line', 'dust', 'pixel', 'crack'].map(kind => [kind, pixelTexture(kind)]));
   const pool = Array.from({ length: 88 }, () => {
     const sprite = new Sprite(new SpriteMaterial({ map: maps.pixel, transparent: true, depthWrite: false, toneMapped: false }));
     sprite.visible = false;
@@ -60,6 +62,18 @@ export function createEffects(scene) {
 
   function burst({ type, point, strength, attack, direction, hard, launched, blocked, heavy, phase, shadow, color: accent }) {
     const travel = direction ?? still;
+    if (type === 'guard-break') {
+      emit('ring', point, 0x9ef5ff, 1.34, 0.26, still);
+      emit('crack', point, 0xfffcda, 1.15, 0.19, still);
+      const side = new Vector3(travel.z, 0, -travel.x);
+      for (let i = 0; i < 10; i++) {
+        const angle = i * Math.PI / 5;
+        spread.copy(side).multiplyScalar(Math.cos(angle) * 3.4).addScaledVector(travel, 0.5);
+        spread.y = Math.sin(angle) * 2.9;
+        emit(i % 3 === 0 ? 'star' : 'pixel', point, i % 2 ? 0x78def6 : 0xffce70, 0.33, 0.22, spread);
+      }
+      return;
+    }
     if (type === 'dash-punch-start' || type === 'dash-punch-trail') {
       if (type === 'dash-punch-start') emit('star', point, 0xfff9df, 0.28, 0.12, still);
       RAINBOW.forEach((color, i) => {

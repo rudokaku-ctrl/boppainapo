@@ -5,7 +5,7 @@ import { clampViewPitch } from './input.js';
 import { techniqueGaugeMax } from './techniques.js';
 import { predictArm, SNAPSHOT_INTERVAL } from './lan-prediction.js';
 
-export const LAN_VERSION = 23;
+export const LAN_VERSION = 24;
 export const LAN_PORT = 4173;
 export const LAN_HOST = 'boppainapo.local';
 export const LAN_PUBLIC_ORIGIN = 'https://rudokaku-ctrl.github.io';
@@ -29,7 +29,8 @@ const xyz = value => [round(value.x), round(value.y), round(value.z)];
 export function snapshot(match) {
   return { time: match.time, winner: match.winner, timeStop: match.timeStop, fighters: match.fighters.map((fighter, i) => {
     const { hp, grounded, yaw, bodyYaw, pitch, phase, wobble, landing, leaves, tilt, knockback, special, dash } = fighter;
-    return { hp, grounded, yaw, bodyYaw, pitch, phase, guardStunned: fighter.guardStunned, wobble, landing, leaves: xyz(leaves), tilt: xyz(tilt),
+    return { hp, grounded, yaw, bodyYaw, pitch, phase, guardStunned: fighter.guardStunned, guardHits: fighter.guardHits,
+      guardBreak: fighter.guardBreak, wobble, landing, leaves: xyz(leaves), tilt: xyz(tilt),
       timeLocked: Boolean(fighter.timeLocked), frozenAt: fighter.frozenAt ?? null,
       torso: xyz(fighter.body.translation()), rotation: quaternion(fighter.body.rotation()).toArray().map(round), velocity: xyz(fighter.body.linvel()),
       knockback: knockback && { large: knockback.large, guarded: knockback.guarded, origin: xyz(knockback.origin) }, charge: match.gauges[i].charge,
@@ -113,6 +114,7 @@ export function createReplica(characters) {
       if ((snap || confirmed.timeLocked) && id === seat) target.corrections.length = 0;
       Object.assign(fighter, properties, { hp: confirmed.hp, phase: confirmed.phase, special: confirmed.special,
         timeLocked: confirmed.timeLocked, frozenAt: confirmed.frozenAt, guardStunned: confirmed.guardStunned, dash: confirmed.dash,
+        guardHits: confirmed.guardHits, guardBreak: confirmed.guardBreak,
         knockback: knockback && { ...knockback, origin: new Vector3(...knockback.origin) } });
       fighter.leaves.fromArray(leaves);
       fighter.tilt.fromArray(tilt);

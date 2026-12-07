@@ -17,7 +17,7 @@ test('floor, combat and wall effects use sharp pooled billboards and expire', ()
       ['floor'], ['slide'], ['swing', 'jab'], ['swing', 'hook'], ['swing', 'slam'], ['swing', 'spin'],
       ['guard'], ['hit', 'hook'], ['flight'], ['wall'], ['special', 'impact'], ['shadow-trail'],
       ['shadow-vanish'], ['special', 'teleport', 'warp'], ['dash-start'], ['dash-trail'],
-      ['dash-punch-start'], ['dash-punch-trail'], ['clash'],
+      ['dash-punch-start'], ['dash-punch-trail'], ['clash'], ['guard-break'],
     ]) {
       effects.reset();
       effects.burst({ type, attack, phase, point, direction, color: 0xffe9a2, strength: 0.8, hard: true, launched: true });

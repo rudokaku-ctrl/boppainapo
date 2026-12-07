@@ -4,7 +4,7 @@ import test from 'node:test';
 import { WebSocket } from 'ws';
 import { Vector3 } from 'three';
 import { startLanServer } from './lan-server.mjs';
-import { newMatch, armTip, preparePhysics, RING, shoulderPosition } from '../src/physics.js';
+import { newMatch, armTip, GUARD_BREAK, preparePhysics, RING, shoulderPosition, STEP } from '../src/physics.js';
 import { readControls } from '../src/input.js';
 import { localServerOrigin } from '../src/lan-client.js';
 import { createReplica, decodeReplay, findCharacter, idleInput, LAN_HOST, LAN_PUBLIC_ORIGIN, LAN_VERSION, snapshot, validRoomCode } from '../src/lan-state.js';
@@ -80,6 +80,137 @@ function contact(match, speed, { guard = false, lethal = false, offset = 0, sepa
   armTip(arm).link.setLinvel({ x: 0, y: 0, z: speed }, true);
   if (lethal) player.hp = 1;
 }
+
+test('three distinct guards break once, fling both arms, and resume only inputs still held', async () => {
+  await preparePhysics();
+  const idle = idleInput(0);
+  for (const held of [[true, false], [false, true], [true, true], [false, false]]) {
+    const match = newMatch(() => 0.25);
+    const [fighter, rival] = match.fighters;
+    try {
+      function punch(speed = 8) {
+        contact(match, speed, { guard: true, offset: -4 });
+        return match.step(idle, false);
+      }
+      assert.ok(punch().some(report => report.type === 'guard'));
+      assert.equal(fighter.guardHits, 1);
+      const attack = rival.arms[0].attackAttempt;
+      contact(match, 8, { guard: true, offset: -4 });
+      rival.arms[0].attackAttempt = attack;
+      assert.ok(!match.step(idle, false).some(report => report.type === 'guard'));
+      assert.equal(fighter.guardHits, 1);
+      for (let i = 0; i < 19; i++) match.step(idle, false);
+      assert.ok(punch().some(report => report.type === 'guard'));
+      assert.equal(fighter.guardHits, 2);
+      for (let i = 0; i < 19; i++) match.step(idle, false);
+      const reports = punch();
+      const events = reports.filter(report => report.type === 'guard-break');
+      assert.equal(events.length, 1);
+      assert.equal(events[0].attackId, reports.find(report => report.type === 'guard').attackId);
+      assert.equal(fighter.guardHits, 0);
+      assert.equal(match.techniques.charge, 3);
+      assert.ok(Math.abs(fighter.guardBreak.until - match.time - GUARD_BREAK.duration) < 1e-8);
+      const yaw = fighter.guardBreak.yaw;
+      const offsets = () => fighter.arms.map(arm => armTip(arm).link.translation().x - shoulderPosition(fighter, arm).x);
+      const resting = offsets();
+      const controls = { ...idle, held, yaw: 0.26, special: true };
+      match.techniques.fill();
+      for (let i = 1; i < Math.round(GUARD_BREAK.duration / STEP); i++) {
+        const report = match.step({ ...controls, held: i < 5 ? [true, true] : held }, false);
+        assert.ok(!report.some(r => r.type === 'guard-break' || r.type === 'dash-start'));
+        assert.ok(fighter.guardBreak && !match.specialIntro);
+        assert.ok(fighter.arms.every(arm => !arm.holding && !arm.floorContactEnabled));
+        assert.equal(fighter.guardBreak.yaw, yaw);
+        if (i === 15) {
+          const spread = offsets();
+          assert.ok(spread[0] < resting[0] - 0.16 && spread[1] > resting[1] + 0.16, String(spread));
+          assert.equal(fighter.yaw, controls.yaw);
+        }
+      }
+      match.step({ ...controls, special: false }, false);
+      assert.equal(fighter.guardBreak, null);
+      assert.deepEqual(fighter.arms.map(arm => arm.holding), held);
+      assert.deepEqual(fighter.arms.map(arm => arm.extension > 0), held);
+      assert.equal(match.techniques.charge, match.techniques.max);
+    } finally { match.free(); }
+  }
+});
+
+test('guard streak clears after releasing both guards or going one window without contact', async () => {
+  await preparePhysics();
+  for (const reset of ['input', 'timeout']) {
+    const match = newMatch(() => 0.25);
+    const [fighter] = match.fighters;
+    try {
+      contact(match, 8, { guard: true, offset: -4 });
+      match.step(idleInput(0), false);
+      assert.equal(fighter.guardHits, 1);
+      const controls = { ...idleInput(Math.PI / 2), cancelDash: true, held: [reset === 'input', reset === 'input'] };
+      for (let i = 0; i < (reset === 'input' ? 55 : GUARD_BREAK.window / STEP + 1); i++) match.step(controls, false);
+      assert.equal(fighter.guardHits, 0);
+      contact(match, 8, { guard: true, offset: -4 });
+      match.step(idleInput(0), false);
+      assert.equal(fighter.guardHits, 1);
+    } finally { match.free(); }
+  }
+});
+
+test('LAN peers receive identical guard counts and one break, then the held input resumes', { timeout: 15_000 }, async () => {
+  const server = await startLanServer({ port: 0, host: '127.0.0.1', makeMatch(random, options) {
+    const match = newMatch(random, options);
+    const step = match.step;
+    let strikes = 0;
+    match.step = (input, ...rest) => {
+      if (strikes < 3 && match.time >= 0.08 + strikes * 0.21) {
+        contact(match, strikes === 2 ? 10 : 8, { guard: true, offset: -4 });
+        if (strikes === 2) {
+          const arm = match.fighters[1].arms[0];
+          arm.dashAttack = 'strike';
+          arm.holding = true;
+          arm.attackAttempt = { dash: true, attackId: 5201, shieldUntil: -Infinity, nextTrail: Infinity };
+          rest[1] = { ...idleInput(Math.PI), held: [true, false] };
+        }
+        strikes++;
+      }
+      return step(input, ...rest);
+    };
+    return match;
+  } });
+  const origin = `http://127.0.0.1:${server.port}`;
+  const host = client(origin, LAN_PUBLIC_ORIGIN), guest = client(origin, LAN_PUBLIC_ORIGIN);
+  try {
+    await Promise.all([host.open, guest.open]);
+    host.send('create', { version: LAN_VERSION, id: '9023' });
+    await host.get('connected');
+    guest.send('join', { version: LAN_VERSION, id: '9023' });
+    await guest.get('connected');
+    host.send('ready', { character: 'yellow-piner' });
+    guest.send('ready', { character: 'yellow-piner' });
+    for (const count of [1, 2]) {
+      const update = await host.get('state', e => e.state.fighters[0].guardHits === count);
+      assert.deepEqual(await guest.get('state', e => e.state.time === update.state.time), update);
+    }
+    const broken = await host.get('combat', e => e.report.type === 'guard-break');
+    assert.deepEqual(await guest.get('combat', e => e.eventId === broken.eventId), broken);
+    const thirdGuard = await host.get('combat', e => e.report.type === 'guard' && e.report.attackId === broken.report.attackId);
+    assert.ok(thirdGuard.report.dashAttack && thirdGuard.report.strong);
+    const start = broken.state.fighters[0];
+    assert.equal(start.guardHits, 0);
+    assert.equal(start.charge, 4);
+    host.send('input', { ...idleInput(0.26), sequence: 1, held: [false, true], special: true });
+    const opening = await host.get('state', e => e.state.fighters[0].guardBreak && e.state.time > start.guardBreak.since + 0.14);
+    assert.deepEqual(await guest.get('state', e => e.state.time === opening.state.time), opening);
+    const offset = (arm, index) => arm.links.at(-1)[0] - start.arms[index].links.at(-1)[0];
+    assert.ok(offset(opening.state.fighters[0].arms[0], 0) < -0.15);
+    assert.ok(offset(opening.state.fighters[0].arms[1], 1) > 0.15);
+    const recovered = await host.get('state', e => e.state.time >= start.guardBreak.until
+      && !e.state.fighters[0].guardBreak && e.state.fighters[0].arms[1].extension > 0);
+    assert.deepEqual(await guest.get('state', e => e.state.time === recovered.state.time), recovered);
+    assert.equal(recovered.state.fighters[0].arms[0].extension, 0);
+    assert.ok(!host.events.some(e => e.type === 'intro'));
+    assert.equal(guest.events.filter(e => e.type === 'combat' && e.report.type === 'guard-break').length, 1);
+  } finally { await server.close(); }
+});
 
 test('guard reactions scale from a grounded push to a brief launch and recover at the wall', async () => {
   await preparePhysics();

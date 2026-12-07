@@ -266,7 +266,7 @@ export async function startLanServer({ port = LAN_PORT, host = '0.0.0.0', makeMa
             const peer = room.peers[report.fighterId];
             peer.input = idleInput(report.yaw);
             event(room, 'combat', { report, state: snapshot(match) });
-          } else if (report.type === 'clash') {
+          } else if (report.type === 'clash' || report.type === 'guard-break') {
             event(room, 'combat', { report, state: snapshot(match) });
           } else if (['hit', 'guard', 'special', 'wall', 'shadow-vanish', 'dash-start', 'dash-punch-start'].includes(report.type)) {
             event(room, 'combat', { report });

@@ -597,7 +597,7 @@ document.addEventListener('mousemove', event => {
 canvas.addEventListener('contextmenu', event => event.preventDefault());
 
 function useSpecialControl() {
-  if (!canPlay() || own().dash || own().arms.some(arm => arm.dashAttack)) return;
+  if (!canPlay() || own().guardBreak || own().dash || own().arms.some(arm => arm.dashAttack)) return;
   if (network) { lan.input({ ...readMatchInput(), special: true }, true); return; }
   if (match.fillPracticeGauge()) {
     renderTechniques();
@@ -646,7 +646,7 @@ function renderTechniques() {
   const enemyStatus = techniqueViews[1].status;
   if (enemyStatus.textContent !== cpuStatus) enemyStatus.textContent = cpuStatus;
 
-  const playable = canPlay();
+  const playable = canPlay() && !own().guardBreak;
   const ready = playable && (network ? Boolean(selected && !active && !own().dash && !own().arms.some(arm => arm.dashAttack)
     && !own().guardStunned && own().phase === 'ready'
     && (!match.timeStop || match.time >= match.timeStop.endsAt) && (!selected.grounded || own().grounded)) : match.canActivateSpecial);
@@ -731,6 +731,16 @@ function handleReports(reports) {
     if (report.type === 'hit' && match.fighters[report.attacker]?.character.id === 'red-palun') {
       view.burst({ ...report, heavy: true });
     } else view.burst(report);
+    if (report.type === 'guard-break') {
+      const local = report.defender === localSeat;
+      sound('clash', 0.85, 295);
+      shake = Math.max(shake, local ? 0.92 : 0.48);
+      if (local) flash = Math.max(flash, 0.29);
+      callout.classList.remove('small');
+      callout.textContent = 'ガードブレイク！';
+      callUntil = Math.max(match.time, report.at) + 0.62;
+      continue;
+    }
     if (report.type === 'clash') {
       sound('clash', report.strength, report.tone);
       shake = Math.max(shake, 0.8);
@@ -757,6 +767,7 @@ function handleReports(reports) {
       shake = Math.max(shake, report.strength * (report.defender === localSeat ? 1 : 0.48));
     }
     if (report.type === 'hit' && report.defender === localSeat) flash = Math.max(flash, 0.37 + report.strength * 0.42);
+    if (callout.textContent === 'ガードブレイク！' && callUntil > match.time) continue;
     const guard = report.type === 'guard';
     callout.classList.toggle('small', guard);
     callout.textContent = report.piercesGuard ? 'ガード貫通!'

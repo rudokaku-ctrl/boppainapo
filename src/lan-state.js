@@ -5,7 +5,7 @@ import { clampViewPitch } from './input.js';
 import { techniqueGaugeMax } from './techniques.js';
 import { predictArm, SNAPSHOT_INTERVAL } from './lan-prediction.js';
 
-export const LAN_VERSION = 18;
+export const LAN_VERSION = 19;
 export const LAN_PORT = 4173;
 export const LAN_HOST = 'boppainapo.local';
 export const LAN_PUBLIC_ORIGIN = 'https://rudokaku-ctrl.github.io';

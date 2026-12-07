@@ -651,7 +651,6 @@ function renderTechniques() {
   if (touchSpecial.getAttribute('aria-label') !== label) touchSpecial.setAttribute('aria-label', label);
   if (active) game.dataset.special = active.id;
   else if (game.hasAttribute('data-special')) delete game.dataset.special;
-  game.toggleAttribute('data-dashing', Boolean(own().dash));
 
   let message = '';
   const boost = boostText(own());

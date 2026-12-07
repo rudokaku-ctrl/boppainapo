@@ -38,6 +38,7 @@ const RETURN_CLEARANCE = 0.34;
 const RETURN_FRICTION = 0.18;
 const ARM_AIM_DEAD_ZONE = 0.022;
 const GRIP_SPEED = 4.7;
+const DASH_AIR_TURN_RATE = 2.8;
 export const SUPER_FLY_DURATION = 3;
 export const TIME_STOP_DURATION = 2;
 export const TIME_STOP_HIT_DURATION = 0.3;
@@ -772,48 +773,50 @@ export function newMatch(random = Math.random, { practice = false, character = D
   }
 
   function driveDash(fighter, input) {
-    const available = !input.cancelDash && winner === null && fighter.phase === 'ready' && fighter.grounded
-      && !fighter.timeLocked && !fighter.guardStunned && !fighter.special && !fighter.dash;
+    const available = !input.cancelDash && winner === null && fighter.phase === 'ready'
+      && !fighter.timeLocked && !fighter.guardStunned && !fighter.special;
     const extension = updateDashGesture(fighter, input.held, time, available);
-    if (extension >= DASH_MIN_EXTENSION) {
-      const strength = clamp((extension - DASH_MIN_EXTENSION) / (1 - DASH_MIN_EXTENSION), 0, 1);
-      const { yaw, pitch } = fighter;
-      const lift = clamp(pitch / (Math.PI / 6), 0, 1);
-      const speed = (4.2 + 3.4 * strength) * clamp(fighter.stats.move, 0.82, 1.12);
-      const velocity = centerAimDirection(yaw, 0).multiplyScalar(speed).setY(1.8 + 0.40 * strength + 2.45 * lift);
-      const body = fighter.body;
-      setStanding(fighter, false);
-      fighter.grounded = false;
-      body.setLinvel(velocity, true);
-      body.setAngvel(v(), true);
-      fighter.dash = { phase: 'flight', since: time, yaw, direction: velocity.normalize(), strength, nextTrail: time + 0.052 };
-      dashEffect(fighter, 'dash-start');
-    }
-    if (!fighter.dash) return false;
-    stance(fighter, fighter.dash.yaw);
+    if (extension < DASH_MIN_EXTENSION || !fighter.grounded || fighter.dash) return;
+    const strength = clamp((extension - DASH_MIN_EXTENSION) / (1 - DASH_MIN_EXTENSION), 0, 1);
+    const { yaw, pitch } = fighter;
+    const lift = clamp(pitch / (Math.PI / 6), 0, 1);
+    const speed = (4.2 + 3.4 * strength) * clamp(fighter.stats.move, 0.82, 1.12);
+    const velocity = centerAimDirection(yaw, 0).multiplyScalar(speed).setY(1.8 + 0.40 * strength + 2.45 * lift);
+    const body = fighter.body;
+    setStanding(fighter, false);
+    fighter.grounded = false;
+    body.setLinvel(velocity, true);
+    body.setAngvel(v(), true);
+    fighter.dash = { phase: 'flight', since: time, direction: velocity.normalize(), strength, nextTrail: time + 0.052 };
     for (const arm of fighter.arms) {
+      // The takeoff release spends the gesture instead of starting a floor grip.
       arm.grip = null;
-      arm.holding = arm.wantsGrip = arm.lookingDown = false;
-      arm.strikeDirection = null;
-      steerArm(fighter, arm, false, { yaw: arm.aimYaw, pitch: 0, returnToGuard: true, floorCollision: false });
+      arm.holding = arm.wantsGrip = false;
     }
-    return true;
+    dashEffect(fighter, 'dash-start');
+  }
+
+  function steerDash(fighter) {
+    if (!fighter.dash || fighter.timeLocked || fighter.guardStunned || fighter.phase !== 'ready') return;
+    const velocity = from(fighter.body.linvel());
+    if (Math.hypot(velocity.x, velocity.z) < 0.10) return;
+    const heading = Math.atan2(-velocity.x, -velocity.z);
+    const limit = DASH_AIR_TURN_RATE * STEP;
+    const turn = clamp(shortestArmTurn(heading, fighter.yaw), -limit, limit);
+    // Redirect existing horizontal momentum and leave gravity and contact speeds intact.
+    fighter.body.setLinvel(velocity.applyAxisAngle(UP, turn), true);
   }
 
   function updateDashMotion(fighter) {
     const dash = fighter.dash;
     if (!dash || fighter.timeLocked) return;
-    const age = time - dash.since;
-    if (dash.phase === 'recover') {
-      if (age >= 0.10) fighter.dash = null;
-      return;
-    }
-    if (age >= 0.13 && fighter.grounded) {
+    if (fighter.grounded) {
       const velocity = from(fighter.body.linvel());
       fighter.body.setLinvel(velocity.multiplyScalar(0.30).setY(0), true);
-      dash.phase = 'recover';
-      dash.since = time;
+      fighter.dash = null;
     } else if (time >= dash.nextTrail) {
+      const velocity = from(fighter.body.linvel());
+      if (velocity.lengthSq() > 0.01) dash.direction = velocity.normalize();
       dashEffect(fighter, 'dash-trail');
       dash.nextTrail = time + 0.052;
     }
@@ -1147,7 +1150,7 @@ export function newMatch(random = Math.random, { practice = false, character = D
   }
 
   function guarding(defender, arm) {
-    if (!canControlFighter(defender) || defender.dash || ascending(defender) || arm.extension >= 0.52) return false;
+    if (!canControlFighter(defender) || ascending(defender) || arm.extension >= 0.52) return false;
     const move = defender.special?.id;
     return !(move === 'impact' && arm.side > 0) && !['tackle', 'spin', 'teleport'].includes(move);
   }
@@ -1360,7 +1363,7 @@ export function newMatch(random = Math.random, { practice = false, character = D
   }
 
   function normalAttack(arm, fighter) {
-    return !fighter.timeLocked && !fighter.dash && arm.extension >= ATTACK_EXTENSION && !arm.grip && fighter.phase === 'ready'
+    return !fighter.timeLocked && arm.extension >= ATTACK_EXTENSION && !arm.grip && fighter.phase === 'ready'
       && (!fighter.special || (fighter.special.id === 'impact' && arm.side < 0));
   }
 
@@ -1578,7 +1581,7 @@ export function newMatch(random = Math.random, { practice = false, character = D
           if (Number.isFinite(input.pitch)) player.pitch = input.pitch;
         }
       }
-      if (driveDash(player, input)) return;
+      driveDash(player, input);
       if (player.phase === 'ready' && winner === null && player.special?.phase !== 'spin') {
         const facing = player.special?.phase === 'warp' ? player.yaw : player.special?.yaw ?? player.yaw;
         stance(player, facing, false, !player.special && !input.held.some(Boolean));
@@ -1626,7 +1629,7 @@ export function newMatch(random = Math.random, { practice = false, character = D
           ai.nextDash = time + 6;
           ai.stroke = null;
         }
-        if (cpu.dash || ai.dashRelease) {
+        if (ai.dashRelease) {
           const held = time < ai.dashRelease;
           drivePlayer(cpu, { yaw: Math.atan2(-delta.x, -delta.z), pitch: 0, held: [held, held] });
           if (!held) ai.dashRelease = 0;
@@ -1640,6 +1643,7 @@ export function newMatch(random = Math.random, { practice = false, character = D
       driveSpecial(cpu);
     }
     for (const fighter of fighters) {
+      steerDash(fighter);
       followTorso(fighter);
       fighter.velocity = from(fighter.body.linvel());
       for (const arm of fighter.arms) {

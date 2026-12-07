@@ -515,7 +515,6 @@ dd { margin: 0; font-size: .9rem; font-weight: 700; }
 @media (prefers-reduced-motion: reduce) { .technique[data-ready] .technique-gauge::after { animation: none; } }
 #game[data-special=impact] :is([data-touch-role=right],.grip:last-child),
 #game:is([data-special=tackle],[data-special=teleport],[data-special=spin]) :is(.arm-key,.grip) { opacity: .42; }
-#game[data-dashing] :is(.arm-key,.grip) { opacity: .42; }
 #overlay #actions { max-width: min(680px, 100%); }
 @media (max-height: 380px) {
   #game.is-touch #actions { gap: 7px; }

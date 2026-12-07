@@ -589,20 +589,19 @@ test('dash scales with arm reach, corrects a downward view, and restores control
       assert.ok(report?.direction.y > 0);
       assert.equal(match.canActivateSpecial, false);
       const initialSpeed = -fighter.body.linvel().z;
-      let top = origin.y, trails = 0, recovered = false;
+      let top = origin.y, trails = 0;
       for (let i = 0; i < 153; i++) {
-        const next = { ...view, yaw: Math.PI / 2, held: [i < 3, i < 3], special: i < 3 };
+        const next = { ...view, special: i < 3 };
         trails += match.step(next, false).filter(event => event.type === 'dash-trail').length;
         top = Math.max(top, fighterPosition(fighter).y);
         assert.ok(Math.abs(fighterPosition(fighter).z) < RING);
-        if (fighter.dash?.phase === 'recover') recovered = true;
       }
-      assert.ok(trails >= 2 && recovered && fighter.grounded);
+      assert.ok(trails >= 2 && fighter.grounded);
       assert.equal(fighter.dash, null);
       assert.equal(match.techniques.charge, match.techniques.max);
       assert.equal(match.specialIntro, null);
       const end = fighterPosition(fighter);
-      assert.ok(Math.abs(end.x - origin.x) < 0.05, 'turning the camera does not steer the dash');
+      if (!nearWall) assert.ok(Math.abs(end.x - origin.x) < 0.05, 'steady aim keeps a straight line');
       stepFor(match, { ...input(), held: [true, false] }, 0.08);
       assert.ok(fighter.arms[0].extension > 0.2 && fighter.arms[1].extension === 0);
       return { height: top - origin.y, distance: origin.z - end.z, initialSpeed };
@@ -617,6 +616,42 @@ test('dash scales with arm reach, corrects a downward view, and restores control
   assert.ok(Math.abs(down.distance - level.distance) < 0.10);
   assert.ok(Math.abs(down.height - level.height) < 0.02);
   trial(0, 28, true);
+});
+
+test('dash allows air steering and arm control, and a new release fires on the first grounded step', () => {
+  const match = newMatch(seeded(), { practice: true });
+  const [fighter] = match.fighters;
+  const rising = { ...input(), pitch: Math.PI / 6 };
+  const turn = { ...input(), yaw: -Math.PI / 2 };
+  const both = { ...turn, held: [true, true] };
+  try {
+    stepFor(match, input(), 0.35);
+    stepFor(match, { ...rising, held: [true, true] }, 0.24);
+    assert.ok(match.step(rising, false).some(report => report.type === 'dash-start'));
+    stepFor(match, rising, 0.14);
+    const start = fighterPosition(fighter);
+    const initialYaw = fighter.bodyYaw;
+    stepFor(match, { ...turn, held: [true, false] }, 0.10);
+    assert.ok(fighter.dash && !fighter.grounded);
+    assert.ok(fighter.arms[0].extension > 0.45 && fighter.arms[1].extension === 0);
+    assert.ok(fighterPosition(fighter).x > start.x + 0.05 && fighter.body.linvel().x > 0.8);
+    assert.ok(Math.abs(fighter.bodyYaw - initialYaw) > 0.05);
+    stepFor(match, turn, 0.09);
+    stepFor(match, both, 0.13);
+    assert.ok(fighter.dash && !fighter.grounded);
+    assert.ok(fighter.arms.every(arm => arm.extension >= 0.58));
+    assert.ok(!match.step(turn, false).some(report => report.type === 'dash-start'));
+    stepFor(match, turn, 0.12);
+    assert.ok(fighter.dash && !fighter.grounded);
+    for (let i = 0; i < 110 && !fighter.grounded; i++) {
+      assert.ok(!match.step(both, false).some(report => report.type === 'dash-start'));
+    }
+    assert.ok(fighter.grounded);
+    assert.equal(fighter.dash, null);
+    assert.ok(fighter.arms.every(arm => arm.extension >= 0.58));
+    assert.ok(match.step(turn, false).some(report => report.type === 'dash-start'));
+    assert.equal(fighter.grounded, false);
+  } finally { match.free(); }
 });
 
 test('the CPU dashes toward a distant opponent with the same double release', () => {

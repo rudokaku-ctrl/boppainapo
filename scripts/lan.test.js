@@ -209,7 +209,7 @@ test('LAN publishes each player’s dash start, direction, trail and recovery wi
     guest.send('ready', { character: 'black-papo' });
     await host.get('state', e => e.state.time > 0.12);
     for (const [id, peer] of [host, guest].entries()) {
-      const aim = idleInput(Math.PI / 2 * (id ? 1 : -1));
+      const aim = { ...idleInput(Math.PI / 2 * (id ? 1 : -1)), pitch: Math.PI / 6 };
       peer.send('input', { ...aim, sequence: 1, held: [true, true] });
       await host.get('state', e => e.state.fighters[id].arms.every(arm => arm.extension > 0.9));
       peer.send('input', { ...aim, sequence: 2 });
@@ -221,8 +221,17 @@ test('LAN publishes each player’s dash start, direction, trail and recovery wi
       const pose = flight.state.fighters[id];
       assert.ok(pose.dash.direction[0] * (id ? -1 : 1) > 0.8);
       assert.ok(pose.dash.strength >= 0.75);
+      peer.send('input', { ...aim, yaw: aim.yaw + 0.75, sequence: 3, held: [true, false] });
+      const steered = await host.get('state', e => {
+        const fighter = e.state.fighters[id];
+        return fighter.dash && Math.abs(fighter.velocity[2]) > 0.6 && fighter.arms[0].extension > 0.70
+          && fighter.arms[1].extension < 0.30;
+      });
+      assert.deepEqual(await guest.get('state', e => e.state.time === steered.state.time), steered);
+      peer.send('input', { ...aim, sequence: 4 });
       const recovered = await host.get('state', e => e.state.time > flight.state.time && !e.state.fighters[id].dash);
       assert.deepEqual(await guest.get('state', e => e.state.time === recovered.state.time), recovered);
+      assert.equal(recovered.state.fighters[id].grounded, true);
       assert.deepEqual(recovered.state.fighters.map(fighter => [fighter.hp, fighter.charge]), [[100, 0], [100, 0]]);
       assert.ok(Math.abs(recovered.state.fighters[id].torso[0] - pose.torso[0]) > 1);
     }

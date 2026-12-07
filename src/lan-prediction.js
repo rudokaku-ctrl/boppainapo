@@ -6,7 +6,8 @@ export const INPUT_INTERVAL = 25;
 const LIMIT = RING - 0.23;
 
 export function predictArm(points, arm, fighter, input, serverInput) {
-  if (fighter.phase !== 'ready' || fighter.guardStunned || fighter.special || !input || !serverInput || arm.grip || arm.planted) {
+  if (fighter.phase !== 'ready' || fighter.guardStunned || fighter.special || !input || !serverInput
+    || arm.grip || arm.planted || arm.dashAttack === 'return') {
     return arm.extension;
   }
   const index = arm.side < 0 ? 0 : 1;

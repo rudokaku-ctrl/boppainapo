@@ -256,9 +256,10 @@ for (const [character, action] of CHARACTERS.map((character, i) => [character, [
   });
 }
 
-test('a punch facing the real special hitbox cancels it once during the windup or opening strike', () => {
-  for (const [index, mode] of [[0, 'front'], [2, 'front'], [4, 'front'], [2, 'sweep'],
-    [2, 'away'], [2, 'guard'], [4, 'late'], [1, 'immune'], [3, 'immune']]) {
+test('normal and dash punches cancel real special hitboxes once, respecting facing, timing and immunity', () => {
+  for (const [index, mode, dash] of [[0, 'front'], [2, 'front'], [4, 'front'], [2, 'sweep'],
+    [2, 'away'], [2, 'guard'], [4, 'late'], [1, 'immune'], [3, 'immune'],
+    [2, 'sweep', true], [2, 'away', true], [1, 'immune', true], [3, 'immune', true]]) {
     const character = CHARACTERS[index];
     const match = newMatch(() => 0.5, { character });
     const [defender, attacker] = match.fighters;
@@ -284,6 +285,11 @@ test('a punch facing the real special hitbox cancels it once during the windup o
       attacker.body.setRotation(new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), enemy.yaw), true);
       arm.aimYaw = enemy.yaw;
       arm.extension = mode === 'guard' ? 0 : 0.83;
+      if (dash) {
+        arm.holding = true;
+        arm.dashAttack = 'strike';
+        arm.attackAttempt = { dash: true, attackId: 81, shieldUntil: -Infinity, nextTrail: 0 };
+      }
       const shoulder = shoulderPosition(attacker, arm);
       const tip = armTip(arm);
       const goal = point.clone().add(new Vector3(0, 0, -target.radius() - tip.radius + 0.07));
@@ -307,6 +313,7 @@ test('a punch facing the real special hitbox cancels it once during the windup o
         continue;
       }
       assert.equal(clashes[0].attack, character.special.id);
+      if (dash) assert.equal(clashes[0].attackId, 81);
       assert.ok(!reports.some(report => ['hit', 'guard'].includes(report.type)));
       assert.deepEqual(match.fighters.map(fighter => fighter.hp), hp);
       assert.deepEqual(match.gauges.map(gauge => gauge.charge), [0, 0]);

@@ -597,7 +597,7 @@ document.addEventListener('mousemove', event => {
 canvas.addEventListener('contextmenu', event => event.preventDefault());
 
 function useSpecialControl() {
-  if (!canPlay() || own().dash) return;
+  if (!canPlay() || own().dash || own().arms.some(arm => arm.dashAttack)) return;
   if (network) { lan.input({ ...readMatchInput(), special: true }, true); return; }
   if (match.fillPracticeGauge()) {
     renderTechniques();
@@ -647,9 +647,10 @@ function renderTechniques() {
   if (enemyStatus.textContent !== cpuStatus) enemyStatus.textContent = cpuStatus;
 
   const playable = canPlay();
-  const ready = playable && (network ? Boolean(selected && !active && !own().dash && !own().guardStunned && own().phase === 'ready'
+  const ready = playable && (network ? Boolean(selected && !active && !own().dash && !own().arms.some(arm => arm.dashAttack)
+    && !own().guardStunned && own().phase === 'ready'
     && (!match.timeStop || match.time >= match.timeStop.endsAt) && (!selected.grounded || own().grounded)) : match.canActivateSpecial);
-  const chargeable = playable && !own().dash && match.practice && charge < max;
+  const chargeable = playable && !own().dash && !own().arms.some(arm => arm.dashAttack) && match.practice && charge < max;
   touchSpecial.disabled = !ready && !chargeable;
   touchSpecial.toggleAttribute('data-charge', chargeable);
   const icon = own().character.special.icon;
@@ -740,11 +741,6 @@ function handleReports(reports) {
     }
     view.crowdHit(report, match.time);
     if (report.type === 'dash-start') sound('dash', 0.36 + report.strength * 0.30);
-    if (report.type === 'special' && report.phase === 'windup' && report.fighterId !== localSeat) {
-      callout.classList.add('small');
-      callout.textContent = '相殺チャンス';
-      callUntil = match.time + 0.29;
-    }
     if (report.type === 'special' && report.attack === 'teleport' && report.phase === 'warp') flash = Math.max(flash, 0.28);
     if (report.type === 'special' && report.strength > 0.8) {
       sound('guard', 0.74);
@@ -764,7 +760,8 @@ function handleReports(reports) {
     const guard = report.type === 'guard';
     callout.classList.toggle('small', guard);
     callout.textContent = report.piercesGuard ? 'ガード貫通!'
-      : guard ? (report.launched ? 'ガードで吹っ飛び!' : 'GUARD') : report.launched ? 'BOP!' : 'HIT!';
+      : guard ? (report.launched ? 'ガードで吹っ飛び!' : 'GUARD')
+      : report.dashAttack ? 'ダッシュ攻撃！' : report.launched ? 'BOP!' : 'HIT!';
     callUntil = match.time + 0.27;
   }
 }

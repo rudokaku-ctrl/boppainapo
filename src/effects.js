@@ -1,6 +1,7 @@
 import { CanvasTexture, NearestFilter, Sprite, SpriteMaterial, Vector3 } from 'three';
 
 const SIZE = 24;
+const RAINBOW = [0xff526d, 0xffa350, 0xffec65, 0x74ec77, 0x57baff, 0xb48aff];
 
 function pixelTexture(kind) {
   const canvas = document.createElement('canvas');
@@ -59,6 +60,14 @@ export function createEffects(scene) {
 
   function burst({ type, point, strength, attack, direction, hard, launched, blocked, heavy, phase, shadow, color: accent }) {
     const travel = direction ?? still;
+    if (type === 'dash-punch-start' || type === 'dash-punch-trail') {
+      if (type === 'dash-punch-start') emit('star', point, 0xfff9df, 0.28, 0.12, still);
+      RAINBOW.forEach((color, i) => {
+        const at = point.clone().addScaledVector(travel, -i * (0.036 + strength * 0.036));
+        emit(i % 2 ? 'pixel' : 'line', at, color, 0.13 + strength * 0.15, 0.13 + i * 0.012, still, travel);
+      });
+      return;
+    }
     if (type === 'clash') {
       emit('ring', point, accent, 1.38, 0.27, still);
       emit('star', point, 0xffffff, 1.02, 0.17, still);

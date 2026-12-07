@@ -5,7 +5,7 @@ import { clampViewPitch } from './input.js';
 import { techniqueGaugeMax } from './techniques.js';
 import { predictArm, SNAPSHOT_INTERVAL } from './lan-prediction.js';
 
-export const LAN_VERSION = 21;
+export const LAN_VERSION = 22;
 export const LAN_PORT = 4173;
 export const LAN_HOST = 'boppainapo.local';
 export const LAN_PUBLIC_ORIGIN = 'https://rudokaku-ctrl.github.io';
@@ -37,6 +37,7 @@ export function snapshot(match) {
         cancelled: Boolean(special.cancelled) },
       dash: dash && { phase: dash.phase, since: dash.since, direction: xyz(dash.direction), strength: dash.strength },
       arms: fighter.arms.map(arm => ({ extension: arm.extension, planted: arm.planted, phase: arm.phase, fistScale: arm.fistScale,
+        dashAttack: arm.dashAttack ?? null,
         impactLevel: arm.impactLevel, impactChangedAt: arm.impactChangedAt,
         floorContactEnabled: arm.floorContactEnabled, wantsGrip: arm.wantsGrip, grip: Boolean(arm.grip),
         links: arm.links.map(part => xyz(part.link.translation())) })),
@@ -125,6 +126,7 @@ export function createReplica(characters) {
         const visualArm = fighter.arms[i];
         const prevArm = prior.arms[i];
         Object.assign(visualArm, state, {
+          dashAttack: confirmed.arms[i].dashAttack,
           extension: prevArm.extension + (state.extension - prevArm.extension) * Math.min(1, mix),
           fistScale: MathUtils.lerp(prevArm.fistScale, state.fistScale, Math.min(1, mix)),
         });

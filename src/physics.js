@@ -5,7 +5,7 @@ import { CPU_CHARACTER, DEFAULT_CHARACTER } from './characters.js';
 import { createSpecialIntro } from './special-intro.js';
 import { centerAimDirection, directionToAim, firstPersonPosition } from './aim.js';
 import { advanceArmAim, shortestArmTurn } from './arm-aim.js';
-import { DASH_MIN_EXTENSION, updateDashGesture } from './dash.js';
+import { DASH_ATTACK, DASH_MIN_EXTENSION, updateDashGesture } from './dash.js';
 
 export const STEP = 1 / 120;
 export const RING = 5.7;
@@ -312,7 +312,7 @@ function steerArm(fighter, arm, held, pose = {}) {
       if (preceding !== fighter.body) preceding.applyImpulseAtPoint(impulse.negate(), anchor, true);
     }
     const limitedVelocity = from(link.linvel());
-    const speedLimit = sweepVelocity ? 32 : fighter.stats.armSpeedLimit;
+    const speedLimit = sweepVelocity ? 32 : fighter.stats.armSpeedLimit * (fighter.dash ? DASH_ATTACK.speed : 1);
     if (limitedVelocity.lengthSq() > speedLimit ** 2) link.setLinvel(limitedVelocity.setLength(speedLimit), true);
     anchor = position;
     preceding = link;
@@ -341,10 +341,29 @@ function pullOnGrip(fighter, arm) {
   glove.link.applyImpulse(impulse.negate(), true);
 }
 
+function interruptDashPunch(arm) {
+  if (arm.dashAttack !== 'strike') return;
+  arm.dashReleaseRequired = arm.holding;
+  arm.dashAttack = 'return';
+  if (arm.attackAttempt?.dash) arm.attackAttempt.cancelled = true;
+}
+
 function steerAimedArm(fighter, arm, held, yaw, pitch, time, floor, pickAim) {
+  if (arm.dashAttack === 'strike' && time >= arm.attackAttempt?.endsAt) arm.dashReleaseRequired = held;
+  if (arm.dashReleaseRequired) {
+    arm.dashReleaseRequired = held;
+    held = false;
+  }
   if (arm.clashHeld) {
     arm.clashHeld = held;
     held = false;
+  }
+  if (arm.dashAttack === 'return' && (arm.phase === 'guard' || (fighter.dash && arm.extension === 0))) arm.dashAttack = null;
+  if (arm.dashAttack === 'strike' && !held) arm.dashAttack = 'return';
+  if (arm.dashAttack === 'return') held = false;
+  if (held && !arm.holding) {
+    if (fighter.dash && !fighter.special && fighter.phase === 'ready') arm.dashAttack = 'strike';
+    else if (fighter.arms.some(other => other !== arm && other.dashAttack)) held = false;
   }
   const turn = shortestArmTurn(arm.aimYaw, yaw);
   const tilt = pitch - arm.aimPitch;
@@ -356,7 +375,8 @@ function steerAimedArm(fighter, arm, held, yaw, pitch, time, floor, pickAim) {
   const heldTime = time - arm.heldSince;
   const flick = Math.max(Math.abs(shortestArmTurn(arm.lastYaw, yaw)), arm.lastPitch - pitch) > 0.055;
   const swing = held && arm.extension > 0.30 && (down > 0.16 || Math.abs(turn) > 0.20);
-  if (swing && (!pickAim || (!arm.aimedAtOpponent && heldTime > 0.22 && flick))) {
+  const dashSwing = arm.dashAttack === 'strike' && fighter.dash;
+  if (swing && (!pickAim || (flick && (dashSwing || (!arm.aimedAtOpponent && heldTime > 0.22))))) {
     arm.attack = down > Math.abs(turn) * 0.82 ? 'slam' : 'hook';
     arm.attackTime = time + 0.24;
     // A deliberate follow-up swing is a separate gesture from the straight punch.
@@ -388,7 +408,7 @@ function steerAimedArm(fighter, arm, held, yaw, pitch, time, floor, pickAim) {
     arm.grip = { point: from(armTip(arm).link.translation()), start: time,
       until: time + GRIP_RELEASE_TIME * fighter.stats.grip * fighter.stats.releaseGrip };
   }
-  const shot = arm.strikeDirection;
+  const shot = dashSwing && !fresh && heldTime > 0.085 && !arm.wantsGrip ? null : arm.strikeDirection;
   if (shot && !arm.wantsGrip) {
     const planar = Math.hypot(shot.x, shot.z);
     yaw = planar < 1e-6 ? arm.aimYaw : Math.atan2(-shot.x, -shot.z);
@@ -398,8 +418,10 @@ function steerAimedArm(fighter, arm, held, yaw, pitch, time, floor, pickAim) {
     const plantBlend = floorRelease ? clamp((0.04 - pitch) / 0.48, 0, 1) : 0;
     pitch = launchPitch + (pitch - launchPitch) * plantBlend;
   }
-  const follow = 1 - Math.exp(-STEP * (25 - arm.extension * 8) * fighter.stats.response * (fighter.grounded ? 1 : fighter.stats.air));
-  advanceArmAim(arm, yaw, pitch, fighter.stats.armTurnRate * STEP, follow, shot && !arm.wantsGrip ? 0 : ARM_AIM_DEAD_ZONE);
+  const dashFollow = fighter.dash ? DASH_ATTACK.follow : 1;
+  const follow = 1 - Math.exp(-STEP * (25 - arm.extension * 8) * fighter.stats.response * (fighter.grounded ? 1 : fighter.stats.air) * dashFollow);
+  advanceArmAim(arm, yaw, pitch, fighter.stats.armTurnRate * STEP * (fighter.dash ? DASH_ATTACK.turn : 1),
+    follow, shot && !arm.wantsGrip ? 0 : ARM_AIM_DEAD_ZONE);
   const strikeDirection = shot && v(0, 0, -1).applyQuaternion(aimRotation(arm.aimYaw, arm.aimPitch));
   const strikeWeight = floorRelease ? clamp((arm.aimPitch + 0.68) / 0.54, 0, 1) : 1;
   steerArm(fighter, arm, held, {
@@ -476,6 +498,7 @@ function launch(fighter, direction, point, power, time, attack, guarded = false,
   for (const arm of fighter.arms) {
     arm.grip = null;
     arm.wantsGrip = false;
+    interruptDashPunch(arm);
   }
   body.setEnabledRotations(true, true, true, true);
   body.setAngularDamping(0.55);
@@ -624,6 +647,7 @@ function driveCpu(cpu, player, time, ai, random, specialReady) {
   stance(cpu, cpu.yaw, false, !attacking && !stroke);
   cpu.arms.forEach((arm, side) => {
     if (guarding) {
+      interruptDashPunch(arm);
       arm.holding = false;
       arm.grip = null;
       arm.wantsGrip = false;
@@ -753,7 +777,11 @@ export function newMatch(random = Math.random, { practice = false, character = D
       for (const key of ['heldSince', 'attackTime', 'bounceAt', 'nextGrip', 'nextTrail', 'nextDust']) arm[key] += paused;
       if (arm.impactLevel) arm.impactChangedAt += paused;
       if (arm.grip) arm.grip.until += paused;
-      if (arm.attackAttempt) arm.attackAttempt.shieldUntil += paused;
+      if (arm.attackAttempt) {
+        arm.attackAttempt.shieldUntil += paused;
+        if (arm.attackAttempt.dash) arm.attackAttempt.nextTrail += paused;
+        if (arm.attackAttempt.endsAt !== undefined) arm.attackAttempt.endsAt += paused;
+      }
     }
     if (fighter.id === 1) {
       for (const key of ['start', 'attack', 'recover', 'guard', 'counter', 'nextDash']) ai[key] += paused;
@@ -802,6 +830,8 @@ export function newMatch(random = Math.random, { practice = false, character = D
       // The takeoff release spends the gesture instead of starting a floor grip.
       arm.grip = null;
       arm.holding = arm.wantsGrip = false;
+      arm.dashAttack = null;
+      if (arm.attackAttempt?.dash) arm.attackAttempt.cancelled = true;
     }
     dashEffect(fighter, 'dash-start');
   }
@@ -824,6 +854,9 @@ export function newMatch(random = Math.random, { practice = false, character = D
       const velocity = from(fighter.body.linvel());
       fighter.body.setLinvel(velocity.multiplyScalar(0.30).setY(0), true);
       fighter.dash = null;
+      for (const arm of fighter.arms) {
+        if (arm.attackAttempt?.dash) arm.attackAttempt.endsAt = time + DASH_ATTACK.landingFollowThrough;
+      }
     } else if (time >= dash.nextTrail) {
       const velocity = from(fighter.body.linvel());
       if (velocity.lengthSq() > 0.01) dash.direction = velocity.normalize();
@@ -865,13 +898,15 @@ export function newMatch(random = Math.random, { practice = false, character = D
     if (attempt.guarded || attempt.launched) return;
     attempt.guarded = true;
     const { fighter: attacker, arm } = fist;
+    const dashAttack = Boolean(attempt.dash);
     const attack = attempt.id ?? arm.attack;
     const force = specialForce ?? speed * (attacker.stats.normalKnockback ?? attacker.stats.knockback)
-      * (attack === 'slam' ? 1.07 : 1) * (arm.fistScale > 1.30 ? 1.22 : 1);
+      * (attack === 'slam' ? 1.07 : 1) * (arm.fistScale > 1.30 ? 1.22 : 1) * (dashAttack ? DASH_ATTACK.guardForce : 1);
     const strength = clamp(force / 20, 0.18, 1);
     const direction = fighterPosition(defender).sub(fighterPosition(attacker)).setY(0);
     const proximity = clamp((GUARD_FAR_RANGE - direction.length()) / (GUARD_FAR_RANGE - GUARD_CLOSE_RANGE), 0, 1);
-    const impulseScale = 1 + GUARD_CLOSE_IMPULSE * proximity ** 2 * (3 - 2 * proximity);
+    const impulseScale = (1 + GUARD_CLOSE_IMPULSE * proximity ** 2 * (3 - 2 * proximity))
+      * (dashAttack ? DASH_ATTACK.guardPush : 1);
     direction.normalize();
     const planar = incoming.clone().setY(0).normalize();
     if (direction.lengthSq() === 0) direction.copy(planar);
@@ -879,7 +914,7 @@ export function newMatch(random = Math.random, { practice = false, character = D
     const launched = defender.phase === 'ready' && defender.grounded && !ascending(defender)
       && force >= GUARD_LAUNCH_FORCE * defender.stats.resistance;
     const strong = launched || force >= GUARD_STRONG_FORCE;
-    const stun = launched ? 0.24 : 0.06 + strength * 0.09;
+    const stun = (launched ? 0.24 : 0.06 + strength * 0.09) * (dashAttack ? DASH_ATTACK.guardStun : 1);
     defender.guardUntil = Math.max(defender.guardUntil, time + stun);
     defender.guardStunned = true;
     for (const guardArm of defender.arms) {
@@ -898,7 +933,7 @@ export function newMatch(random = Math.random, { practice = false, character = D
       defender.body.applyImpulse(direction.clone().multiplyScalar(Math.max(0, push - velocity * 0.55) * defender.body.mass()), true);
     }
     const contact = { type: 'guard', attackId: attempt.attackId, attacker: attacker.id, defender: defender.id, point, direction,
-      attack, strength, force, strong, launched, largeKnockback: launched && defender.knockback.large, at: time };
+      attack, dashAttack, strength, force, strong, launched, largeKnockback: launched && defender.knockback.large, at: time };
     reports.push(contact);
     gauges[defender.id].chargeFromContact(contact);
   }
@@ -916,7 +951,7 @@ export function newMatch(random = Math.random, { practice = false, character = D
   function canActivateSpecial(fighter) {
     const selected = gauges[fighter.id].selected;
     return winner === null && fighter.phase === 'ready' && !fighter.guardStunned
-      && !fighter.dash && !fighter.special && !specialIntro && !preparedSpecial && Boolean(selected)
+      && !fighter.dash && !fighter.arms.some(arm => arm.dashAttack) && !fighter.special && !specialIntro && !preparedSpecial && Boolean(selected)
       && (!timeStop || time >= timeStop.endsAt)
       && (!selected.grounded || fighter.grounded);
   }
@@ -1337,7 +1372,8 @@ export function newMatch(random = Math.random, { practice = false, character = D
   function bigFistAttack(fist) {
     if (fist?.kind !== 'fist' || fist.arm.side < 0 || fist.fighter.timeLocked || fist.fighter.phase !== 'ready') return null;
     if (fist.fighter.special?.phase === 'strike') return fist.fighter.special;
-    return fist.arm.impactLevel === MAX_IMPACT_LEVEL && normalAttack(fist.arm, fist.fighter) ? fist.arm.attackAttempt : null;
+    return fist.arm.impactLevel === MAX_IMPACT_LEVEL && !fist.arm.attackAttempt?.dash
+      && normalAttack(fist.arm, fist.fighter) ? fist.arm.attackAttempt : null;
   }
 
   function bypassGuard(fist, target) {
@@ -1462,14 +1498,84 @@ export function newMatch(random = Math.random, { practice = false, character = D
 
   function normalAttack(arm, fighter) {
     return !fighter.timeLocked && arm.extension >= ATTACK_EXTENSION && !arm.grip && fighter.phase === 'ready'
-      && !arm.attackAttempt?.cancelled && (!fighter.special || (fighter.special.id === 'impact' && arm.side < 0));
+      && !arm.attackAttempt?.cancelled && (!arm.attackAttempt?.dash || arm.dashAttack === 'strike')
+      && (!fighter.special || (fighter.special.id === 'impact' && arm.side < 0));
+  }
+
+  function prepareDashPunches() {
+    const sweeps = [];
+    for (const attacker of fighters) {
+      const defender = fighters[1 - attacker.id];
+      for (const arm of attacker.arms) {
+        const attempt = arm.attackAttempt;
+        if (!attempt?.dash || attempt.hit || attempt.guarded || !normalAttack(arm, attacker)) continue;
+        const targets = [
+          ...defender.arms.filter(shield => guarding(defender, shield)).flatMap(shield => shield.links),
+          ...defender.hull.slice(1).map(collider => contacts.get(collider.handle)),
+        ];
+        const fist = armTip(arm);
+        sweeps.push({ fist, start: from(fist.link.translation()), targets: targets.map(target => ({
+          target, start: from(target.collider.translation()), rotation: new Quaternion().copy(target.collider.rotation()),
+        })) });
+      }
+    }
+    return sweeps;
+  }
+
+  function processDashPunches(sweeps) {
+    for (const { fist, start, targets } of sweeps) {
+      const { arm, fighter } = fist;
+      const attempt = arm.attackAttempt;
+      if (!normalAttack(arm, fighter) || attempt.hit || attempt.guarded) continue;
+      const travel = from(fist.link.translation()).sub(start);
+      const sphere = fist.collider.shape;
+      let earliest;
+      for (const { target, start: origin, rotation } of targets) {
+        const defender = target.fighter;
+        if (defender.phase !== 'ready' || (target.arm && !guarding(defender, target.arm))) continue;
+        const displacement = from(target.collider.translation()).sub(origin);
+        const hit = sphere.castShape(start, new Quaternion(), travel, target.collider.shape,
+          origin, rotation, displacement, fist.collider.contactSkin() + target.collider.contactSkin(), earliest?.at ?? 1, true);
+        const at = hit?.time_of_impact ?? 1;
+        if (earliest && at >= earliest.at) continue;
+        let point, direction;
+        if (hit && at > 0) {
+          direction = from(hit.normal2).applyQuaternion(rotation).negate();
+          point = from(hit.witness2).applyQuaternion(rotation).add(origin).addScaledVector(displacement, at);
+        } else {
+          world.contactPair(fist.collider, target.collider, (manifold, flipped) => {
+            if (point || !manifold.numSolverContacts()) return;
+            direction = from(manifold.normal()).multiplyScalar(flipped ? -1 : 1);
+            point = from(manifold.solverContactPoint(0));
+          });
+          if (!point && hit) {
+            direction = origin.clone().sub(start).normalize();
+            point = start.clone().addScaledVector(direction, sphere.radius);
+          }
+        }
+        if (!point) continue;
+        const incoming = fist.velocity.clone().sub(target.arm ? target.velocity : defender.velocity);
+        if (target.arm) {
+          const towardsBody = from(defender.torso.translation()).sub(point).normalize();
+          if (incoming.lengthSq() < 2.45 ** 2 || fist.velocity.lengthSq() < 1.35 ** 2
+            || Math.max(fist.velocity.dot(towardsBody), fist.velocity.dot(direction)) < 1.2) continue;
+        } else if (Math.min(incoming.dot(direction), fist.velocity.dot(direction) + 1.1) < 2.45) continue;
+        earliest = { target, direction, incoming, at, point };
+      }
+      if (!earliest) continue;
+      const { target, point, direction, incoming } = earliest;
+      if (target.arm) {
+        const speed = Math.min(incoming.length(), fist.velocity.length() + 1.1);
+        reportGuard(fist, target.fighter, attempt, point, speed, incoming);
+      } else hitPairs.push([fist, target, { point, direction }]);
+    }
   }
 
   function processGuards() {
     for (const fighter of fighters) {
       if (fighter.timeLocked) continue;
       for (const arm of fighter.arms) {
-        if (!arm.attackAttempt) continue;
+        if (!arm.attackAttempt || arm.attackAttempt.dash) continue;
         if (!normalAttack(arm, fighter)) continue;
         const fist = armTip(arm);
         const point = from(fist.link.translation());
@@ -1500,19 +1606,20 @@ export function newMatch(random = Math.random, { practice = false, character = D
 
   function processContacts() {
     processGuards();
-    for (const [attacker, target] of hitPairs) {
+    for (const [attacker, target, sweep] of hitPairs) {
       const arm = attacker.arm;
       if (!normalAttack(arm, attacker.fighter)
         || target.arm || (target.fighter.frozenAt ?? time) < target.fighter.immuneUntil
         || target.fighter.phase !== 'ready') continue;
       const defender = target.fighter;
       const attempt = arm.attackAttempt;
-      const powered = arm.impactLevel === MAX_IMPACT_LEVEL;
-      if (!attempt || attempt.hit || (attempt.guarded && attempt.guardArms)) continue;
+      const dashAttack = Boolean(attempt?.dash);
+      const powered = arm.impactLevel === MAX_IMPACT_LEVEL && !dashAttack;
+      if (!attempt || attempt.hit || (attempt.guarded && attempt.guardArms) || (dashAttack && (!sweep || attempt.guarded))) continue;
       const targetCenter = from(target.collider.translation());
-      const point = from(attacker.link.translation());
-      const direction = targetCenter.clone().sub(point).normalize();
-      world.contactPair(attacker.collider, target.collider, (manifold, flipped) => {
+      const point = sweep?.point ?? from(attacker.link.translation());
+      const direction = sweep?.direction ?? targetCenter.clone().sub(point).normalize();
+      if (!sweep) world.contactPair(attacker.collider, target.collider, (manifold, flipped) => {
         if (manifold.numContacts() && direction.lengthSq() > 0) {
           const normal = from(manifold.normal()).multiplyScalar(flipped ? -1 : 1);
           if (normal.dot(direction) < 0) normal.negate();
@@ -1532,9 +1639,9 @@ export function newMatch(random = Math.random, { practice = false, character = D
       const baseDamage = clamp((impact - 2.15) * attacker.mass * 3.0 * (1 + bonus), 1, 35)
         * (target.kind === 'head' ? 1.13 : 1) * (blocked ? 0.32 : 1);
       const stats = attacker.fighter.stats;
-      const damage = baseDamage * stats.power;
+      const damage = baseDamage * stats.power * (dashAttack ? DASH_ATTACK.damage : 1);
       if (damage < 1) continue;
-      if (powered) attempt.hit = true;
+      if (powered || dashAttack) attempt.hit = true;
 
       resumeForHit(defender);
       defender.hp = Math.max(0, defender.hp - damage);
@@ -1550,16 +1657,18 @@ export function newMatch(random = Math.random, { practice = false, character = D
       const open = (defender.arms[0].extension + defender.arms[1].extension) / 2;
       const rawForce = impact * (0.87 + open * 0.26 + bonus * 0.54) * (target.kind === 'head' ? 1.14 : 1)
         * (blocked ? 0.45 : 1);
-      const force = rawForce * (stats.normalKnockback ?? stats.knockback);
+      const force = rawForce * (stats.normalKnockback ?? stats.knockback) * (dashAttack ? DASH_ATTACK.knockback : 1);
       const knockbackImmune = ascending(defender);
       const launched = !blocked && !attempt.guarded && !attempt.launched && !knockbackImmune
         && (defender.timeLocked || (force >= 8.0 * defender.stats.resistance && damage >= 12));
       if (launched) {
         attempt.launched = true;
         const launchForce = stats.normalKnockback === undefined ? force : rawForce;
-        launch(defender, horizontal, point, clamp((launchForce - 7) / 8, 0.2, 1), time, attack, false, stats.normalKnockback);
+        const scale = (stats.normalKnockback ?? 1) * (dashAttack ? DASH_ATTACK.knockback : 1);
+        launch(defender, horizontal, point, clamp((launchForce - 7) / 8, 0.2, 1), time, attack, false, scale);
       } else if (!blocked && !attempt.guarded && !knockbackImmune) {
-        const pushPower = stats.normalKnockback === undefined ? damage : baseDamage * stats.normalKnockback;
+        const pushPower = (stats.normalKnockback === undefined ? baseDamage * stats.power : baseDamage * stats.normalKnockback)
+          * (dashAttack ? DASH_ATTACK.knockback : 1);
         const push = horizontal.clone().multiplyScalar(pushPower * 0.145);
         if (attack === 'slam') push.y = -pushPower * 0.11;
         defender.body.applyImpulse(push.multiplyScalar(defender.body.mass() * 0.42 / defender.stats.resistance), true);
@@ -1574,7 +1683,7 @@ export function newMatch(random = Math.random, { practice = false, character = D
         point, damage, strength: Math.min(damage / 26, 1),
         blocked, launched, force, attackSize: arm.fistScale, largeKnockback: launched && defender.knockback.large, knockbackImmune,
         piercesGuard: Boolean(powered && attempt.guardArms?.size),
-        attack, flightDirection: horizontal, direction: relative.normalize() });
+        attack, dashAttack, flightDirection: horizontal, direction: relative.normalize() });
       if (knockout) return;
     }
   }
@@ -1747,19 +1856,23 @@ export function newMatch(random = Math.random, { practice = false, character = D
       fighter.velocity = from(fighter.body.linvel());
       for (const arm of fighter.arms) {
         // Keep a strike ID through rebounds and brief changes in extension.
-        if (arm.extension <= RETRACTED_EXTENSION) arm.attackAttempt = null;
+        if (arm.dashAttack === 'strike' && arm.heldSince === time) {
+          arm.attackAttempt = { attackId: ++nextAttackId, dash: true, guarded: false, shieldUntil: -Infinity, nextTrail: time };
+        } else if (arm.extension <= RETRACTED_EXTENSION && arm.dashAttack !== 'strike') arm.attackAttempt = null;
         else if (!arm.attackAttempt && arm.extension >= ATTACK_EXTENSION) {
           arm.attackAttempt = { attackId: ++nextAttackId, guarded: false, shieldUntil: -Infinity };
         }
         for (const part of arm.links) part.velocity = from(part.link.linvel());
       }
     }
-    let flySweeps, clashes;
-    if (cpu && fighters.some(fighter => ascending(fighter) || fighter.special?.phase === 'windup'
+    let flySweeps, clashes, dashPunches;
+    if (cpu && fighters.some(fighter => fighter.arms.some(arm => arm.dashAttack === 'strike')
+      || ascending(fighter) || fighter.special?.phase === 'windup'
       || ['strike', 'dash', 'spin'].includes(fighter.special?.phase))) {
       world.propagateModifiedBodyPositionsToColliders();
       flySweeps = fighters.map(fighter => prepareFlySweep(fighter, fighters[1 - fighter.id]));
       clashes = fighters.map(fighter => prepareClash(fighter, fighters[1 - fighter.id])).filter(Boolean);
+      dashPunches = prepareDashPunches();
     }
     world.step(events, hooks);
     events.drainCollisionEvents((a, b, started) => {
@@ -1880,9 +1993,24 @@ export function newMatch(random = Math.random, { practice = false, character = D
     if (flySweeps) for (const fighter of fighters) processFlyContact(fighter, fighters[1 - fighter.id], flySweeps[fighter.id]);
     processSpecialContact(player, cpu);
     if (cpu) processSpecialContact(cpu, player);
-    if (winner === null) processContacts();
+    if (winner === null) {
+      if (dashPunches) processDashPunches(dashPunches);
+      processContacts();
+    }
     for (const attempt of interrupted ?? []) attempt.cancelled = true;
     for (const fighter of fighters) {
+      if (!fighter.timeLocked && winner === null) for (const arm of fighter.arms) {
+        const attempt = arm.attackAttempt;
+        if (arm.dashAttack !== 'strike' || !attempt?.dash || attempt.cancelled || time < attempt.nextTrail) continue;
+        const tip = armTip(arm);
+        const direction = from(tip.link.linvel());
+        const start = attempt.nextTrail === arm.heldSince;
+        attempt.nextTrail = time + DASH_ATTACK.trailInterval;
+        if (!start && direction.lengthSq() < 1.4 ** 2) continue;
+        reports.push({ type: start ? 'dash-punch-start' : 'dash-punch-trail', attackId: attempt.attackId,
+          fighterId: fighter.id, point: from(tip.link.translation()), strength: clamp(direction.length() / 20, 0.2, 1),
+          direction: direction.lengthSq() > 0.001 ? direction.normalize() : centerAimDirection(arm.aimYaw, arm.aimPitch) });
+      }
       if (!fighter.timeLocked && ascending(fighter) && time - fighter.special.since + STEP >= SUPER_FLY_DURATION - 1e-8) {
         stopSuperFly(fighter);
         specialPhase(fighter, 'fall');

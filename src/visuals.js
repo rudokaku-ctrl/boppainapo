@@ -1,4 +1,5 @@
 import { createEffects } from './effects.js';
+import { DASH_ATTACK } from './dash.js';
 import * as T from 'three';
 import { BODY_Y, fighterPosition, fighterRotation, RING } from './physics.js';
 import { createCombatCamera, SCENE_FOV, updateViewFov } from './camera.js';
@@ -462,7 +463,8 @@ export function createView(canvas) {
           }
         });
         if (replay?.rebegun) visual.wristReady = false;
-        const wristLimit = replay || end || physical.phase === 'special' ? Infinity : fighter.stats.armTurnRate;
+        const wristLimit = replay || end || physical.phase === 'special'
+          ? Infinity : fighter.stats.armTurnRate * (fighter.dash ? DASH_ATTACK.turn : 1);
         updateTube(visual, up, replay?.effectDt ?? fighterDt, wristLimit);
         visual.fist.scale.setScalar((end && !physical.impactLevel ? 1 : physical.fistScale) * visual.width);
         if (visual.impactInk) updateImpactGlove(visual, physical.impactLevel, physical.impactChangedAt, visualTime);

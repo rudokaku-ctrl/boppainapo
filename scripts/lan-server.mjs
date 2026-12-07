@@ -268,7 +268,9 @@ export async function startLanServer({ port = LAN_PORT, host = '0.0.0.0', makeMa
             event(room, 'combat', { report, state: snapshot(match) });
           } else if (report.type === 'clash') {
             event(room, 'combat', { report, state: snapshot(match) });
-          } else if (['hit', 'guard', 'special', 'wall', 'shadow-vanish', 'dash-start'].includes(report.type)) event(room, 'combat', { report });
+          } else if (['hit', 'guard', 'special', 'wall', 'shadow-vanish', 'dash-start', 'dash-punch-start'].includes(report.type)) {
+            event(room, 'combat', { report });
+          }
           else room.effects.push(report);
         }
         if (match.specialIntro) {

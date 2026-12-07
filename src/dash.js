@@ -1,6 +1,10 @@
 export const DASH_PRESS_WINDOW = 0.09;
 export const DASH_RELEASE_WINDOW = 0.10;
 export const DASH_MIN_EXTENSION = 0.58;
+export const DASH_ATTACK = {
+  turn: 1.45, speed: 1.30, follow: 1.24, damage: 1.34, knockback: 1.24,
+  guardForce: 1.65, guardPush: 1.42, guardStun: 1.55, trailInterval: 0.038, landingFollowThrough: 0.22,
+};
 
 // A late second press still works as an attack, but cannot arm a dash.
 export function updateDashGesture(fighter, held, time, available) {

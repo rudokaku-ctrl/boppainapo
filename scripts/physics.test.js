@@ -10,6 +10,7 @@ import { armTip, canControlFighter, fighterPosition, fighterRotation, FLOOR_AIM_
 import { CHARACTERS } from '../src/characters.js';
 import { centerAimDirection, directionToAim, firstPersonPosition } from '../src/aim.js';
 import { shortestArmTurn } from '../src/arm-aim.js';
+import { DASH_ATTACK } from '../src/dash.js';
 
 await preparePhysics();
 
@@ -651,6 +652,36 @@ test('dash allows air steering and arm control, and a new release fires on the f
     assert.ok(fighter.arms.every(arm => arm.extension >= 0.58));
     assert.ok(match.step(turn, false).some(report => report.type === 'dash-start'));
     assert.equal(fighter.grounded, false);
+  } finally { match.free(); }
+});
+
+test('only new airborne presses start a dash punch, with a faster shortest-path arm turn', () => {
+  const match = newMatch(seeded(), { practice: true });
+  const [fighter] = match.fighters;
+  const windup = { ...input(), pitch: Math.PI / 6, yaw: Math.PI - 0.4 };
+  const aim = { ...windup, yaw: -Math.PI + 0.7, held: [false, true] };
+  const right = fighter.arms[1];
+  try {
+    stepFor(match, windup, 0.5);
+    stepFor(match, { ...windup, held: [true, true] }, 0.25);
+    assert.equal(right.attackAttempt?.dash, undefined);
+    assert.ok(match.step(windup, false).some(report => report.type === 'dash-start'));
+    assert.ok(match.step(aim, false).some(report => report.type === 'dash-punch-start'));
+    assert.equal(right.dashAttack, 'strike');
+    right.aimYaw = windup.yaw;
+    match.step(aim, false);
+    const airTurn = shortestArmTurn(windup.yaw, right.aimYaw);
+    const regularLimit = fighter.stats.armTurnRate * STEP;
+    assert.ok(airTurn > regularLimit && airTurn <= regularLimit * DASH_ATTACK.turn + 1e-9);
+    while (fighter.dash) match.step(aim, false);
+    assert.equal(right.dashAttack, 'strike');
+    stepFor(match, aim, DASH_ATTACK.landingFollowThrough + STEP * 2);
+    assert.equal(right.dashAttack, 'return');
+    stepFor(match, windup, 0.45);
+    assert.equal(right.dashAttack, null);
+    right.aimYaw = windup.yaw;
+    assert.ok(!match.step(aim, false).some(report => report.type === 'dash-punch-start'));
+    assert.ok(Math.abs(shortestArmTurn(windup.yaw, right.aimYaw)) <= regularLimit + 1e-9);
   } finally { match.free(); }
 });
 

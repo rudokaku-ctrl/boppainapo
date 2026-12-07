@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import R from '@dimforge/rapier3d-compat';
 import test from 'node:test';
 import { WebSocket } from 'ws';
 import { Vector3 } from 'three';
@@ -227,7 +228,7 @@ test('LAN peers receive the same Super Fly arm pose and authoritative hit', { ti
   } finally { await server.close(); }
 });
 
-test('LAN publishes each player’s dash start, direction, trail and recovery without changing their gauges', { timeout: 15_000 }, async () => {
+test('LAN publishes dash motion and both players’ rainbow punch events without changing their gauges', { timeout: 15_000 }, async () => {
   const server = await startLanServer({ port: 0, host: '127.0.0.1' });
   const origin = `http://127.0.0.1:${server.port}`;
   const host = client(origin, LAN_PUBLIC_ORIGIN), guest = client(origin, LAN_PUBLIC_ORIGIN);
@@ -254,10 +255,13 @@ test('LAN publishes each player’s dash start, direction, trail and recovery wi
       assert.ok(pose.dash.direction[0] * (id ? -1 : 1) > 0.8);
       assert.ok(pose.dash.strength >= 0.75);
       peer.send('input', { ...aim, yaw: aim.yaw + 0.75, sequence: 3, held: [true, false] });
+      const punch = await host.get('combat', e => e.report.type === 'dash-punch-start' && e.report.fighterId === id);
+      assert.deepEqual(await guest.get('combat', e => e.eventId === punch.eventId), punch);
       const steered = await host.get('state', e => {
         const fighter = e.state.fighters[id];
         return fighter.dash && Math.abs(fighter.velocity[2]) > 0.6 && fighter.arms[0].extension > 0.70
-          && fighter.arms[1].extension < 0.30;
+          && fighter.arms[1].extension < 0.30 && fighter.arms[0].dashAttack === 'strike'
+          && e.effects.some(report => report.type === 'dash-punch-trail' && report.attackId === punch.report.attackId);
       });
       assert.deepEqual(await guest.get('state', e => e.state.time === steered.state.time), steered);
       peer.send('input', { ...aim, sequence: 4 });
@@ -268,6 +272,92 @@ test('LAN publishes each player’s dash start, direction, trail and recovery wi
       assert.ok(Math.abs(recovered.state.fighters[id].torso[0] - pose.torso[0]) > 1);
     }
   } finally { await server.close(); }
+});
+
+test('dash punches hit harder, launch a successful guard without damage, and resolve once per fist', async () => {
+  await preparePhysics();
+  function strike(dash, guard, speed, side = 0) {
+    const match = newMatch(() => 0.25);
+    const [defender, attacker] = match.fighters;
+    const rival = { ...idleInput(Math.PI), held: [side === 0, side === 1] };
+    const arm = attacker.arms[side];
+    try {
+      function place() {
+        contact(match, speed, { guard, offset: -4 });
+        if (side === 1) {
+          attacker.arms[0].extension = 0;
+          arm.extension = 0.75;
+          const shoulder = shoulderPosition(attacker, arm);
+          for (const [i, part] of arm.links.entries()) {
+            part.link.setTranslation(shoulder.clone().lerp(new Vector3(0, 1.50, 0.26), (i + 1) / arm.links.length), true);
+          }
+          armTip(arm).link.setLinvel({ x: 0, y: 0, z: speed }, true);
+        }
+      }
+      place();
+      if (dash) {
+        arm.dashAttack = 'strike';
+        arm.holding = true;
+        arm.attackAttempt = { dash: true, attackId: 812, shieldUntil: -Infinity, nextTrail: 0 };
+      }
+      const event = match.step(idleInput(0), false, dash ? rival : undefined)
+        .find(report => report.type === (guard ? 'guard' : 'hit'));
+      assert.ok(event);
+      assert.equal(event.dashAttack, dash);
+      const result = { event, charge: match.gauges[0].charge, hp: defender.hp,
+        speed: defender.body.linvel().z, lift: defender.body.linvel().y, stun: defender.guardUntil - match.time };
+      if (dash) {
+        const attempt = arm.attackAttempt;
+        place();
+        defender.grounded = true;
+        defender.guardUntil = 0;
+        arm.attackAttempt = attempt;
+        const reports = match.step(idleInput(0), false, rival);
+        assert.ok(!reports.some(report => ['hit', 'guard'].includes(report.type) && report.attackId === 812));
+        assert.equal(match.gauges[0].charge, result.charge);
+      }
+      return result;
+    } finally { match.free(); }
+  }
+  const normal = strike(false, false, 13);
+  const dash = strike(true, false, 13);
+  assert.ok(dash.event.damage > normal.event.damage && dash.event.force > normal.event.force && dash.speed > normal.speed);
+  const plainGuard = strike(false, true, 13);
+  const lightGuard = strike(true, true, 7);
+  assert.ok(!lightGuard.event.launched && lightGuard.lift < 0.15 && lightGuard.charge === 1);
+  for (const side of [0, 1]) {
+    const strongGuard = strike(true, true, 13, side);
+    assert.ok(strongGuard.event.launched && strongGuard.speed > plainGuard.speed && strongGuard.stun > plainGuard.stun);
+    assert.equal(strongGuard.hp, 100);
+    assert.equal(strongGuard.charge, 4);
+  }
+});
+
+test('the dash punch sweep hits an opponent crossing the glove between fixed steps', async () => {
+  await preparePhysics();
+  const match = newMatch(() => 0.25);
+  const [defender, attacker] = match.fighters;
+  const arm = attacker.arms[0];
+  try {
+    contact(match, 20, { offset: -4 });
+    const tip = armTip(arm).link.translation();
+    const start = { x: tip.x, y: 0.86, z: tip.z + 2 };
+    const end = { ...start, z: tip.z - 2 };
+    defender.body.setBodyType(R.RigidBodyType.KinematicPositionBased, true);
+    defender.body.setTranslation(start, true);
+    defender.body.setNextKinematicTranslation(end);
+    defender.grounded = false;
+    defender.arms.forEach(shield => { shield.extension = 1; });
+    arm.dashAttack = 'strike';
+    arm.holding = true;
+    arm.attackAttempt = { dash: true, attackId: 81, shieldUntil: -Infinity, nextTrail: 0 };
+    const hit = match.step(idleInput(0), false, { ...idleInput(Math.PI), held: [true, false] })
+      .find(report => report.type === 'hit');
+    assert.equal(hit?.attackId, 81);
+    assert.ok(hit.dashAttack && Math.abs(hit.point.z - tip.z) < 0.6);
+    assert.ok(Math.abs(defender.body.translation().z - end.z) < 0.01);
+    assert.ok(Math.abs(armTip(arm).link.translation().z - end.z) > 2);
+  } finally { match.free(); }
 });
 
 test('LAN delivers one clash and an authoritative special cancellation to both seats', { timeout: 15_000 }, async () => {

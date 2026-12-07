@@ -251,6 +251,13 @@ function hideSpecialIntro() {
   specialVeil.hidden = specialTitle.hidden = true;
 }
 
+function finishSpecialView() {
+  if (network) match.specialIntro = null;
+  hideSpecialIntro();
+  syncControlVisibility();
+  clearInput();
+}
+
 function clearInput() {
   cancelDash = true;
   keys.clear();
@@ -823,7 +830,11 @@ const lan = createLanSession({
     show('play');
     updateHud();
   },
-  onCombat(report) { if (screen === 'play') handleReports([report]); },
+  onCombat(report) {
+    if (screen !== 'play') return;
+    if (report.type === 'special' && report.phase === 'windup' && match.specialIntro) finishSpecialView();
+    handleReports([report]);
+  },
   onIntro() { cutElapsed = 0; syncSpecialIntro(); },
   onKo: beginReplay,
   onScore({ scores, startAt, final }) {
@@ -989,10 +1000,7 @@ function render(now) {
     specialVeil.style.opacity = frame.veil * 0.97;
     view.renderSpecial(match.fighters[intro.fighterId], intro, frame, reducedMotion.matches);
     if (frame.complete && (network || match.finishSpecialIntro())) {
-      if (network) match.specialIntro = null;
-      hideSpecialIntro();
-      syncControlVisibility();
-      clearInput();
+      finishSpecialView();
     }
     requestAnimationFrame(render);
     return;

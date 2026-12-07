@@ -57,8 +57,8 @@ export function connectLan(origin, type, id, receive, onClose, token, clockOffse
   });
   return {
     send,
-    input({ yaw, pitch, held, special = false }) {
-      const input = { yaw, pitch, held, special, sequence: sequence++ };
+    input({ yaw, pitch, held, special = false, cancelDash = false }) {
+      const input = { yaw, pitch, held, special, cancelDash, sequence: sequence++ };
       send('input', input);
       if (debug && traceLanInput(input.sequence, input)) console.debug('[LAN] input sent', input);
     },

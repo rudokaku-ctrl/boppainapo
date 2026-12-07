@@ -97,7 +97,7 @@ export function createTouchInput() {
 
 export const isTouchPointer = event => event.pointerType === 'touch' || event.pointerType === 'pen';
 
-export function bindTouchPad(surface, input, isPlaying) {
+export function bindTouchPad(surface, input, isPlaying, onCancel = () => {}) {
   const captured = new Set();
   const armButtons = ['left', 'right']
     .map(role => surface.querySelector('button[data-touch-role="' + role + '"]'));
@@ -120,7 +120,10 @@ export function bindTouchPad(surface, input, isPlaying) {
     input.end(event.pointerId);
   });
   function cancel(event) {
-    if (captured.delete(event.pointerId)) input.end(event.pointerId, true);
+    if (captured.delete(event.pointerId)) {
+      input.end(event.pointerId, true);
+      onCancel();
+    }
   }
   window.addEventListener('pointercancel', cancel);
   surface.addEventListener('lostpointercapture', event => {
@@ -132,10 +135,11 @@ export function bindTouchPad(surface, input, isPlaying) {
   return {
     clear() {
       input.clear();
-      for (const pointerId of captured) {
+      const pointers = [...captured];
+      captured.clear();
+      for (const pointerId of pointers) {
         if (surface.hasPointerCapture?.(pointerId)) surface.releasePointerCapture(pointerId);
       }
-      captured.clear();
     },
     render(locked, grounded) {
       const held = input.held();

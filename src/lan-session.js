@@ -204,6 +204,7 @@ export function createLanSession({ onLobby, onStart, onCombat, onIntro, onKo, on
       if (!started() || (!immediate && now < nextInput)) return;
       connection.input(input);
       nextInput = now + INPUT_INTERVAL;
+      return true;
     },
   };
 }

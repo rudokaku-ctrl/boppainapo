@@ -544,6 +544,99 @@ test('an airborne sweep has no floor pull and cannot propel the torso forward', 
   }
 });
 
+test('a dash requires both arms to start together, extend far enough, and release within the window', () => {
+  const both = { ...input(), held: [true, true] };
+  const left = { ...input(), held: [true, false] };
+  const right = { ...input(), held: [false, true] };
+  for (const [name, steps, expected] of [
+    ['same step', [[both, 26]], true],
+    ['small gaps', [[left, 4], [both, 26], [right, 5]], true],
+    ['one arm', [[left, 40]], false],
+    ['late second press', [[left, 16], [both, 26]], false],
+    ['late second release', [[both, 26], [right, 18]], false],
+    ['pressed again during release', [[both, 26], [right, 3], [both, 10]], false],
+    ['too short', [[both, 8]], false],
+    ['cancelled input', [[both, 26]], false],
+  ]) {
+    const match = newMatch(seeded(), { practice: true });
+    try {
+      stepFor(match, input(), 0.4);
+      for (const [state, frames] of steps) {
+        for (let i = 0; i < frames; i++) assert.ok(!match.step(state, false).some(report => report.type === 'dash-start'), name);
+      }
+      const reports = match.step({ ...input(), cancelDash: name === 'cancelled input' }, false);
+      assert.equal(reports.some(report => report.type === 'dash-start'), expected, name);
+    } finally { match.free(); }
+  }
+});
+
+test('dash scales with arm reach, corrects a downward view, and restores control after landing', () => {
+  function trial(pitch, frames, nearWall = false) {
+    const match = newMatch(seeded(), { practice: true });
+    const [fighter] = match.fighters;
+    const view = { ...input(), pitch };
+    try {
+      if (nearWall) {
+        for (const body of [fighter.body, ...fighter.arms.flatMap(arm => arm.links.map(part => part.link))]) {
+          body.setTranslation(pos(body).add(new Vector3(0, 0, -RING + 1)), true);
+        }
+      }
+      stepFor(match, view, 0.4);
+      assert.equal(match.fillPracticeGauge(), true);
+      for (let i = 0; i < frames; i++) match.step({ ...view, held: [true, true] }, false);
+      const origin = fighterPosition(fighter);
+      const report = match.step(view, false).find(event => event.type === 'dash-start');
+      assert.ok(report?.direction.y > 0);
+      assert.equal(match.canActivateSpecial, false);
+      const initialSpeed = -fighter.body.linvel().z;
+      let top = origin.y, trails = 0, recovered = false;
+      for (let i = 0; i < 153; i++) {
+        const next = { ...view, yaw: Math.PI / 2, held: [i < 3, i < 3], special: i < 3 };
+        trails += match.step(next, false).filter(event => event.type === 'dash-trail').length;
+        top = Math.max(top, fighterPosition(fighter).y);
+        assert.ok(Math.abs(fighterPosition(fighter).z) < RING);
+        if (fighter.dash?.phase === 'recover') recovered = true;
+      }
+      assert.ok(trails >= 2 && recovered && fighter.grounded);
+      assert.equal(fighter.dash, null);
+      assert.equal(match.techniques.charge, match.techniques.max);
+      assert.equal(match.specialIntro, null);
+      const end = fighterPosition(fighter);
+      assert.ok(Math.abs(end.x - origin.x) < 0.05, 'turning the camera does not steer the dash');
+      stepFor(match, { ...input(), held: [true, false] }, 0.08);
+      assert.ok(fighter.arms[0].extension > 0.2 && fighter.arms[1].extension === 0);
+      return { height: top - origin.y, distance: origin.z - end.z, initialSpeed };
+    } finally { match.free(); }
+  }
+  const short = trial(0, 13);
+  const level = trial(0, 28);
+  const down = trial(-Math.PI / 2, 28);
+  const up = trial(Math.PI / 6, 28);
+  assert.ok(level.distance > short.distance * 1.4 && level.initialSpeed > short.initialSpeed);
+  assert.ok(level.height > 0.12 && up.height > level.height + 0.5);
+  assert.ok(Math.abs(down.distance - level.distance) < 0.10);
+  assert.ok(Math.abs(down.height - level.height) < 0.02);
+  trial(0, 28, true);
+});
+
+test('the CPU dashes toward a distant opponent with the same double release', () => {
+  const match = newMatch(seeded());
+  try {
+    stepFor(match, input(), 5.1);
+    for (const [id, fighter] of match.fighters.entries()) {
+      const offset = new Vector3(0, 0, (id ? -4 : 4) - fighterPosition(fighter).z);
+      for (const body of [fighter.body, ...fighter.arms.flatMap(arm => arm.links.map(part => part.link))]) {
+        body.setTranslation(pos(body).add(offset), true);
+      }
+    }
+    let dash;
+    for (let i = 0; i < 110 && !dash; i++) dash = match.step(input()).find(report => report.type === 'dash-start');
+    assert.equal(dash?.fighterId, 1);
+    assert.ok(dash.direction.z > 0.85);
+    assert.equal(match.gauges[1].charge, 0);
+  } finally { match.free(); }
+});
+
 test('aiming farther places the glove farther away and yields a longer pull', () => {
   function pull(pitch) {
     const match = newMatch(seeded(), { practice: true });

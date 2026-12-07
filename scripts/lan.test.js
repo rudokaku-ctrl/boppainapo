@@ -195,6 +195,40 @@ test('LAN peers receive the same Super Fly arm pose and authoritative hit', { ti
   } finally { await server.close(); }
 });
 
+test('LAN publishes each player’s dash start, direction, trail and recovery without changing their gauges', { timeout: 15_000 }, async () => {
+  const server = await startLanServer({ port: 0, host: '127.0.0.1' });
+  const origin = `http://127.0.0.1:${server.port}`;
+  const host = client(origin, LAN_PUBLIC_ORIGIN), guest = client(origin, LAN_PUBLIC_ORIGIN);
+  try {
+    await Promise.all([host.open, guest.open]);
+    host.send('create', { version: LAN_VERSION, id: '4071' });
+    await host.get('connected');
+    guest.send('join', { version: LAN_VERSION, id: '4071' });
+    await guest.get('connected');
+    host.send('ready', { character: 'yellow-piner' });
+    guest.send('ready', { character: 'black-papo' });
+    await host.get('state', e => e.state.time > 0.12);
+    for (const [id, peer] of [host, guest].entries()) {
+      const aim = idleInput(Math.PI / 2 * (id ? 1 : -1));
+      peer.send('input', { ...aim, sequence: 1, held: [true, true] });
+      await host.get('state', e => e.state.fighters[id].arms.every(arm => arm.extension > 0.9));
+      peer.send('input', { ...aim, sequence: 2 });
+      const start = await host.get('combat', e => e.report.type === 'dash-start' && e.report.fighterId === id);
+      assert.deepEqual(await guest.get('combat', e => e.eventId === start.eventId), start);
+      const flight = await host.get('state', e => e.state.fighters[id].dash?.phase === 'flight'
+        && e.effects.some(report => report.type === 'dash-trail' && report.fighterId === id));
+      assert.deepEqual(await guest.get('state', e => e.state.time === flight.state.time), flight);
+      const pose = flight.state.fighters[id];
+      assert.ok(pose.dash.direction[0] * (id ? -1 : 1) > 0.8);
+      assert.ok(pose.dash.strength >= 0.75);
+      const recovered = await host.get('state', e => e.state.time > flight.state.time && !e.state.fighters[id].dash);
+      assert.deepEqual(await guest.get('state', e => e.state.time === recovered.state.time), recovered);
+      assert.deepEqual(recovered.state.fighters.map(fighter => [fighter.hp, fighter.charge]), [[100, 0], [100, 0]]);
+      assert.ok(Math.abs(recovered.state.fighters[id].torso[0] - pose.torso[0]) > 1);
+    }
+  } finally { await server.close(); }
+});
+
 test('two WebSocket peers share authoritative input, damage, intro, KO, three sets and exits', { timeout: 40_000 }, async () => {
   let match;
   const server = await startLanServer({ port: 0, host: '127.0.0.1', makeMatch(random, options) {

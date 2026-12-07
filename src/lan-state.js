@@ -5,7 +5,7 @@ import { clampViewPitch } from './input.js';
 import { techniqueGaugeMax } from './techniques.js';
 import { predictArm, SNAPSHOT_INTERVAL } from './lan-prediction.js';
 
-export const LAN_VERSION = 17;
+export const LAN_VERSION = 18;
 export const LAN_PORT = 4173;
 export const LAN_HOST = 'boppainapo.local';
 export const LAN_PUBLIC_ORIGIN = 'https://rudokaku-ctrl.github.io';
@@ -15,8 +15,9 @@ export const idleInput = (yaw = 0) => ({ yaw, pitch: 0, held: [false, false], sp
 export const cleanInput = input => Number.isFinite(input.yaw) && Number.isFinite(input.pitch)
   && Array.isArray(input.held) && typeof input.held[0] === 'boolean' && typeof input.held[1] === 'boolean'
   && (input.special === undefined || typeof input.special === 'boolean')
+  && (input.cancelDash === undefined || typeof input.cancelDash === 'boolean')
   ? { yaw: Math.atan2(Math.sin(input.yaw), Math.cos(input.yaw)), pitch: clampViewPitch(input.pitch),
-      held: input.held.slice(0, 2), special: input.special === true } : null;
+      held: input.held.slice(0, 2), special: input.special === true, cancelDash: input.cancelDash === true } : null;
 
 export const traceLanInput = (sequence, input) => sequence % 15 === 0 || input.special;
 
@@ -27,12 +28,13 @@ const xyz = value => [round(value.x), round(value.y), round(value.z)];
 
 export function snapshot(match) {
   return { time: match.time, winner: match.winner, timeStop: match.timeStop, fighters: match.fighters.map((fighter, i) => {
-    const { hp, grounded, yaw, bodyYaw, pitch, phase, wobble, landing, leaves, tilt, knockback, special } = fighter;
+    const { hp, grounded, yaw, bodyYaw, pitch, phase, wobble, landing, leaves, tilt, knockback, special, dash } = fighter;
     return { hp, grounded, yaw, bodyYaw, pitch, phase, guardStunned: fighter.guardStunned, wobble, landing, leaves: xyz(leaves), tilt: xyz(tilt),
       timeLocked: Boolean(fighter.timeLocked), frozenAt: fighter.frozenAt ?? null,
       torso: xyz(fighter.body.translation()), rotation: quaternion(fighter.body.rotation()).toArray().map(round), velocity: xyz(fighter.body.linvel()),
       knockback: knockback && { large: knockback.large, guarded: knockback.guarded, origin: xyz(knockback.origin) }, charge: match.gauges[i].charge,
       special: special && { id: special.id, name: special.name, phase: special.phase, since: special.since },
+      dash: dash && { phase: dash.phase, since: dash.since, direction: xyz(dash.direction), strength: dash.strength },
       arms: fighter.arms.map(arm => ({ extension: arm.extension, planted: arm.planted, phase: arm.phase, fistScale: arm.fistScale,
         impactLevel: arm.impactLevel, impactChangedAt: arm.impactChangedAt,
         floorContactEnabled: arm.floorContactEnabled, wantsGrip: arm.wantsGrip, grip: Boolean(arm.grip),
@@ -108,7 +110,7 @@ export function createReplica(characters) {
       const mix = warped || freezeEdge || freezeChanged ? 1 : alpha;
       if ((snap || confirmed.timeLocked) && id === seat) target.corrections.length = 0;
       Object.assign(fighter, properties, { hp: confirmed.hp, phase: confirmed.phase, special: confirmed.special,
-        timeLocked: confirmed.timeLocked, frozenAt: confirmed.frozenAt, guardStunned: confirmed.guardStunned,
+        timeLocked: confirmed.timeLocked, frozenAt: confirmed.frozenAt, guardStunned: confirmed.guardStunned, dash: confirmed.dash,
         knockback: knockback && { ...knockback, origin: new Vector3(...knockback.origin) } });
       fighter.leaves.fromArray(leaves);
       fighter.tilt.fromArray(tilt);

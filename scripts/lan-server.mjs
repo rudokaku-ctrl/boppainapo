@@ -67,6 +67,7 @@ export async function startLanServer({ port = LAN_PORT, host = '0.0.0.0', makeMa
 
   function resetControls(room) {
     room.bank = 0;
+    room.match.cancelDashInputs();
     room.peers.forEach((peer, i) => {
       peer.input = idleInput(room.match.fighters[i].yaw);
       peer.inputAt = 0;
@@ -177,7 +178,7 @@ export async function startLanServer({ port = LAN_PORT, host = '0.0.0.0', makeMa
       if (room.phase !== 'play' || room.peers.some(other => !other.socket)) return;
       if (message.type === 'pause' && room.pausedBy === null && now >= room.startAt) {
         room.pausedBy = peer.seat;
-        room.peers.forEach((other, i) => { other.input = idleInput(room.match.fighters[i].yaw); });
+        resetControls(room);
         event(room, 'pause', { seat: peer.seat });
       } else if (message.type === 'resume' && room.pausedBy === peer.seat) {
         room.pausedBy = null;
@@ -189,6 +190,7 @@ export async function startLanServer({ port = LAN_PORT, host = '0.0.0.0', makeMa
         if (!input) return;
         if (debug && traceLanInput(message.sequence, input)) console.debug('[LAN] input received', { seat: peer.seat, sequence: message.sequence, ...input });
         input.special ||= peer.input.special;
+        input.cancelDash ||= peer.input.cancelDash;
         peer.sequence = message.sequence;
         peer.input = input;
         peer.inputAt = now;
@@ -248,7 +250,7 @@ export async function startLanServer({ port = LAN_PORT, host = '0.0.0.0', makeMa
         room.bank -= STEP;
         const controls = room.peers.map((peer, i) => {
           if (now - peer.inputAt >= 450) {
-            peer.appliedControls = { ...idleInput(match.fighters[i].yaw), pitch: match.fighters[i].pitch };
+            peer.appliedControls = { ...idleInput(match.fighters[i].yaw), pitch: match.fighters[i].pitch, cancelDash: true };
             return peer.appliedControls;
           }
           if (debug && peer.appliedInput !== peer.sequence && traceLanInput(peer.sequence, peer.input)) {
@@ -258,13 +260,13 @@ export async function startLanServer({ port = LAN_PORT, host = '0.0.0.0', makeMa
           peer.appliedControls = peer.input;
           return { ...peer.input };
         });
-        room.peers.forEach(peer => { peer.input.special = false; });
+        room.peers.forEach(peer => { peer.input.special = peer.input.cancelDash = false; });
         for (const report of match.step(controls[0], false, controls[1])) {
           if (report.type === 'reorient') {
             const peer = room.peers[report.fighterId];
             peer.input = idleInput(report.yaw);
             event(room, 'combat', { report, state: snapshot(match) });
-          } else if (['hit', 'guard', 'special', 'wall', 'shadow-vanish'].includes(report.type)) event(room, 'combat', { report });
+          } else if (['hit', 'guard', 'special', 'wall', 'shadow-vanish', 'dash-start'].includes(report.type)) event(room, 'combat', { report });
           else room.effects.push(report);
         }
         if (match.specialIntro) {

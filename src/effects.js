@@ -59,6 +59,29 @@ export function createEffects(scene) {
 
   function burst({ type, point, strength, attack, direction, hard, launched, blocked, heavy, phase, shadow, color: accent }) {
     const travel = direction ?? still;
+    if (type === 'dash-start' || type === 'dash-trail') {
+      const start = type === 'dash-start';
+      const color = accent ?? 0xffe57f;
+      if (start) {
+        emit('ring', point, color, 0.72 + strength * 0.48, 0.23, still);
+        emit('star', point, 0xfff7dd, 0.45, 0.10, still);
+      }
+      const count = start ? 6 : 2;
+      const right = new Vector3().crossVectors(travel, new Vector3(0, 1, 0)).normalize();
+      for (let i = 0; i < count; i++) {
+        const width = (i % 2 ? -1 : 1) * (0.13 + i * 0.075);
+        const streak = point.clone().addScaledVector(right, width).addScaledVector(travel, -i * 0.04);
+        streak.y += (i % 3 - 1) * 0.17;
+        spread.copy(travel).multiplyScalar(start ? -1.5 : -0.65).addScaledVector(right, width * 1.65);
+        emit(i % 3 === 2 ? 'pixel' : 'line', streak, i % 3 === 1 ? 0xfff6d4 : color,
+          0.28 + strength * 0.35, start ? 0.21 : 0.15, spread, travel);
+      }
+      if (travel.y > 0.34) {
+        const below = point.clone().addScaledVector(travel, -0.45);
+        emit('pixel', below, color, 0.23, 0.21, spread.copy(travel).multiplyScalar(2.1));
+      }
+      return;
+    }
     if (type === 'victory') {
       emit('ring', point, accent, 0.52 + strength * 1.24, 0.29, still);
       for (let i = 0; i < (strength >= 1 ? 9 : 5); i++) {

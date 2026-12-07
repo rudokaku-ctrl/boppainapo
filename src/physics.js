@@ -5,6 +5,7 @@ import { CPU_CHARACTER, DEFAULT_CHARACTER } from './characters.js';
 import { createSpecialIntro } from './special-intro.js';
 import { centerAimDirection, directionToAim, firstPersonPosition } from './aim.js';
 import { advanceArmAim, shortestArmTurn } from './arm-aim.js';
+import { DASH_MIN_EXTENSION, updateDashGesture } from './dash.js';
 
 export const STEP = 1 / 120;
 export const RING = 5.7;
@@ -102,6 +103,7 @@ function makeFighter(world, contacts, id, z, yaw, character) {
     .setMass(0.8).setFriction(0.14).setFrictionCombineRule(R.CoefficientCombineRule.Min).setRestitution(0)
     .setCollisionGroups(groups(BODY_BIT[id], env | floorBit)), body);
   const fighter = { id, character, stats, body, armRoot, standing: false, yaw, bodyYaw: yaw, pitch: 0, hp: 100, special: null,
+    dash: null, dashGesture: { phase: 'idle' },
     immuneUntil: 0, guardUntil: 0, guardStunned: false,
     wobble: 0, landing: 0, tilt: v(), arms: [], timeLocked: false, frozenAt: null,
     foot, hull: [foot], grounded: true, phase: 'ready', phaseSince: 0,
@@ -452,6 +454,8 @@ function updateKnockback(fighter) {
 
 function launch(fighter, direction, point, power, time, attack, guarded = false, impulseScale = 1) {
   const body = fighter.body;
+  fighter.dash = null;
+  fighter.dashGesture = { phase: 'single' };
   setStanding(fighter, false);
   fighter.knockback = { origin: fighterPosition(fighter), large: false, guarded };
   fighter.phase = 'launch';
@@ -687,7 +691,7 @@ export function newMatch(random = Math.random, { practice = false, character = D
   const fighters = [makeFighter(world, contacts, 0, practice ? 0 : 2.15, 0, character)];
   if (!practice) fighters.push(makeFighter(world, contacts, 1, -2.15, Math.PI, opponent ?? CPU_CHARACTER));
   const ai = { start: 0, attack: 0, recover: 0.55, guard: 0, counter: 0, cover: null,
-    side: 0, error: 0, targetSide: 0, swing: false, stroke: null, walkingSide: 0 };
+    side: 0, error: 0, targetSide: 0, swing: false, stroke: null, walkingSide: 0, nextDash: 5, dashRelease: 0 };
   let time = 0;
   let winner = null;
   let knockout = null;
@@ -704,6 +708,7 @@ export function newMatch(random = Math.random, { practice = false, character = D
 
   function holdFighter(fighter) {
     fighter.frozenAt = time;
+    fighter.dashGesture = { phase: 'single' };
     const bodies = [fighter.body, ...fighter.arms.flatMap(arm => arm.links.map(part => part.link))];
     stoppedMotion = bodies.map(body => {
       const motion = { body, type: body.bodyType(), velocity: body.linvel(), angular: body.angvel() };
@@ -726,6 +731,10 @@ export function newMatch(random = Math.random, { practice = false, character = D
     stoppedMotion = null;
     fighter.phaseSince += paused;
     if (fighter.special) fighter.special.since += paused;
+    if (fighter.dash) {
+      fighter.dash.since += paused;
+      fighter.dash.nextTrail += paused;
+    }
     for (const key of ['immuneUntil', 'guardUntil', 'nextWall', 'nextFlightTrail']) {
       if (fighter[key] !== undefined) fighter[key] += paused;
     }
@@ -736,7 +745,8 @@ export function newMatch(random = Math.random, { practice = false, character = D
       if (arm.attackAttempt) arm.attackAttempt.shieldUntil += paused;
     }
     if (fighter.id === 1) {
-      for (const key of ['start', 'attack', 'recover', 'guard', 'counter']) ai[key] += paused;
+      for (const key of ['start', 'attack', 'recover', 'guard', 'counter', 'nextDash']) ai[key] += paused;
+      if (ai.dashRelease) ai.dashRelease += paused;
       if (ai.stroke) { ai.stroke.release += paused; ai.stroke.until += paused; }
     }
   }
@@ -755,6 +765,60 @@ export function newMatch(random = Math.random, { practice = false, character = D
     }
   }
 
+  function dashEffect(fighter, type) {
+    const { direction, strength } = fighter.dash;
+    const point = fighterPosition(fighter).addScaledVector(direction, -0.38).add(v(0, 0.04, 0));
+    reports.push({ type, point, direction, strength, fighterId: fighter.id, color: Number.parseInt(fighter.character.accent.slice(1), 16) });
+  }
+
+  function driveDash(fighter, input) {
+    const available = !input.cancelDash && winner === null && fighter.phase === 'ready' && fighter.grounded
+      && !fighter.timeLocked && !fighter.guardStunned && !fighter.special && !fighter.dash;
+    const extension = updateDashGesture(fighter, input.held, time, available);
+    if (extension >= DASH_MIN_EXTENSION) {
+      const strength = clamp((extension - DASH_MIN_EXTENSION) / (1 - DASH_MIN_EXTENSION), 0, 1);
+      const { yaw, pitch } = fighter;
+      const lift = clamp(pitch / (Math.PI / 6), 0, 1);
+      const speed = (4.2 + 3.4 * strength) * clamp(fighter.stats.move, 0.82, 1.12);
+      const velocity = centerAimDirection(yaw, 0).multiplyScalar(speed).setY(1.8 + 0.40 * strength + 2.45 * lift);
+      const body = fighter.body;
+      setStanding(fighter, false);
+      fighter.grounded = false;
+      body.setLinvel(velocity, true);
+      body.setAngvel(v(), true);
+      fighter.dash = { phase: 'flight', since: time, yaw, direction: velocity.normalize(), strength, nextTrail: time + 0.052 };
+      dashEffect(fighter, 'dash-start');
+    }
+    if (!fighter.dash) return false;
+    stance(fighter, fighter.dash.yaw);
+    for (const arm of fighter.arms) {
+      arm.grip = null;
+      arm.holding = arm.wantsGrip = arm.lookingDown = false;
+      arm.strikeDirection = null;
+      steerArm(fighter, arm, false, { yaw: arm.aimYaw, pitch: 0, returnToGuard: true, floorCollision: false });
+    }
+    return true;
+  }
+
+  function updateDashMotion(fighter) {
+    const dash = fighter.dash;
+    if (!dash || fighter.timeLocked) return;
+    const age = time - dash.since;
+    if (dash.phase === 'recover') {
+      if (age >= 0.10) fighter.dash = null;
+      return;
+    }
+    if (age >= 0.13 && fighter.grounded) {
+      const velocity = from(fighter.body.linvel());
+      fighter.body.setLinvel(velocity.multiplyScalar(0.30).setY(0), true);
+      dash.phase = 'recover';
+      dash.since = time;
+    } else if (time >= dash.nextTrail) {
+      dashEffect(fighter, 'dash-trail');
+      dash.nextTrail = time + 0.052;
+    }
+  }
+
   function reportHit(hit) {
     hit.at = time;
     reports.push(hit);
@@ -767,6 +831,8 @@ export function newMatch(random = Math.random, { practice = false, character = D
         timeStop = null;
       }
       for (const fighter of fighters) {
+        fighter.dash = null;
+        fighter.dashGesture = { phase: 'single' };
         if (!ascending(fighter)) continue;
         stopSuperFly(fighter);
         fighter.special = null;
@@ -834,7 +900,7 @@ export function newMatch(random = Math.random, { practice = false, character = D
   function canActivateSpecial(fighter) {
     const selected = gauges[fighter.id].selected;
     return winner === null && fighter.phase === 'ready' && !fighter.guardStunned
-      && !fighter.special && !specialIntro && !preparedSpecial && Boolean(selected)
+      && !fighter.dash && !fighter.special && !specialIntro && !preparedSpecial && Boolean(selected)
       && (!timeStop || time >= timeStop.endsAt)
       && (!selected.grounded || fighter.grounded);
   }
@@ -1081,7 +1147,7 @@ export function newMatch(random = Math.random, { practice = false, character = D
   }
 
   function guarding(defender, arm) {
-    if (!canControlFighter(defender) || ascending(defender) || arm.extension >= 0.52) return false;
+    if (!canControlFighter(defender) || defender.dash || ascending(defender) || arm.extension >= 0.52) return false;
     const move = defender.special?.id;
     return !(move === 'impact' && arm.side > 0) && !['tackle', 'spin', 'teleport'].includes(move);
   }
@@ -1294,7 +1360,7 @@ export function newMatch(random = Math.random, { practice = false, character = D
   }
 
   function normalAttack(arm, fighter) {
-    return !fighter.timeLocked && arm.extension >= ATTACK_EXTENSION && !arm.grip && fighter.phase === 'ready'
+    return !fighter.timeLocked && !fighter.dash && arm.extension >= ATTACK_EXTENSION && !arm.grip && fighter.phase === 'ready'
       && (!fighter.special || (fighter.special.id === 'impact' && arm.side < 0));
   }
 
@@ -1427,6 +1493,7 @@ export function newMatch(random = Math.random, { practice = false, character = D
 
   function beginSpecialIntro(yaw, pitch, player = fighters[0]) {
     if (!canActivateSpecial(player)) return false;
+    for (const fighter of fighters) fighter.dashGesture = { phase: 'single' };
     const technique = gauges[player.id].spend();
     const angle = yaw ?? player.yaw;
     specialIntro = createSpecialIntro(technique, angle);
@@ -1481,7 +1548,8 @@ export function newMatch(random = Math.random, { practice = false, character = D
         fighter.guardStunned = time < fighter.guardUntil || Boolean(fighter.knockback?.guarded && fighter.phase !== 'ready');
         const standingHeight = BODY_Y * fighter.stats.size[1];
         const nearFloor = Math.abs(fighter.body.translation().y - standingHeight) < 0.09;
-        setStanding(fighter, fighter.phase === 'ready' && !ascending(fighter) && nearFloor && fighter.grounded);
+        setStanding(fighter, fighter.phase === 'ready' && fighter.dash?.phase !== 'flight'
+          && !ascending(fighter) && nearFloor && fighter.grounded);
       }
       if (!fighter.timeLocked && fighter.phase !== 'ready') {
         driveRecoveringBody(fighter, time);
@@ -1499,18 +1567,21 @@ export function newMatch(random = Math.random, { practice = false, character = D
       }
     }
     function drivePlayer(player, input) {
-      if (!canControlFighter(player)) return;
+      if (!canControlFighter(player)) {
+        updateDashGesture(player, input.held, time, false);
+        return;
+      }
       if (winner === null) {
         const arriving = player.special?.phase === 'warp' && player.special.since === time;
         if (canAimFighter(player) && player.special?.id !== 'tackle' && !arriving) {
           if (Number.isFinite(input.yaw)) player.yaw = input.yaw;
           if (Number.isFinite(input.pitch)) player.pitch = input.pitch;
         }
-        if (player.phase === 'ready') {
-          const facing = player.special?.phase === 'warp' ? player.yaw : player.special?.yaw ?? player.yaw;
-          if (player.special?.phase !== 'spin') stance(player, facing,
-            false, !player.special && !input.held.some(Boolean));
-        }
+      }
+      if (driveDash(player, input)) return;
+      if (player.phase === 'ready' && winner === null && player.special?.phase !== 'spin') {
+        const facing = player.special?.phase === 'warp' ? player.yaw : player.special?.yaw ?? player.yaw;
+        stance(player, facing, false, !player.special && !input.held.some(Boolean));
       }
       let aimed;
       const pickAim = () => aimed ??= aimPoint(player, player.yaw, player.pitch);
@@ -1530,6 +1601,7 @@ export function newMatch(random = Math.random, { practice = false, character = D
       } else if (cpu.phase !== 'ready') {
         ai.attack = 0;
         ai.stroke = null;
+        ai.dashRelease = 0;
         ai.recover = time + 0.24;
       } else if (cpu.special && cpu.special.phase !== 'warp') {
         if (ascending(cpu)) {
@@ -1546,8 +1618,22 @@ export function newMatch(random = Math.random, { practice = false, character = D
           }
         });
       } else if (winner === null && cpuActive && !cpu.guardStunned) {
-        driveCpu(cpu, player, time, ai, random, canActivateSpecial(cpu));
+        const delta = fighterPosition(player).sub(fighterPosition(cpu));
+        if (!cpu.dash && !ai.dashRelease && time >= ai.nextDash && time >= ai.attack && time >= ai.guard
+          && delta.lengthSq() > 3.7 ** 2 && cpu.grounded && cpu.arms.every(arm => arm.phase === 'guard' && !arm.grip)
+          && !cpuThreat(cpu, player)) {
+          ai.dashRelease = time + 0.26 / (cpu.stats.extensionSpeed * cpu.stats.response);
+          ai.nextDash = time + 6;
+          ai.stroke = null;
+        }
+        if (cpu.dash || ai.dashRelease) {
+          const held = time < ai.dashRelease;
+          drivePlayer(cpu, { yaw: Math.atan2(-delta.x, -delta.z), pitch: 0, held: [held, held] });
+          if (!held) ai.dashRelease = 0;
+        } else driveCpu(cpu, player, time, ai, random, canActivateSpecial(cpu));
       } else {
+        ai.dashRelease = 0;
+        updateDashGesture(cpu, [false, false], time, false);
         stance(cpu, cpu.yaw, false, true);
         cpu.arms.forEach(arm => steerAimedArm(cpu, arm, false, cpu.yaw, 0, time, false));
       }
@@ -1673,6 +1759,7 @@ export function newMatch(random = Math.random, { practice = false, character = D
       if (!wasGrounded && fighter.grounded && fighter.phase === 'ready' && fighter.velocity.y < -2) {
         fighter.landing = Math.min(0.13, -fighter.velocity.y * 0.026);
       }
+      updateDashMotion(fighter);
       if (!wasGrounded && fighter.grounded && fighter.character.id === 'red-palun' && fighter.velocity.y < -3.2) {
         const { x, z } = fighter.body.translation();
         reports.push({ type: 'floor', point: v(x, 0.037, z), strength: clamp(-fighter.velocity.y / 8, 0.40, 1), hard: true, heavy: true });
@@ -1720,6 +1807,7 @@ export function newMatch(random = Math.random, { practice = false, character = D
     practice, fighters, step, advanceKnockout, gauges, techniques, get canActivateSpecial() { return canActivateSpecial(fighters[0]); },
     get specialIntro() { return specialIntro; }, get timeStop() { return timeStop; },
     beginSpecialIntro(yaw, pitch) { return beginSpecialIntro(yaw, pitch); },
+    cancelDashInputs() { for (const fighter of fighters) fighter.dashGesture = { phase: 'single' }; },
     finishSpecialIntro() {
       if (!specialIntro?.frame().complete) return false;
       preparedSpecial = specialIntro;

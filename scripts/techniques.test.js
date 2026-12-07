@@ -540,7 +540,7 @@ test('Big Impact levels increase on each use, persist in a set and start at zero
         assert.ok(right.extension > left.extension * 1.28);
         stepFor(match, 0.25, controls);
         const before = right.extension;
-        match.step(idle, false);
+        match.step({ ...idle, cancelDash: true }, false);
         assert.ok(before - right.extension > (before - left.extension) * 1.28);
         assert.equal(right.fistScale, 1);
       }

@@ -63,6 +63,7 @@ const setNumber = select('set-number');
 const keys = new Set();
 const buttons = [false, false];
 const look = { yaw: 0, pitch: 0 };
+let cancelDash = false;
 let match, view, audio, soundBufferPromise, screen = 'boot', starting = false, leaving = false, fallback = false;
 const soundBuffers = {};
 const soundFiles = { guard: 'defense.wav', jab: 'punch.wav', hook: 'side-swing.wav', slam: 'down-swing.wav' };
@@ -81,7 +82,7 @@ let previewAge = 0;
 const primaryPointer = window.matchMedia('(pointer: coarse)');
 let touchMode = primaryPointer.matches;
 const touch = createTouchInput();
-const touchPad = bindTouchPad(touchSurface, touch, () => touchMode && canPlay());
+const touchPad = bindTouchPad(touchSurface, touch, () => touchMode && canPlay(), () => { cancelDash = true; });
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 const homeMenu = createHomeMenu(select('home-screen'), {
   reducedMotion, getAudio,
@@ -249,6 +250,7 @@ function hideSpecialIntro() {
 }
 
 function clearInput() {
+  cancelDash = true;
   keys.clear();
   buttons.fill(false);
   touchPad.clear();
@@ -586,7 +588,7 @@ document.addEventListener('mousemove', event => {
 canvas.addEventListener('contextmenu', event => event.preventDefault());
 
 function useSpecialControl() {
-  if (!canPlay()) return;
+  if (!canPlay() || own().dash) return;
   if (network) { lan.input({ ...readMatchInput(), special: true }, true); return; }
   if (match.fillPracticeGauge()) {
     renderTechniques();
@@ -636,9 +638,9 @@ function renderTechniques() {
   if (enemyStatus.textContent !== cpuStatus) enemyStatus.textContent = cpuStatus;
 
   const playable = canPlay();
-  const ready = playable && (network ? Boolean(selected && !active && !own().guardStunned && own().phase === 'ready'
+  const ready = playable && (network ? Boolean(selected && !active && !own().dash && !own().guardStunned && own().phase === 'ready'
     && (!match.timeStop || match.time >= match.timeStop.endsAt) && (!selected.grounded || own().grounded)) : match.canActivateSpecial);
-  const chargeable = playable && match.practice && charge < max;
+  const chargeable = playable && !own().dash && match.practice && charge < max;
   touchSpecial.disabled = !ready && !chargeable;
   touchSpecial.toggleAttribute('data-charge', chargeable);
   const icon = own().character.special.icon;
@@ -649,6 +651,7 @@ function renderTechniques() {
   if (touchSpecial.getAttribute('aria-label') !== label) touchSpecial.setAttribute('aria-label', label);
   if (active) game.dataset.special = active.id;
   else if (game.hasAttribute('data-special')) delete game.dataset.special;
+  game.toggleAttribute('data-dashing', Boolean(own().dash));
 
   let message = '';
   const boost = boostText(own());
@@ -684,7 +687,9 @@ function updateHud() {
 }
 
 function updateMatch() {
-  handleReports(match.step(readMatchInput()));
+  const input = readMatchInput();
+  cancelDash = false;
+  handleReports(match.step(input));
   if (match.knockout) { beginReplay(createKnockoutReplay(match)); return; }
   if (match.specialIntro) syncSpecialIntro();
   touch.setLocked(!canPlay());
@@ -693,9 +698,10 @@ function updateMatch() {
 function readMatchInput() {
   if (own().timeLocked) {
     clearInput();
-    return readControls(keys, buttons, own().yaw, own().pitch);
+    return { ...readControls(keys, buttons, own().yaw, own().pitch), cancelDash };
   }
   const input = readControls(keys, buttons, look.yaw, look.pitch);
+  input.cancelDash = cancelDash;
   if (touchMode) {
     const touched = touch.held();
     input.held = input.held.map((held, index) => held || touched[index]);
@@ -717,6 +723,7 @@ function handleReports(reports) {
       view.burst({ ...report, heavy: true });
     } else view.burst(report);
     view.crowdHit(report, match.time);
+    if (report.type === 'dash-start') sound('dash', 0.36 + report.strength * 0.30);
     if (report.type === 'special' && report.attack === 'teleport' && report.phase === 'warp') flash = Math.max(flash, 0.28);
     if (report.type === 'special' && report.strength > 0.8) {
       sound('guard', 0.74);
@@ -987,7 +994,7 @@ function render(now) {
     if (network) {
       const input = lan.started() ? readMatchInput() : undefined;
       lan.sync(now, input);
-      if (input) lan.input(input);
+      if (input && lan.input(input)) cancelDash = false;
       touch.setLocked(!canPlay());
     } else timeBank += dt;
     while (timeBank >= STEP && screen === 'play' && !match.specialIntro) {

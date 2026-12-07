@@ -5,7 +5,7 @@ import { clampViewPitch } from './input.js';
 import { techniqueGaugeMax } from './techniques.js';
 import { predictArm, SNAPSHOT_INTERVAL } from './lan-prediction.js';
 
-export const LAN_VERSION = 20;
+export const LAN_VERSION = 21;
 export const LAN_PORT = 4173;
 export const LAN_HOST = 'boppainapo.local';
 export const LAN_PUBLIC_ORIGIN = 'https://rudokaku-ctrl.github.io';
@@ -33,7 +33,8 @@ export function snapshot(match) {
       timeLocked: Boolean(fighter.timeLocked), frozenAt: fighter.frozenAt ?? null,
       torso: xyz(fighter.body.translation()), rotation: quaternion(fighter.body.rotation()).toArray().map(round), velocity: xyz(fighter.body.linvel()),
       knockback: knockback && { large: knockback.large, guarded: knockback.guarded, origin: xyz(knockback.origin) }, charge: match.gauges[i].charge,
-      special: special && { id: special.id, name: special.name, phase: special.phase, since: special.since },
+      special: special && { id: special.id, name: special.name, phase: special.phase, since: special.since,
+        cancelled: Boolean(special.cancelled) },
       dash: dash && { phase: dash.phase, since: dash.since, direction: xyz(dash.direction), strength: dash.strength },
       arms: fighter.arms.map(arm => ({ extension: arm.extension, planted: arm.planted, phase: arm.phase, fistScale: arm.fistScale,
         impactLevel: arm.impactLevel, impactChangedAt: arm.impactChangedAt,

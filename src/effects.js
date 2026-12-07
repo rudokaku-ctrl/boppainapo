@@ -59,6 +59,17 @@ export function createEffects(scene) {
 
   function burst({ type, point, strength, attack, direction, hard, launched, blocked, heavy, phase, shadow, color: accent }) {
     const travel = direction ?? still;
+    if (type === 'clash') {
+      emit('ring', point, accent, 1.38, 0.27, still);
+      emit('star', point, 0xffffff, 1.02, 0.17, still);
+      for (let i = 0; i < 8; i++) {
+        const angle = i * Math.PI / 4;
+        spread.set(3.1 * Math.cos(angle), 2 * Math.sin(angle), 2.7 * Math.sin(angle + 0.6));
+        emit(i % 2 ? 'pixel' : 'line', point, i % 3 ? accent : 0xffffff,
+          0.34, 0.17 + 0.014 * i, spread, spread);
+      }
+      return;
+    }
     if (type === 'dash-start' || type === 'dash-trail') {
       const start = type === 'dash-start';
       const color = accent ?? 0xffe57f;

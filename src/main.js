@@ -110,7 +110,7 @@ const techniqueViews = ['自分', 'CPU'].map((name, i) => {
   select(i ? 'cpu-technique-slot' : 'player-technique-slot').append(hud);
   return { hud, meter, segments: [], count: hud.querySelector('.technique-count'), status: hud.querySelector('.technique-status') };
 });
-const specialPhaseText = { strike: '攻撃', return: '拳を戻す', reset: '右腕を戻す', rise: '上昇中', fall: '降下中',
+const specialPhaseText = { windup: '溜め', strike: '攻撃', return: '拳を戻す', reset: '右腕を戻す', rise: '上昇中', fall: '降下中',
   land: '着地', dash: '突進', recover: '復帰', warp: '転移', spin: '回転攻撃' };
 
 function syncControlVisibility() {
@@ -207,11 +207,13 @@ function sound(type, strength, attack) {
   const volume = audio.createGain();
   const guard = type === 'guard';
   const fruit = type === 'fruit-pop';
-  osc.type = guard || fruit ? 'triangle' : 'sine';
-  osc.frequency.setValueAtTime(fruit ? 590 : guard ? 420 : 178 + strength * 100, start);
+  const clash = type === 'clash';
+  osc.type = clash ? 'square' : guard || fruit ? 'triangle' : 'sine';
+  osc.frequency.setValueAtTime(clash ? attack : fruit ? 590 : guard ? 420 : 178 + strength * 100, start);
+  if (clash) osc.frequency.setValueAtTime(attack * 1.42, start + 0.029);
   if (fruit) osc.frequency.exponentialRampToValueAtTime(780, start + 0.025);
-  osc.frequency.exponentialRampToValueAtTime(fruit ? 118 : guard ? 190 : 56, start + 0.11);
-  volume.gain.setValueAtTime(0.04 + strength * 0.11, start);
+  osc.frequency.exponentialRampToValueAtTime(clash ? 148 : fruit ? 118 : guard ? 190 : 56, start + 0.11);
+  volume.gain.setValueAtTime(clash ? 0.085 : 0.04 + strength * 0.11, start);
   volume.gain.exponentialRampToValueAtTime(0.001, start + 0.17);
   osc.connect(volume).connect(audio.destination);
   osc.start(start);
@@ -655,7 +657,7 @@ function renderTechniques() {
   let message = '';
   const boost = boostText(own());
   if (screen === 'result') message = '';
-  else if (active) message = `${active.name}　${specialPhaseText[active.phase]}`;
+  else if (active) message = `${active.name}　${active.cancelled ? '相殺' : specialPhaseText[active.phase]}`;
   else if (selected) {
     const prompt = ready ? (touchMode ? '発動可能' : 'Spaceで発動')
       : own().phase === 'ready' ? '着地後に発動' : '復帰後に発動';
@@ -721,8 +723,21 @@ function handleReports(reports) {
     if (report.type === 'hit' && match.fighters[report.attacker]?.character.id === 'red-palun') {
       view.burst({ ...report, heavy: true });
     } else view.burst(report);
+    if (report.type === 'clash') {
+      sound('clash', report.strength, report.tone);
+      shake = Math.max(shake, 0.8);
+      callout.classList.remove('small');
+      callout.textContent = '相殺！';
+      callUntil = Math.max(match.time, report.at) + 0.56;
+      continue;
+    }
     view.crowdHit(report, match.time);
     if (report.type === 'dash-start') sound('dash', 0.36 + report.strength * 0.30);
+    if (report.type === 'special' && report.phase === 'windup' && report.fighterId !== localSeat) {
+      callout.classList.add('small');
+      callout.textContent = '相殺チャンス';
+      callUntil = match.time + 0.29;
+    }
     if (report.type === 'special' && report.attack === 'teleport' && report.phase === 'warp') flash = Math.max(flash, 0.28);
     if (report.type === 'special' && report.strength > 0.8) {
       sound('guard', 0.74);

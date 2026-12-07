@@ -270,6 +270,55 @@ test('LAN publishes each player’s dash start, direction, trail and recovery wi
   } finally { await server.close(); }
 });
 
+test('LAN delivers one clash and an authoritative special cancellation to both seats', { timeout: 15_000 }, async () => {
+  const server = await startLanServer({ port: 0, host: '127.0.0.1', makeMatch(random, options) {
+    const match = newMatch(random, options);
+    match.gauges[1].fill();
+    for (const [fighter, z] of match.fighters.map((fighter, i) => [fighter, i ? -0.69 : 1.65])) {
+      const offset = new Vector3(0, 0, z - fighter.body.translation().z);
+      for (const body of [fighter.body, ...fighter.arms.flatMap(arm => arm.links.map(part => part.link))]) {
+        body.setTranslation(new Vector3().copy(body.translation()).add(offset), true);
+      }
+    }
+    return match;
+  } });
+  const origin = `http://127.0.0.1:${server.port}`;
+  const host = client(origin, LAN_PUBLIC_ORIGIN), guest = client(origin, LAN_PUBLIC_ORIGIN);
+  try {
+    await Promise.all([host.open, guest.open]);
+    host.send('create', { version: LAN_VERSION, id: '4962' });
+    await host.get('connected');
+    guest.send('join', { version: LAN_VERSION, id: '4962' });
+    await guest.get('connected');
+    host.send('ready', { character: 'yellow-piner' });
+    guest.send('ready', { character: 'red-palun' });
+    await host.get('state', e => e.state.time >= 0.06);
+    const aim = { ...idleInput(0), pitch: -0.19 };
+    host.send('input', { ...aim, sequence: 1 });
+    const settled = await host.get('state', e => e.state.time >= 0.46 && e.state.fighters[0].pitch === aim.pitch);
+    guest.send('input', { ...idleInput(Math.PI), sequence: 1, special: true });
+    const windup = await host.get('combat', e => e.report.attack === 'tackle' && e.report.phase === 'windup');
+    assert.equal(settled.state.fighters[1].charge, 8);
+    assert.ok(windup);
+    host.send('input', { ...aim, sequence: 2, held: [true, false] });
+    const result = await host.get('combat', e => e.report.type === 'clash');
+    assert.deepEqual(await guest.get('combat', e => e.eventId === result.eventId), result);
+    assert.equal(result.report.attack, 'tackle');
+    assert.equal(result.state.fighters[1].special, null);
+    assert.equal(result.state.fighters[1].guardStunned, true);
+    const earlierHits = host.events.filter(e => e.type === 'combat' && e.eventId < result.eventId
+      && e.report.defender === 1 && ['hit', 'guard'].includes(e.report.type));
+    const charge = new Map(earlierHits.map(({ report }) => [report.attackId, chargeForContact(report)]));
+    assert.equal(result.state.fighters[1].charge, [...charge.values()].reduce((sum, amount) => sum + amount, 0));
+    assert.equal(result.state.fighters[0].hp, 100);
+    const later = await host.get('state', e => e.state.time > result.state.time + 0.35);
+    assert.deepEqual(await guest.get('state', e => e.state.time === later.state.time), later);
+    assert.equal(later.state.fighters[1].special, null);
+    assert.equal(later.state.fighters[1].guardStunned, false);
+    assert.equal(host.events.filter(e => e.type === 'combat' && e.report.type === 'clash').length, 1);
+  } finally { await server.close(); }
+});
+
 test('two WebSocket peers share authoritative input, damage, intro, KO, three sets and exits', { timeout: 40_000 }, async () => {
   let match;
   const server = await startLanServer({ port: 0, host: '127.0.0.1', makeMatch(random, options) {

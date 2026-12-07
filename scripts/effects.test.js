@@ -16,10 +16,10 @@ test('floor, combat and wall effects use sharp pooled billboards and expire', ()
     for (const [type, attack, phase] of [
       ['floor'], ['slide'], ['swing', 'jab'], ['swing', 'hook'], ['swing', 'slam'], ['swing', 'spin'],
       ['guard'], ['hit', 'hook'], ['flight'], ['wall'], ['special', 'impact'], ['shadow-trail'],
-      ['shadow-vanish'], ['special', 'teleport', 'warp'], ['dash-start'], ['dash-trail'],
+      ['shadow-vanish'], ['special', 'teleport', 'warp'], ['dash-start'], ['dash-trail'], ['clash'],
     ]) {
       effects.reset();
-      effects.burst({ type, attack, phase, point, direction, strength: 0.8, hard: true, launched: true });
+      effects.burst({ type, attack, phase, point, direction, color: 0xffe9a2, strength: 0.8, hard: true, launched: true });
       const visible = sprites.filter(sprite => sprite.visible);
       assert.ok(visible.length > 0, type);
       assert.ok(visible.every(sprite => sprite.isSprite && sprite.material.map.magFilter === NearestFilter));

@@ -781,6 +781,13 @@ test('both fists launch toward the center ray in level, rising, falling and diag
       match.step({ yaw, pitch, held }, false);
       const direction = special ? fighter.special.direction : arm.strikeDirection;
       assert.ok(direction.distanceTo(expected) < 0.001);
+      if (special) {
+        for (let i = 0; i <= Math.ceil(fighter.character.special.clash.windup / STEP)
+          && fighter.special.phase === 'windup'; i++) {
+          match.step({ yaw: yaw + 0.62, pitch: pitch - 0.08, held }, false);
+        }
+        assert.equal(fighter.special.phase, 'strike');
+      }
       for (let i = 0; i < 20; i++) match.step({ yaw: yaw + 0.62, pitch: pitch - 0.08, held }, false);
       assert.ok((special ? fighter.special.direction : arm.strikeDirection).distanceTo(direction) < 1e-6);
       const glove = armTip(arm);

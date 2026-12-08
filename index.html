@@ -2,6 +2,7 @@
 <html lang="ja">
 <head>
   <meta charset="UTF-8">
+  <meta name="bop-online-origin" content="">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="description" content="伸ばして、振って、パインを飛ばせ。一人称3D物理ボクシング。">
   <title>ボッパイナポー！</title>
@@ -89,6 +90,25 @@
           <p>同じページを開き、この番号を入力して参加してもらってください。</p>
           <p id="lan-host-address" hidden></p>
         </div>
+        <div id="online-actions" hidden>
+          <div class="lan-buttons">
+            <button id="online-room-mode" type="button">部屋対戦</button>
+            <button id="online-random" type="button">ランダムマッチ</button>
+          </div>
+          <form id="online-form" hidden>
+            <label>部屋番号 <input id="online-room" inputmode="numeric" maxlength="4" placeholder="1234" autocomplete="off"></label>
+            <div class="lan-buttons">
+              <button type="submit">部屋に参加</button>
+              <button id="online-create" type="button">部屋を作る</button>
+            </div>
+          </form>
+        </div>
+        <div id="online-invite" hidden>
+          <p>部屋番号</p>
+          <strong id="online-code"></strong>
+          <button id="online-copy" class="menu-alt" type="button">番号をコピー</button>
+        </div>
+        <button id="online-cancel" class="menu-alt" type="button" hidden>キャンセル</button>
         <button id="lan-back" class="menu-alt" type="button">タイトルへ</button>
       </div>
     </section>
@@ -145,7 +165,12 @@
             <svg viewBox="0 0 48 48" aria-hidden="true"><rect x="4" y="8" width="15" height="14" rx="2"/><rect x="29" y="8" width="15" height="14" rx="2"/><path d="M11.5 22v10h25V22M24 32v8m-5 0h10"/></svg>
             <span>ローカル対戦</span>
           </button>
+          <button id="online-open" class="home-mode" type="button" disabled>
+            <svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="19"/><ellipse cx="24" cy="24" rx="8" ry="19"/><path d="M5 24h38M9 14h30M9 34h30"/></svg>
+            <span>オンライン対戦</span>
+          </button>
         </nav>
+        <p id="online-title-note" role="status" hidden></p>
         <svg class="home-emblem" viewBox="0 0 350 220" aria-hidden="true">
           <path fill="#133d23" d="M27 169c31 32 135 19 221-21 45-21 72-44 79-61 6 30-25 64-89 93-96 44-198 45-211-11Z"/>
           <path fill="#ffda37" d="M42 177c44 14 128 0 212-41 34-17 61-36 73-52-1 26-39 57-94 82-78 35-156 41-191 11Z"/>

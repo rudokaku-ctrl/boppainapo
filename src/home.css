@@ -78,6 +78,9 @@
 .home-mode:nth-child(2) span { grid-row: 1; }
 .home-mode:nth-child(2) svg { width: clamp(17px, min(3.8vw, 7dvh), 53px); }
 .home-mode:nth-child(3) { --paper: #f6ebaf; --turn: 5deg; }
+.home-mode:nth-child(4) { --paper: #c6efab; --turn: -3deg; }
+#online-title-note { position: absolute; z-index: 3; inset: auto var(--home-right) 21% var(--home-left);
+  width: fit-content; margin-inline: auto; padding: .45em .8em; background: #231b35; color: white; border-radius: .4em; text-align: center; }
 .home-mode:not(:nth-child(2)) { padding-bottom: clamp(9px, 3.9dvh, 29px); }
 .home-mode span { white-space: nowrap; }
 .home-mode:hover { background: none; }
@@ -129,7 +132,7 @@
 
 @media (orientation: portrait) {
   .home-modes { inset-block-start: max(var(--home-top), 12dvh); gap: 3px; }
-  .home-mode { flex-basis: 32%; height: clamp(81px, 23vw, 160px); font-size: clamp(10px, 3.6vw, 24px); }
+  .home-mode { flex-basis: 25%; height: clamp(81px, 23vw, 160px); font-size: clamp(9px, 2.8vw, 24px); }
   .home-mode:not(:nth-child(2)) { padding-bottom: clamp(8px, 3vw, 18px); }
   .home-mode:nth-child(2) { padding-top: clamp(9px, 3vw, 19px); --lift: 3.5dvh; }
   .home-mode svg, .home-mode:nth-child(2) svg { width: clamp(16px, 5.4vw, 32px); }

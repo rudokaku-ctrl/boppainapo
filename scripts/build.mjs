@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { copyFile, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+import { parseOnlineOrigin } from '../src/online-client.js';
 
 const root = new URL('../', import.meta.url);
 const resolve = name => new URL(name, root);
@@ -34,7 +35,9 @@ const imports = {
   three: './' + assetPath + '/vendor/three.module.js',
   '@dimforge/rapier3d-compat': './' + assetPath + '/vendor/rapier.mjs',
 };
-const entry = html.replace('</head>', '  <script type="importmap">' + JSON.stringify({ imports }) + '</script>\n</head>')
+const onlineOrigin = parseOnlineOrigin(process.env.BOP_ONLINE_ORIGIN);
+const entry = html.replace('name="bop-online-origin" content=""', `name="bop-online-origin" content="${onlineOrigin}"`)
+  .replace('</head>', '  <script type="importmap">' + JSON.stringify({ imports }) + '</script>\n</head>')
   .replaceAll('"/src/', '"./' + assetPath + '/game/');
 await writeFile(resolve('dist/index.html'), entry);
 console.log('Browser build ready in dist/');

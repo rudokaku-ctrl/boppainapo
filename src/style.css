@@ -501,14 +501,16 @@ dd { margin: 0; font-size: .9rem; font-weight: 700; }
 .lan-card { width: min(100%, 620px); background: #2d1d45; padding: clamp(14px, 4vw, 30px); border: 2px solid #b9a8d5; border-radius: 12px; }
 .lan-card h2 { margin: 0; color: var(--yellow); }
 .lan-card p { margin: .65em 0; }
-#lan-actions, #lan-invite { margin: 10px 0 16px; }
-#lan-form { display: grid; gap: 12px; margin-top: 14px; }
-#lan-form .lan-buttons { display: flex; flex-wrap: wrap; gap: 9px; }
-#lan-form label { display: grid; gap: 4px; font-size: .82rem; }
-#lan-form input { width: min(100%, 16rem); padding: 7px; border: 1px solid #b9a8d5; border-radius: 4px; font: inherit; }
+#lan-actions, #lan-invite, #online-actions, #online-invite { margin: 10px 0 16px; }
+:is(#lan-form, #online-form) { display: grid; gap: 12px; margin-top: 14px; }
+.lan-card .lan-buttons { display: flex; flex-wrap: wrap; gap: 9px; }
+.lan-card label { display: grid; gap: 4px; font-size: .82rem; }
+.lan-card input { width: min(100%, 16rem); padding: 7px; border: 1px solid #b9a8d5; border-radius: 4px; font: inherit; }
 #lan-form details label { margin-top: 6px; }
-#lan-room, #lan-id { font-variant-numeric: tabular-nums; letter-spacing: .14em; }
-#lan-room { max-width: 90px; }
+#lan-room, #lan-id, #online-room, #online-code { font-variant-numeric: tabular-nums; letter-spacing: .14em; }
+#lan-room, #online-room { max-width: 90px; }
+#online-invite { display: grid; justify-items: center; gap: .25em; }
+#online-code { color: var(--yellow); font-size: clamp(2rem, 9vw, 4rem); line-height: 1.1; }
 #lan-roster-status { margin: 0; position: absolute; inset-inline: 8px; bottom: max(1px, env(safe-area-inset-bottom)); z-index: 4; text-align: center;
   font-size: clamp(.68rem, 2vw, .85rem); color: #251637; font-weight: 900; pointer-events: none; }
 #game[data-lan-select] #character-select { padding-bottom: max(23px, calc(env(safe-area-inset-bottom) + 16px)); }

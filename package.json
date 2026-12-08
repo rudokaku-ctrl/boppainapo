@@ -6,7 +6,8 @@
     "ws": "8.23.1"
   },
   "devDependencies": {
-    "vite": "7.3.8"
+    "vite": "7.3.8",
+    "wrangler": "4.171.1"
   },
   "name": "boppainapo",
   "type": "module",
@@ -15,6 +16,9 @@
     "build": "node scripts/build.mjs",
     "preview": "vite preview",
     "test": "node --test",
-    "lan-server": "node scripts/lan-server.mjs"
+    "lan-server": "node scripts/lan-server.mjs",
+    "online-dev": "wrangler dev --port 8787",
+    "online-deploy": "wrangler deploy",
+    "test:online": "node --test scripts/online.integration.mjs"
   }
 }

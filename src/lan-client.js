@@ -15,27 +15,41 @@ export function localServerOrigin(value) {
   return url.origin;
 }
 
-export function connectLan(origin, type, id, receive, onClose, token, clockOffset = 0) {
-  const socket = new WebSocket(origin.replace(/^http:/, 'ws:') + '/lan');
+export function connectLan(origin, type, id, receive, onClose, token, clockOffset = 0, online = false) {
+  const protocol = origin.replace(/^http/, 'ws');
+  const socket = online ? new WebSocket(`${protocol}/v1/rooms/${id}/socket?version=${LAN_VERSION}`, ['boppainapo', token])
+    : new WebSocket(protocol + '/lan');
   let sequence = 0;
   let eventId = 0;
   let offset = clockOffset, latency = Infinity;
-  let connected = false;
+  let connected = false, lastPong = Date.now();
   let debug = false;
   let closing = false;
+  let clockSync = true;
   const send = (type, data) => {
-    if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type, ...data }));
+    if (socket.readyState === WebSocket.OPEN && (type !== 'input' || socket.bufferedAmount < 4096)) {
+      socket.send(JSON.stringify({ type, ...data }));
+    }
   };
   const ping = () => send('ping', { sent: Date.now() });
   const timeout = setTimeout(() => socket.close(), 20000);
-  const timer = setInterval(ping, 750);
+  const timer = setInterval(() => {
+    if (online && connected && Date.now() - lastPong > 8500) socket.close(4001, 'Heartbeat timeout');
+    else if (online && connected && !clockSync) {
+      if (socket.readyState === WebSocket.OPEN) socket.send('heartbeat');
+    } else ping();
+  }, 750);
   socket.addEventListener('open', () => {
     ping();
-    send(type, { id, version: LAN_VERSION, token });
+    if (!online) send(type, { id, version: LAN_VERSION, token });
   });
   socket.addEventListener('message', ({ data }) => {
-    const message = JSON.parse(data);
+    if (online && data === 'heartbeat') { lastPong = Date.now(); return; }
+    let message;
+    try { message = JSON.parse(data); } catch { return; }
+    if (!message || typeof message !== 'object') return;
     if (message.type === 'pong') {
+      lastPong = Date.now();
       const roundtrip = Date.now() - message.sent;
       if (roundtrip <= latency + 12) {
         latency = Math.min(latency, roundtrip);
@@ -57,6 +71,7 @@ export function connectLan(origin, type, id, receive, onClose, token, clockOffse
   });
   return {
     send,
+    clock(active) { clockSync = active; if (active) ping(); },
     input({ yaw, pitch, held, special = false, cancelDash = false }) {
       const input = { yaw, pitch, held, special, cancelDash, sequence: sequence++ };
       send('input', input);

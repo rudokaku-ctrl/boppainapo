@@ -78,6 +78,7 @@ const rivalLabel = () => match.fighters[opponentIndex()]?.character.name ?? 'CPU
 const localScores = () => [series.scores[localSeat], series.scores[opponentIndex()]];
 const lanRosterStatus = select('lan-roster-status');
 let selectedCharacter = null;
+let onlineMatch = false;
 let selectingPractice = false;
 let previewAge = 0;
 const primaryPointer = window.matchMedia('(pointer: coarse)');
@@ -90,9 +91,10 @@ const homeMenu = createHomeMenu(select('home-screen'), {
   onFinish: () => show('title'),
   onChoose(id) {
     if (screen !== 'title' || starting || leaving || !match) return;
-    if (id === 'lan-open') {
+    select('online-title-note').hidden = true;
+    if (id === 'lan-open' || id === 'online-open') {
       show('lan');
-      lan.show();
+      lan.show(id === 'online-open' ? 'online' : 'lan');
     } else openSelection(id === 'practice-start');
   },
 });
@@ -361,7 +363,7 @@ function openSelection(practice) {
   if (!cpuChoice.hidden) cpuCharacter.value = match.fighters[1]?.character.id ?? DEFAULT_CHARACTER.id;
   previewAge = 0;
   showCharacterDetails(DEFAULT_CHARACTER);
-  select('select-mode').textContent = network ? 'ローカル対戦' : practice ? 'テストプレイ' : 'CPU対戦';
+  select('select-mode').textContent = network ? (onlineMatch ? 'オンライン対戦' : 'ローカル対戦') : practice ? 'テストプレイ' : 'CPU対戦';
   selectStart.textContent = network ? '準備完了' : practice ? 'テストプレイ開始' : '対戦開始';
   for (const slot of roster.children) slot.setAttribute('aria-pressed', 'false');
   show('select');
@@ -814,8 +816,9 @@ function presentVictory(winner, scores, frame, startAt = 0) {
 }
 
 const lan = createLanSession({
-  onLobby(message, seat) {
+  onLobby(message, seat, online, kind) {
     network = true;
+    onlineMatch = online;
     localSeat = seat;
     lobby = message;
     if (screen === 'result') {
@@ -824,7 +827,8 @@ const lan = createLanSession({
     }
     if (screen !== 'select') openSelection(false);
     const rival = message.seats[1 - seat];
-    lanRosterStatus.textContent = `接続しました · 部屋 ${message.id} · 相手 ${findCharacter(rival.character)?.name ?? '選択中'}${rival.ready ? '（準備完了）' : ''}`;
+    const label = kind === 'random' ? 'ランダムマッチ' : `部屋 ${message.id}`;
+    lanRosterStatus.textContent = `接続しました · P${seat + 1} · ${label} · 相手 ${findCharacter(rival.character)?.name ?? '選択中'}${rival.ready ? '（準備完了）' : ''}`;
     if (message.seats[seat].ready) selectStart.textContent = '相手の準備を待っています…';
     syncStartButtons();
   },
@@ -870,12 +874,22 @@ const lan = createLanSession({
     status.textContent = message;
   },
   onRoster() { openSelection(false); },
-  onDisconnect() {
+  onWaiting() {
+    lobby = null;
+    show('lan');
+  },
+  onDisconnect(titleMessage) {
     network = false;
+    onlineMatch = false;
     localSeat = 0;
     lobby = pauseOwner = null;
     newRound();
-    show('lan');
+    show(titleMessage ? 'title' : 'lan');
+    if (titleMessage) {
+      const note = select('online-title-note');
+      note.textContent = titleMessage;
+      note.hidden = false;
+    }
   },
 });
 

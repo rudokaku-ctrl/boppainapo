@@ -1,0 +1,18 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "boppainapo-online",
+  "main": "server/online-worker.js",
+  "compatibility_date": "2026-06-22",
+  "build": { "command": "node scripts/build-worker-physics.mjs", "watch_dir": ["server", "src", "scripts/build-worker-physics.mjs"] },
+  "alias": { "@dimforge/rapier3d-compat": "./.wrangler/rapier/rapier.mjs" },
+  "durable_objects": { "bindings": [
+    { "name": "ROOMS", "class_name": "OnlineRoom" },
+    { "name": "QUEUE", "class_name": "RandomQueue" }
+  ] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["OnlineRoom", "RandomQueue"] }],
+  "ratelimits": [
+    { "name": "JOIN_LIMIT", "namespace_id": "1837101", "simple": { "limit": 20, "period": 60 } },
+    { "name": "CREATE_LIMIT", "namespace_id": "1837102", "simple": { "limit": 5, "period": 60 } },
+    { "name": "QUEUE_LIMIT", "namespace_id": "1837103", "simple": { "limit": 80, "period": 60 } }
+  ]
+}

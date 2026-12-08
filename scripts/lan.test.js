@@ -393,6 +393,8 @@ test('LAN peers receive the same Super Fly arm pose and authoritative hit', { ti
     guest.send('ready', { character: 'yellow-piner' });
     const start = await host.get('start');
     assert.deepEqual(await guest.get('start'), start);
+    assert.equal(start.state.fighters[0].hp, findCharacter('green-pple').stats.maxHp);
+    assert.equal(start.state.fighters[0].invulnerable, false);
     await guest.get('state', e => e.state.time > 0.05);
     guest.send('input', { ...idleInput(0), sequence: 1 });
     await host.get('state', e => e.state.time > 0.75 && e.state.fighters[1].yaw === 0);
@@ -404,9 +406,17 @@ test('LAN peers receive the same Super Fly arm pose and authoritative hit', { ti
     assert.equal(hit.report.damage, findCharacter('green-pple').special.damage);
     const flight = await host.get('state', e => e.state.time >= hit.report.at && e.state.fighters[0].special?.phase === 'rise');
     assert.deepEqual(await guest.get('state', e => e.state.time === flight.state.time), flight);
+    assert.equal(flight.state.fighters[0].invulnerable, true);
     assert.ok(flight.state.fighters[0].arms.every(arm => arm.extension === 1));
     assert.equal(flight.state.fighters[1].hp, 100 - hit.report.damage);
-    await host.get('state', e => e.state.fighters[0].special?.phase === 'fall');
+    for (const phase of ['fall', 'land']) {
+      const frame = await host.get('state', e => e.state.fighters[0].special?.phase === phase);
+      assert.deepEqual(await guest.get('state', e => e.state.time === frame.state.time), frame);
+      assert.equal(frame.state.fighters[0].invulnerable, true);
+    }
+    const ended = await host.get('state', e => e.state.time > flight.state.time && !e.state.fighters[0].special);
+    assert.deepEqual(await guest.get('state', e => e.state.time === ended.state.time), ended);
+    assert.equal(ended.state.fighters[0].invulnerable, false);
     assert.equal(host.events.filter(e => e.type === 'combat' && e.report.type === 'hit'
       && e.report.attackId === hit.report.attackId).length, 1);
   } finally { await server.close(); }

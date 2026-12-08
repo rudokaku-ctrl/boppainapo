@@ -642,7 +642,8 @@ function renderTechniques() {
     const level = fighter?.arms[1].impactLevel;
     return level ? `右拳強化 ${level}/${MAX_IMPACT_LEVEL}` : '';
   };
-  const cpuStatus = screen === 'result' ? '' : rival?.special?.name ?? (boostText(rival)
+  const cpuStatus = screen === 'result' ? '' : rival?.invulnerable ? `${rival.special.name}・無敵`
+    : rival?.special?.name ?? (boostText(rival)
     || (cpuGauge?.selected ? `${cpuGauge.selected.name}　準備完了` : ''));
   const enemyStatus = techniqueViews[1].status;
   if (enemyStatus.textContent !== cpuStatus) enemyStatus.textContent = cpuStatus;
@@ -666,7 +667,7 @@ function renderTechniques() {
   let message = '';
   const boost = boostText(own());
   if (screen === 'result') message = '';
-  else if (active) message = `${active.name}　${active.cancelled ? '相殺' : specialPhaseText[active.phase]}`;
+  else if (active) message = `${active.name}　${active.cancelled ? '相殺' : specialPhaseText[active.phase]}${own().invulnerable ? '・無敵' : ''}`;
   else if (selected) {
     const prompt = ready ? (touchMode ? '発動可能' : 'Spaceで発動')
       : own().phase === 'ready' ? '着地後に発動' : '復帰後に発動';
@@ -687,7 +688,7 @@ function updateSetScore() {
 function updateHud() {
   for (const fighter of match.fighters) {
     const index = fighter.id === localSeat ? 0 : 1;
-    controls.bars[index].style.width = fighter.hp + '%';
+    controls.bars[index].style.width = (fighter.hp / fighter.stats.maxHp) * 100 + '%';
     controls.hp[index].textContent = Math.ceil(fighter.hp);
   }
   own().arms.forEach((arm, i) => {

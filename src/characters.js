@@ -1,6 +1,6 @@
-const baseline = { size: [1, 1, 1], reach: 1, armWidth: 1, power: 1, knockback: 1,
+const baseline = { size: [1, 1, 1], reach: 1, armWidth: 1, maxHp: 100, power: 1, knockback: 1,
   weight: 1, resistance: 1, move: 1, grip: 1, releaseGrip: 1, response: 1, air: 1, extensionSpeed: 1,
-  armSpeedLimit: 30, armTurnRate: 13, armDamping: 1 };
+  returnSpeed: 1, armSpeedLimit: 30, armTurnRate: 13, armDamping: 1 };
 
 const fighter = (id, name, type, palette, accent, special, stats = {}) => ({
   id, name, type, palette, accent, special, stats: { ...baseline, ...stats },
@@ -13,10 +13,10 @@ export const CHARACTERS = [
         allowHit: false, color: 0xffc354, tone: 540 } }),
   fighter('green-pple', 'グリンップル', '遠距離型', 2, '#a5f371',
     { id: 'fly', name: 'スーパーフライ', icon: '↑', grounded: true, clash: { enabled: false },
-      spinRate: Math.PI * 3.2, damage: 22, launchPower: 0.36, guardForce: 16.5 },
-    { size: [0.79, 1.13, 0.83], reach: 1.29, armWidth: 0.79, power: 0.64, normalKnockback: 0.42,
+      spinRate: Math.PI * 3.2, damage: 22, launchPower: 0.36, guardForce: 16.5, invulnerable: true },
+    { size: [0.79, 1.13, 0.83], reach: 1.29, armWidth: 0.79, maxHp: 115, power: 0.78, normalKnockback: 0.42,
       weight: 0.88, resistance: 0.92, move: 0.98, grip: 0.72, response: 0.93, air: 1.15,
-      extensionSpeed: 0.68, armSpeedLimit: 18, armTurnRate: 9, armDamping: 1.32 }),
+      extensionSpeed: 0.87, returnSpeed: 1.23, singleHit: true, armSpeedLimit: 18, armTurnRate: 9, armDamping: 1.32 }),
   fighter('red-palun', 'レッドパルン', '重量型', 3, '#ff8679',
     { id: 'tackle', name: 'ウルトラタックル', icon: '»', grounded: true,
       guardPierce: 1, guardAngle: 52, guardForce: 20,

@@ -364,12 +364,14 @@ test('Super Fly needs charge and climbs to center over three seconds before fall
         assert.ok(point.y > origin.y + 1 && point.y < origin.y + 2);
       }
       assert.equal(player.special.phase, frame < flightFrames ? 'rise' : 'fall');
+      assert.equal(player.invulnerable, true);
     }
     assert.equal(match.techniques.charge, 0);
     const top = fighterPosition(player);
     assert.ok(top.y > origin.y + 3 && Math.hypot(top.x, top.z) < 0.005);
     for (let frame = 0; frame < 250 && player.special; frame++) {
       for (const report of match.step(idle, false)) if (report.type === 'special') phases.push(report.phase);
+      assert.equal(player.invulnerable, Boolean(player.special));
     }
     assert.deepEqual(phases, ['rise', 'fall', 'land']);
     assert.equal(player.special, null);
@@ -377,7 +379,7 @@ test('Super Fly needs charge and climbs to center over three seconds before fall
   } finally { match.free(); }
 });
 
-test('a tackle damages an ascending Green Pple without interrupting Super Fly', () => {
+test('Ultra Tackle passes through ascending Green Pple without changing its combat state', () => {
   const match = newMatch(() => 0.5, { character: CHARACTERS[2], opponent: CHARACTERS[1] });
   const [player, opponent] = match.fighters;
   const rival = idle;
@@ -392,11 +394,17 @@ test('a tackle damages an ascending Green Pple without interrupting Super Fly', 
     const origin = fighterPosition(opponent);
     match.gauges[0].fill();
     prepareSpecial(match);
-    let hit;
-    for (let frame = 0; frame < 82 && !hit; frame++) {
-      hit = match.step(idle, false, rival).find(report => report.type === 'hit' && report.attack === 'tackle');
+    let passedThrough = false;
+    for (let frame = 0; frame < 95; frame++) {
+      const reports = match.step(idle, false, rival);
+      assert.ok(!reports.some(report => report.defender === 1 && ['hit', 'guard', 'guard-break'].includes(report.type)));
+      passedThrough ||= fighterPosition(player).z < fighterPosition(opponent).z - 0.3;
     }
-    assert.ok(hit?.knockbackImmune && !hit.launched && opponent.hp < 100);
+    assert.ok(passedThrough && opponent.invulnerable);
+    assert.equal(opponent.hp, opponent.stats.maxHp);
+    assert.equal(match.gauges[1].charge, 0);
+    assert.equal(opponent.guardStunned, false);
+    assert.equal(opponent.guardHits, 0);
     assert.equal(opponent.knockback, undefined);
     assert.equal(opponent.phase, 'ready');
     assert.equal(opponent.special.phase, 'rise');
@@ -405,6 +413,62 @@ test('a tackle damages an ascending Green Pple without interrupting Super Fly', 
     assert.ok(top.y > origin.y + 3 && Math.hypot(top.x, top.z) < 0.005);
     assert.equal(opponent.special.phase, 'fall');
   } finally { match.free(); }
+});
+
+test('normal and dash punches pass through Super Fly until landing recovery ends', () => {
+  for (const dash of [false, true]) {
+    const match = newMatch(() => 0.5, { character: CHARACTERS[1] });
+    const [green, attacker] = match.fighters;
+    const rival = { ...idle, yaw: Math.PI, held: [true, false] };
+    const arm = attacker.arms[0], tip = armTip(arm);
+    const initialGroup = green.torso.collisionGroups();
+    function punch() {
+      const target = green.hull.at(-1);
+      const origin = fighterPosition(green);
+      slide(attacker, origin.x - fighterPosition(attacker).x, origin.z - 2.45 - fighterPosition(attacker).z);
+      attacker.body.setRotation(new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), Math.PI), true);
+      const goal = position(target.translation()).add(new Vector3(0, 0, -target.radius() - tip.radius + 0.035));
+      const shoulder = shoulderPosition(attacker, arm);
+      arm.links.forEach(({ link }, i) => {
+        link.setTranslation(shoulder.clone().lerp(goal, (i + 1) / arm.links.length), true);
+        link.setLinvel(new Vector3(0, 0, i === arm.links.length - 1 ? 18 : 0), true);
+      });
+      arm.aimYaw = Math.PI;
+      arm.extension = 0.77;
+      arm.holding = true;
+      arm.dashAttack = dash ? 'strike' : null;
+      arm.attackAttempt = { attackId: 491, dash, shieldUntil: -Infinity, nextTrail: Infinity };
+      return match.step(idle, false, rival);
+    }
+    try {
+      fillGauge(match);
+      prepareSpecial(match);
+      match.step(idle, false);
+      assert.ok(green.invulnerable);
+      assert.notEqual(green.torso.collisionGroups(), initialGroup);
+      assert.ok(!punch().some(report => report.defender === 0));
+      for (let i = 0; i < 565 && green.special?.phase !== 'land'; i++) match.step(idle, false);
+      assert.equal(green.special?.phase, 'land');
+      assert.ok(!punch().some(report => report.defender === 0));
+      assert.equal(green.hp, green.stats.maxHp);
+      assert.equal(match.techniques.charge, 0);
+      assert.equal(green.guardStunned, false);
+      for (let i = 0; i < 40 && green.special; i++) match.step(idle, false);
+      assert.equal(green.invulnerable, false);
+      assert.equal(green.torso.collisionGroups(), initialGroup);
+      for (const shield of green.arms) {
+        shield.extension = 0.9;
+        for (const { link } of shield.links) {
+          link.setTranslation(position(link.translation()).setX(shield.side * 1.5), true);
+          link.setLinvel(new Vector3(), true);
+        }
+      }
+      const reports = punch();
+      const hit = reports.find(report => report.type === 'hit' && report.defender === 0);
+      assert.ok(hit && hit.dashAttack === dash, `hit after landing, dash=${dash}, reports=${JSON.stringify(reports)}`);
+      assert.ok(green.hp < green.stats.maxHp && match.techniques.charge > 0);
+    } finally { match.free(); }
+  }
 });
 
 test('Super Fly keeps both fists in front and spins clockwise in the current view plane', () => {
@@ -448,10 +512,32 @@ test('Super Fly keeps both fists in front and spins clockwise in the current vie
   } finally { match.free(); }
 });
 
-test('Green Pple normal head hits deal less damage and travel much less than before', () => {
+test('a CPU Green Pple has 115 HP and uses the same invulnerable Super Fly', () => {
+  const green = CHARACTERS[1];
+  const match = newMatch(() => 0.5, { opponent: green });
+  const [player, cpu] = match.fighters;
+  try {
+    assert.equal(player.hp, 100);
+    assert.equal(cpu.hp, green.stats.maxHp);
+    match.gauges[1].fill();
+    for (let i = 0; i < 100 && !match.specialIntro; i++) match.step(idle);
+    assert.equal(match.specialIntro?.fighterId, 1);
+    finishIntro(match);
+    match.step(idle);
+    assert.equal(cpu.special?.phase, 'rise');
+    assert.equal(cpu.invulnerable, true);
+    assert.equal(player.invulnerable, false);
+    for (let i = 0; i < 570 && cpu.special; i++) match.step(idle);
+    assert.equal(cpu.special, null);
+    assert.equal(cpu.invulnerable, false);
+  } finally { match.free(); }
+});
+
+test('Green Pple gains damage without increasing normal knockback', () => {
   const current = CHARACTERS[1];
-  const previous = { ...current, stats: { ...current.stats, power: 0.82, knockback: 0.89, normalKnockback: undefined } };
-  const results = [previous, current].map(opponent => {
+  const previous = { ...current, stats: { ...current.stats, power: 0.64 } };
+  const standardForce = { ...current, stats: { ...current.stats, normalKnockback: 1 } };
+  const results = [previous, current, standardForce].map(opponent => {
     const match = newMatch(() => 0.5, { opponent });
     const [target, attacker] = match.fighters;
     try {
@@ -471,16 +557,18 @@ test('Green Pple normal head hits deal less damage and travel much less than bef
       strike.extension = 0.78;
       const hit = match.step(idle, false).find(report => report.type === 'hit' && report.defender === 0);
       assert.ok(hit && !hit.blocked && !hit.special);
+      assert.equal(strike.attackAttempt.hit, true);
       const speed = target.body.linvel().z;
       stepFor(match, 0.25);
       return { hit, speed, distance: fighterPosition(target).z - origin.z };
     } finally { match.free(); }
   });
-  const [before, after] = results;
-  assert.ok(before.hit.launched && !after.hit.launched);
+  const [before, after, standard] = results;
+  assert.ok(standard.hit.launched && !after.hit.launched);
   assert.ok(Math.abs(after.hit.damage / before.hit.damage - current.stats.power / previous.stats.power) < 1e-9);
-  assert.ok(after.speed > 0 && after.speed < before.speed * 0.30);
-  assert.ok(after.distance > 0 && after.distance < before.distance * 0.35);
+  assert.equal(after.hit.force, before.hit.force);
+  assert.equal(after.speed, before.speed);
+  assert.ok(after.distance > 0 && after.distance < standard.distance * 0.35);
 });
 
 test('Super Fly sweeps the glove and arm between physics steps, with one hit per use', () => {
@@ -770,7 +858,7 @@ test('big impact cannot keep the right arm locked against a corner', () => {
   } finally { match.free(); }
 });
 
-test('Green Pple extends more slowly and limits the speed of a swung glove', () => {
+test('Green Pple extends and retracts faster while keeping the same long reach and swing cap', () => {
   const measure = character => {
     const match = newMatch(() => 0.25, { practice: true, character });
     const [player] = match.fighters;
@@ -780,16 +868,23 @@ test('Green Pple extends more slowly and limits the speed of a swung glove', () 
       stepFor(match, 0.10, controls);
       const arm = player.arms[0];
       const extension = arm.extension;
+      assert.equal(player.hp, character.stats.maxHp);
       stepFor(match, 0.36, controls);
       const glove = armTip(arm);
+      const reach = position(glove.link.translation()).distanceTo(shoulderPosition(player, arm));
       glove.link.setLinvel({ x: 70, y: 0, z: 0 }, true);
       match.step({ ...controls, yaw: 1.4 }, false);
-      return { extension, speed: glove.velocity.length() };
+      const speed = glove.velocity.length();
+      stepFor(match, 0.08, { ...idle, cancelDash: true });
+      assert.equal(arm.grip, null);
+      return { extension, speed, reach, remaining: arm.extension };
     } finally { match.free(); }
   };
   const yellow = measure(CHARACTERS[0]);
   const green = measure(CHARACTERS[1]);
-  assert.ok(green.extension < yellow.extension * 0.74);
+  const old = measure({ ...CHARACTERS[1], stats: { ...CHARACTERS[1].stats, extensionSpeed: 0.68, returnSpeed: 1 } });
+  assert.ok(green.extension > old.extension * 1.25 && green.extension < yellow.extension);
+  assert.ok(green.remaining < old.remaining * 0.8 && green.reach > yellow.reach);
   assert.ok(green.speed <= 18.01 && yellow.speed > green.speed + 8);
 });
 

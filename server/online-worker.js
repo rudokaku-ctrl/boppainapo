@@ -48,7 +48,9 @@ export default {
     const origin = request.headers.get('Origin');
     const local = ['localhost', '127.0.0.1'].includes(url.hostname)
       && /^http:\/\/(localhost|127\.0\.0\.1):5173$/.test(origin ?? '');
-    if (origin !== LAN_PUBLIC_ORIGIN && !local) return error(403, 'ゲームのページから接続してください。');
+    if (!origin || (origin !== LAN_PUBLIC_ORIGIN && origin !== env.PAGES_ORIGIN && !local)) {
+      return error(403, 'ゲームのページから接続してください。');
+    }
     const headers = {
       'Access-Control-Allow-Origin': origin,
       'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',

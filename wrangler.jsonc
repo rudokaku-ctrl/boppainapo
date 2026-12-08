@@ -2,6 +2,8 @@
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "boppainapo-online",
   "main": "server/online-worker.js",
+  "workers_dev": true,
+  "preview_urls": false,
   "compatibility_date": "2026-06-22",
   "build": { "command": "node scripts/build-worker-physics.mjs", "watch_dir": ["server", "src", "scripts/build-worker-physics.mjs"] },
   "alias": { "@dimforge/rapier3d-compat": "./.wrangler/rapier/rapier.mjs" },

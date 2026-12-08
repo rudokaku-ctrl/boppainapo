@@ -29,7 +29,7 @@ export class OnlineRoom extends DurableObject {
     ctx.blockConcurrencyWhile(async () => {
       const saved = await ctx.storage.get('room');
       if (!saved) return;
-      if (saved.phase !== 'lobby' || saved.expires <= Date.now()) {
+      if (!['lobby', 'result'].includes(saved.phase) || saved.expires <= Date.now()) {
         // An isolate restart cannot resume a live Rapier world. Close cleanly rather than starting it over.
         await this.end(0, 'server');
         return;
@@ -40,15 +40,15 @@ export class OnlineRoom extends DurableObject {
         const { seat, token } = socket.deserializeAttachment() ?? {};
         if (peers[seat]?.token === token) peers[seat].socket = socket;
       }
-      this.room = { ...saved, peers, eventId: 0 };
+      this.room = { eventId: 0, ...saved, peers };
     });
   }
 
   async save() {
-    const { id, kind, phase, expires, peers } = this.room;
-    await this.ctx.storage.put('room', { id, kind, phase, expires, peers: peers.map(peer => peer && {
+    const { id, kind, phase, expires, eventId, peers } = this.room;
+    await this.ctx.storage.put('room', { id, kind, phase, expires, eventId, peers: peers.map(peer => peer && {
       seat: peer.seat, ticket: peer.ticket, ticketUntil: peer.ticketUntil, token: peer.token,
-      ready: peer.ready, character: peer.character?.id ?? null,
+      ready: peer.ready, rematch: peer.rematch, character: peer.character?.id ?? null,
     }) });
     await this.ctx.storage.setAlarm(expires);
   }
@@ -142,7 +142,7 @@ export class OnlineRoom extends DurableObject {
     }
     const previous = room.phase;
     this.duel.receive(room, peer, message, now, detail => send(socket, { type: 'error', message: detail }));
-      if (room.phase === 'play' && previous !== 'play') {
+    if (room.phase === 'play' && previous !== 'play') {
       room.expires = now + MATCH_LIFETIME;
       await this.save();
       this.startTimer();
@@ -154,7 +154,7 @@ export class OnlineRoom extends DurableObject {
         this.stopTimer();
       }
       if (previous !== 'lobby' || message.type === 'ready' || message.type === 'select') await this.save();
-    }
+    } else if (room.phase === 'result' && message.type === 'rematch') await this.save();
   }
 
   startTimer() {
@@ -176,6 +176,14 @@ export class OnlineRoom extends DurableObject {
       catch (cause) {
         console.error('Online duel stopped', cause);
         void this.end(0, 'server');
+      }
+      if (room.phase === 'result' && this.room === room) {
+        this.stopTimer();
+        this.duel.event(room, 'idle');
+        room.match.free();
+        room.match = room.replay = null;
+        room.expires = now + ROOM_WAIT;
+        void this.save().catch(cause => console.error('Could not save result lobby', cause));
       }
     }, 8);
   }

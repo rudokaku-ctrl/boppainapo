@@ -1,0 +1,38 @@
+name: Deploy game to Cloudflare
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloudflare-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - name: Deploy and verify Cloudflare production
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          if [[ -z "$CLOUDFLARE_ACCOUNT_ID" || -z "$CLOUDFLARE_API_TOKEN" ]]; then
+            echo '::notice::Cloudflare deploy skipped. Configure CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN.'
+            echo 'Cloudflare deploy skipped. Configure the two repository secrets and run this workflow again.' >> "$GITHUB_STEP_SUMMARY"
+          else
+            npm run deploy:cloudflare
+          fi

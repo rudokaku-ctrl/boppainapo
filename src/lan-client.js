@@ -38,7 +38,7 @@ export function connectLan(origin, type, id, receive, onClose, token, clockOffse
     else if (online && connected && !clockSync) {
       if (socket.readyState === WebSocket.OPEN) socket.send('heartbeat');
     } else ping();
-  }, 750);
+  }, online ? 1800 : 750);
   socket.addEventListener('open', () => {
     ping();
     if (!online) send(type, { id, version: LAN_VERSION, token });

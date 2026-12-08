@@ -19,6 +19,7 @@
     "lan-server": "node scripts/lan-server.mjs",
     "online-dev": "wrangler dev --port 8787",
     "online-deploy": "wrangler deploy",
-    "test:online": "node --test scripts/online.integration.mjs"
+    "test:online": "node --test scripts/online.integration.mjs",
+    "deploy:cloudflare": "node scripts/deploy-cloudflare.mjs"
   }
 }

@@ -39,5 +39,8 @@ const onlineOrigin = parseOnlineOrigin(process.env.BOP_ONLINE_ORIGIN);
 const entry = html.replace('name="bop-online-origin" content=""', `name="bop-online-origin" content="${onlineOrigin}"`)
   .replace('</head>', '  <script type="importmap">' + JSON.stringify({ imports }) + '</script>\n</head>')
   .replaceAll('"/src/', '"./' + assetPath + '/game/');
-await writeFile(resolve('dist/index.html'), entry);
+await Promise.all([
+  writeFile(resolve('dist/index.html'), entry),
+  writeFile(resolve('dist/_headers'), '/\n  Cache-Control: no-cache\n\n/assets/*\n  Cache-Control: public, max-age=31536000, immutable\n'),
+]);
 console.log('Browser build ready in dist/');

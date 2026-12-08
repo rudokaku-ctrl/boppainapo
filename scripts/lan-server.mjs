@@ -7,9 +7,11 @@ import { newMatch, preparePhysics, STEP } from '../src/physics.js';
 import { idleInput, LAN_PORT, LAN_PUBLIC_ORIGIN, LAN_VERSION, snapshot, validRoomCode } from '../src/lan-state.js';
 import { createDuel } from '../server/duel.js';
 import { lanInterfaces, startDiscovery } from './lan-discovery.mjs';
+import { CLOUDFLARE_PAGES_ORIGIN } from '../src/public-origins.js';
 const reconnectWindow = 15_000;
 
-export async function startLanServer({ port = LAN_PORT, host = '0.0.0.0', makeMatch = newMatch, debug = false } = {}) {
+export async function startLanServer({ port = LAN_PORT, host = '0.0.0.0', makeMatch = newMatch, debug = false,
+  pagesOrigin = CLOUDFLARE_PAGES_ORIGIN } = {}) {
   await preparePhysics();
   const ips = [...new Set(lanInterfaces().map(entry => entry.address))];
   const rooms = new Map();
@@ -31,13 +33,14 @@ export async function startLanServer({ port = LAN_PORT, host = '0.0.0.0', makeMa
     room.peers.forEach(other => {
       if (!other || other === peer) return;
       send(other.socket, { type: 'disconnected', seat: peer.seat, reason });
-      other.socket.close(1000, 'Room closed');
+      other.socket?.close(1000, 'Room closed');
     });
   }
 
   server.on('upgrade', (request, socket, head) => {
     const origin = request.headers.origin;
-    const allowedOrigin = origin === LAN_PUBLIC_ORIGIN || /^http:\/\/(localhost|127\.0\.0\.1):5173$/.test(origin ?? '');
+    const allowedOrigin = origin === pagesOrigin || origin === LAN_PUBLIC_ORIGIN
+      || /^http:\/\/(localhost|127\.0\.0\.1):5173$/.test(origin ?? '');
     if (request.url !== '/lan' || !allowedOrigin || wss.clients.size >= 32) { socket.destroy(); return; }
     wss.handleUpgrade(request, socket, head, ws => wss.emit('connection', ws, request.socket.remoteAddress));
   });
@@ -160,8 +163,13 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const port = Number(process.env.BOP_LAN_PORT ?? LAN_PORT);
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('BOP_LAN_PORT: 1–65535');
   try {
-    const server = await startLanServer({ port, debug: process.env.BOP_LAN_DEBUG === '1' });
-    console.log(`ホスト・ゲスト共通: ${LAN_PUBLIC_ORIGIN}/boppainapo/`);
+    const pagesOrigin = process.env.BOP_LAN_ORIGIN ?? CLOUDFLARE_PAGES_ORIGIN;
+    if (new URL(pagesOrigin).origin !== pagesOrigin || !pagesOrigin.startsWith('https://')) {
+      throw new Error('BOP_LAN_ORIGIN must be an HTTPS origin.');
+    }
+    const server = await startLanServer({ port, pagesOrigin, debug: process.env.BOP_LAN_DEBUG === '1' });
+    console.log(`Cloudflare Pages: ${pagesOrigin}/`);
+    console.log(`GitHub Pages: ${LAN_PUBLIC_ORIGIN}/boppainapo/`);
     console.log(`接続できない場合のホストIP: ${server.ips.join(', ') || '未検出'} (TCP ${server.port})`);
   } catch (error) {
     console.error(`LANサーバーを起動できませんでした (${error.code ?? error.message})。ポート ${port} を確認してください。`);

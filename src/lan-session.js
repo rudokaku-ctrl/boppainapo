@@ -7,6 +7,7 @@ import { onlineOrigin, onlineRequest, queueTicket } from './online-client.js';
 export function createLanSession({ onLobby, onStart, onCombat, onIntro, onKo, onScore, onVictory, onPause, onRoster,
   onDisconnect, onInterrupted, onWaiting }) {
   let debug, connection, replica, seat = 0, nextInput = 0;
+  let sentInput, sentAt = 0;
   let startAt = 0, waiting = false;
   let phase = 'waiting', appliedInput, displayedInput;
   let endpoint, reconnectTimer, reconnectUntil = 0;
@@ -90,6 +91,7 @@ export function createLanSession({ onLobby, onStart, onCombat, onIntro, onKo, on
         phase = message.pausedBy === null ? 'battle' : 'paused';
         onPause(message.pausedBy === null ? null : message.pausedBy === seat ? 'own' : 'peer');
         nextInput = 0;
+        sentInput = undefined;
         break;
       case 'connected': {
         endpoint.token = message.token;
@@ -133,6 +135,7 @@ export function createLanSession({ onLobby, onStart, onCombat, onIntro, onKo, on
         replica.push(message.state, performance.now(), true);
         startAt = message.startAt;
         nextInput = 0;
+        sentInput = undefined;
         appliedInput = displayedInput = undefined;
         phase = 'countdown';
         menu.hidden = true;
@@ -172,8 +175,9 @@ export function createLanSession({ onLobby, onStart, onCombat, onIntro, onKo, on
         break;
       case 'score': phase = 'set-result'; onScore(message); break;
       case 'victory': phase = 'match-end'; onVictory(message); break;
+      case 'idle': if (online) connection.clock(false); break;
       case 'pause': phase = 'paused'; replica.render(performance.now()); onPause(message.seat === seat ? 'own' : 'peer'); break;
-      case 'resume': phase = 'battle'; onPause(null); break;
+      case 'resume': phase = 'battle'; sentInput = undefined; onPause(null); break;
       case 'roster': phase = 'selection'; if (online) connection.clock(false); onRoster(); break;
     }
   }
@@ -319,8 +323,13 @@ export function createLanSession({ onLobby, onStart, onCombat, onIntro, onKo, on
     input(input, immediate = false) {
       const now = performance.now();
       if (!started() || (!immediate && now < nextInput)) return;
+      if (online && !immediate && !input.cancelDash && !input.special && sentInput && now - sentAt < 220
+        && input.held.every((held, i) => held === sentInput.held[i])
+        && Math.abs(input.yaw - sentInput.yaw) < 0.004 && Math.abs(input.pitch - sentInput.pitch) < 0.004) return;
       connection.input(input);
-      nextInput = now + INPUT_INTERVAL;
+      sentInput = input;
+      sentAt = now;
+      nextInput = now + (online ? 34 : INPUT_INTERVAL);
       return true;
     },
   };

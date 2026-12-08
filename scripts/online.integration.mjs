@@ -6,7 +6,7 @@ import { WebSocket } from 'ws';
 import { LAN_VERSION } from '../src/lan-state.js';
 
 const endpoint = process.env.BOP_TEST_WORKER ?? 'http://127.0.0.1:8787';
-const origin = 'http://127.0.0.1:5173';
+const origin = process.env.BOP_TEST_SITE_ORIGIN ?? 'http://127.0.0.1:5173';
 const sockets = new Set();
 const headers = { Origin: origin, 'X-Game-Version': String(LAN_VERSION) };
 
@@ -40,6 +40,25 @@ function connect(reservation) {
 }
 
 test.afterEach(() => { for (const socket of sockets) socket.close(1000); });
+
+test('production smoke: Pages origin can start a two-player room', async () => {
+  const created = await api('rooms');
+  assert.equal(created.status, 201);
+  const host = connect(created.data);
+  await host.opened;
+  assert.equal((await host.get('connected')).seat, 0);
+  const joined = await api(`rooms/${created.data.id}/join`);
+  assert.equal(joined.status, 200);
+  const guest = connect(joined.data);
+  await guest.opened;
+  assert.equal((await guest.get('connected')).seat, 1);
+  host.send('ready', { character: 'green-pple' });
+  guest.send('ready', { character: 'red-palun' });
+  assert.deepEqual(await host.get('start'), await guest.get('start'));
+  await guest.get('state', message => message.state.time > 0.1);
+  guest.send('leave');
+  assert.equal((await host.get('disconnected')).seat, 1);
+});
 
 test('manual room limits, authoritative inputs, dash, disconnect and reconnection', async () => {
   assert.equal((await api('rooms/123/join')).status, 400);

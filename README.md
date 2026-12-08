@@ -12,16 +12,24 @@ PC・スマートフォン・タブレットのブラウザで遊べる一人称
 
 - ローカル開発では `npm install` のあと、一方のターミナルで `npm run online-dev`、もう一方で `npm run dev -- --host 127.0.0.1 --port 5173 --strictPort` を起動します。
 - 2つのブラウザで `http://127.0.0.1:5173/` を開きます。部屋作成・番号参加とランダムマッチを確認できます。サーバーが起動している間に `npm run test:online` で接続テストも実行できます。
-- 本番では Cloudflare に `npx wrangler login` でサインインして `npm run online-deploy` を実行し、出力された HTTPS オリジンを GitHub リポジトリ変数 `BOP_ONLINE_ORIGIN` に設定します。GitHub Actions の Pages ワークフローを再実行すると、公開版から WSS で接続できます。変数が空の場合、オンラインメニューに未設定の案内を表示します。
-- Cloudflare の認証情報はローカルの Wrangler または CI シークレットで管理します。Deploy 時の Worker URL は公開設定値です。
+部屋用の Durable Object が LAN と共通の物理・対戦処理で結果を確定します。部屋の待機中と試合結果の表示中は WebSocket Hibernation を使い、対戦中は固定タイムステップで物理を更新します。入室券は35秒間有効で一度だけ使えます。試合中の一時切断は15秒間再接続できます。サーバー自体の再起動で試合が失われた場合は、終了を通知します。部屋は待機10分・試合30分で期限切れになります。
 
-部屋用の Durable Object が LAN と共通の物理・対戦処理で結果を確定します。待機中は WebSocket Hibernation を使い、対戦中は同じ固定タイムステップで物理を更新します。入室券は35秒間有効で一度だけ使えます。試合中の一時切断は15秒間再接続できます。サーバー自体の再起動で試合が失われた場合は、終了を通知します。部屋は待機10分・試合30分で期限切れになります。
+## Cloudflare への自動デプロイ
+
+1. Cloudflare ダッシュボードの **Workers & Pages** で Workers Free を選び、アカウントの `workers.dev` サブドメインを設定します。
+2. 同じアカウントを対象とするカスタム API トークンを作ります。アカウント権限で **Workers Scripts** と **Cloudflare Pages** に **Edit** を付けます。
+3. GitHub リポジトリの **Settings → Secrets and variables → Actions** で、アカウントIDを `CLOUDFLARE_ACCOUNT_ID`、トークンを `CLOUDFLARE_API_TOKEN` として登録します。
+4. **Actions → Deploy game to Cloudflare → Run workflow** で初回公開します。以降は `main` への反映で自動実行されます。完了すると実行結果の **Summary** にプレイ用の Pages URL と Worker の URL が表示されます。
+
+ワークフローはテストとビルドを実行し、Worker と SQLite Durable Objects を公開してから、その接続先を埋め込んだサイトを Pages に公開します。公開後に、ページ・ゲームのモジュールと、WebSocketで2人が対戦を開始できることまで確認します。初回は Pages の Direct Upload プロジェクトを自動作成します。手元で同じ手順を使う場合は、認証情報を環境変数に設定して `npm run deploy:cloudflare` を実行します。
+
+無料プランの Durable Objects には、1日あたり100,000リクエストと13,000 GB秒の実行時間の上限があります。超過した操作は翌日のリセットまで失敗します。リセットは日本時間の午前9時です。[Cloudflare Durable Objects の料金と上限](https://developers.cloudflare.com/durable-objects/platform/pricing/)
 
 ## 同じWi-Fiでローカル対戦
 
 1. ホストPCとゲスト端末を同じWi-Fiに接続します。端末間通信が分離されるゲスト用SSIDは避けてください。
 2. ホストPCでリポジトリを開き、初回は `npm ci` を実行します。続けて `npm run lan-server` を実行し、その端末を開いたままにします。
-3. ホストは[本家のゲーム](https://rudokaku-ctrl.github.io/boppainapo/)を開き、「ローカル対戦」で好きな4桁の数字を入力し、「ホストとして部屋を作る」を押します。`0123` のように先頭を0にできます。
+3. ホストは起動ログのゲームURLを開き、「ローカル対戦」で好きな4桁の数字を入力し、「ホストとして部屋を作る」を押します。`0123` のように先頭を0にできます。Cloudflare Pages の公開先が既定の `boppainapo.pages.dev` と異なる場合は、そのHTTPSオリジンを `BOP_LAN_ORIGIN` に設定してサーバーを起動します。
 4. ゲストも同じページの「ローカル対戦」を開き、ホストと同じ4桁を入力して「部屋に参加する」を押します。ブラウザがローカルネットワークへのアクセスを求めたら許可してください。公開ページからの接続には、この権限に対応する最新版のChromeなどが必要です。
 5. 両者がキャラクターを選んで「準備完了」を押すと開始します。同じキャラクターも選べます。3セット先取後、双方が「再戦」を押すと同じ組み合わせで再開します。
 

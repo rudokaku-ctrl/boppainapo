@@ -694,43 +694,58 @@ test('only the third-level right punch passes either single guard, while two arm
   }
 });
 
-test('a tackle charges, hits a guarding arm once, and resumes normal movement', () => {
-  const match = newMatch(() => 0.92, { character: CHARACTERS[2] });
-  const [player, cpu] = match.fighters;
-  try {
-    slide(player, 0, -2.15);
-    fillGauge(match);
-    const at = fighterPosition(player);
-    const opponent = fighterPosition(cpu);
-    slide(cpu, at.x - opponent.x, at.z - 2.72 - opponent.z);
-    prepareSpecial(match);
-    const phases = new Set();
-    const hits = [];
-    let forward = 0;
-    for (let frame = 0; frame < 180; frame++) {
-      const reports = match.step({ ...idle,
-        yaw: frame === 0 ? 0 : Math.PI / 2, held: [true, true] }, false);
-      for (const report of reports) if (report.type === 'special') phases.add(report.phase);
-      if (player.special?.phase === 'dash') {
-        assert.equal(canAimFighter(player), true);
-        assert.deepEqual(player.arms.map(arm => arm.extension), [0, 0]);
-        assert.equal(player.special.direction.x, 0);
-        assert.equal(player.special.direction.z, -1);
-        forward = Math.max(forward, -player.body.linvel().z);
+test('Ultra Tackle pierces one arm, stops at two correctly aligned arms, and resolves once', () => {
+  for (const mode of ['one', 'both', 'away', 'broken', 'cpu']) {
+    const match = newMatch(() => 0.5, { character: CHARACTERS[2] });
+    const [player, cpu] = match.fighters;
+    try {
+      slide(player, 0, -2.15);
+      fillGauge(match);
+      const at = fighterPosition(player);
+      const opponent = fighterPosition(cpu);
+      slide(cpu, at.x - opponent.x, at.z - 2.72 - opponent.z);
+      prepareSpecial(match);
+      const phases = new Set();
+      if (mode === 'away') cpu.body.setRotation(new Quaternion(), true);
+      const contacts = [];
+      let forward = 0;
+      for (let frame = 0; frame < 180; frame++) {
+        if (mode === 'broken' && frame === 35) cpu.guardBreak = { since: match.time, until: match.time + 0.30, yaw: Math.PI };
+        const rival = { ...idle, yaw: mode === 'away' ? 0 : Math.PI, pitch: mode === 'one' ? 0.48 : 0,
+          held: mode === 'one' && frame >= 27 ? [true, false] : idle.held };
+        const reports = match.step({ ...idle,
+          yaw: frame === 0 ? 0 : Math.PI / 2, held: [true, true] }, mode === 'cpu', mode === 'cpu' ? null : rival);
+        for (const report of reports) if (report.type === 'special') phases.add(report.phase);
+        if (player.special?.phase === 'dash') {
+          assert.equal(canAimFighter(player), true);
+          assert.deepEqual(player.arms.map(arm => arm.extension), [0, 0]);
+          assert.equal(player.special.direction.x, 0);
+          assert.equal(player.special.direction.z, -1);
+          forward = Math.max(forward, -player.body.linvel().z);
+        }
+        contacts.push(...reports.filter(report => ['hit', 'guard'].includes(report.type) && report.attack === 'tackle'));
+        if (frame > 0 && !player.special) break;
       }
-      hits.push(...reports.filter(report => report.type === 'hit' && report.attack === 'tackle'));
-      if (frame > 0 && !player.special) break;
-    }
-    assert.deepEqual([...phases], ['windup', 'dash', 'recover']);
-    assert.equal(hits.length, 1);
-    assert.ok(hits[0].guardContact && hits[0].piercesGuard);
-    assert.equal(cpu.hp, 100 - hits[0].damage);
-    assert.equal(match.techniques.charge, 0);
-    assert.equal(player.special, null);
-    const delta = fighterPosition(player).sub(at);
-    assert.ok(forward > 6 && delta.z < 0 && Math.abs(delta.x) < 0.34, `speed ${forward}; delta ${delta.toArray()}`);
-    assert.equal(player.grounded, true);
-  } finally { match.free(); }
+      assert.deepEqual([...phases], ['windup', 'dash', 'recover']);
+      assert.equal(contacts.length, 1, mode);
+      const contact = contacts[0];
+      const defended = mode === 'both' || mode === 'cpu';
+      assert.equal(contact.type, defended ? 'guard' : 'hit', mode);
+      if (mode === 'one') assert.ok(contact.guardContact && contact.piercesGuard);
+      if (mode === 'away' || mode === 'broken') assert.equal(contact.piercesGuard, false);
+      assert.equal(cpu.hp, defended ? 100 : 100 - contact.damage);
+      assert.equal(match.gauges[1].charge, 4);
+      if (defended) {
+        assert.ok(contact.launched && contact.strong);
+        assert.equal(cpu.guardHits, 1);
+      }
+      assert.equal(match.techniques.charge, 0);
+      assert.equal(player.special, null);
+      const delta = fighterPosition(player).sub(at);
+      assert.ok(forward > 6 && delta.z < 0 && Math.abs(delta.x) < 0.34, `speed ${forward}; delta ${delta.toArray()}`);
+      assert.equal(player.grounded, true);
+    } finally { match.free(); }
+  }
 });
 
 test('big impact cannot keep the right arm locked against a corner', () => {

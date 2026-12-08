@@ -107,9 +107,16 @@
       <footer class="select-footer">
         <div id="character-roster" role="group" aria-label="キャラクター一覧"></div>
         <div class="select-actions">
-          <label id="cpu-choice" hidden>対戦相手（CPU）
-            <select id="cpu-character"></select>
-          </label>
+          <div id="cpu-choice" hidden>
+            <label>対戦相手（CPU）<select id="cpu-character"></select></label>
+            <label>難易度
+              <select id="cpu-difficulty">
+                <option value="beginner">初心者</option>
+                <option value="standard" selected>標準</option>
+                <option value="advanced">上級</option>
+              </select>
+            </label>
+          </div>
           <button id="select-start" type="button" disabled></button>
         </div>
       </footer>

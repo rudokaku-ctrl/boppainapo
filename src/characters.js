@@ -19,6 +19,7 @@ export const CHARACTERS = [
       extensionSpeed: 0.68, armSpeedLimit: 18, armTurnRate: 9, armDamping: 1.32 }),
   fighter('red-palun', 'レッドパルン', '重量型', 3, '#ff8679',
     { id: 'tackle', name: 'ウルトラタックル', icon: '»', grounded: true,
+      guardPierce: 1, guardAngle: 52, guardForce: 20,
       clash: { enabled: true, windup: 0.30, start: 0, duration: 0.53, angle: 55, stun: 0.32, push: 1.2,
         allowHit: false, color: 0xff8755, tone: 420 } },
     { size: [1.22, 1.15, 1.16], reach: 1.02, armWidth: 1.16, power: 1.26, knockback: 1.20,

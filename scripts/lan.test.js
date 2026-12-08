@@ -412,6 +412,53 @@ test('LAN peers receive the same Super Fly arm pose and authoritative hit', { ti
   } finally { await server.close(); }
 });
 
+test('both LAN seats see Ultra Tackle blocked by two arms and trigger the third guard break once', { timeout: 15_000 }, async () => {
+  const server = await startLanServer({ port: 0, host: '127.0.0.1', makeMatch(random, options) {
+    const match = newMatch(random, options);
+    const [attacker, defender] = match.fighters;
+    for (const [fighter, z] of [[attacker, 0], [defender, -2.72]]) {
+      const shift = new Vector3(0, 0, z - fighter.body.translation().z);
+      for (const body of [fighter.body, ...fighter.arms.flatMap(arm => arm.links.map(part => part.link))]) {
+        body.setTranslation(new Vector3().copy(body.translation()).add(shift), true);
+      }
+    }
+    match.gauges[0].fill();
+    const step = match.step;
+    match.step = (input, ...rest) => {
+      if (attacker.special?.phase === 'windup') {
+        defender.guardHits = 2;
+        defender.lastGuardAt = match.time;
+      }
+      return step(input, ...rest);
+    };
+    return match;
+  } });
+  const origin = `http://127.0.0.1:${server.port}`;
+  const host = client(origin, LAN_PUBLIC_ORIGIN), guest = client(origin, LAN_PUBLIC_ORIGIN);
+  try {
+    await Promise.all([host.open, guest.open]);
+    host.send('create', { version: LAN_VERSION, id: '2071' });
+    await host.get('connected');
+    guest.send('join', { version: LAN_VERSION, id: '2071' });
+    await guest.get('connected');
+    host.send('ready', { character: 'red-palun' });
+    guest.send('ready', { character: 'yellow-piner' });
+    await host.get('state', event => event.state.time > 0.35);
+    host.send('input', { ...idleInput(), sequence: 1, special: true });
+    const guard = await host.get('combat', event => event.report.attack === 'tackle' && event.report.type === 'guard');
+    assert.deepEqual(await guest.get('combat', event => event.eventId === guard.eventId), guard);
+    const broken = await host.get('combat', event => event.report.type === 'guard-break');
+    assert.deepEqual(await guest.get('combat', event => event.eventId === broken.eventId), broken);
+    assert.equal(guard.report.attackId, broken.report.attackId);
+    assert.equal(broken.state.fighters[1].hp, 100);
+    assert.equal(broken.state.fighters[1].charge, 4);
+    assert.ok(broken.state.fighters[1].guardBreak);
+    await host.get('state', event => event.state.time > broken.state.time + 0.38);
+    assert.equal(host.events.filter(event => event.type === 'combat' && event.report.type === 'guard-break').length, 1);
+    assert.ok(!host.events.some(event => event.type === 'combat' && event.report.attack === 'tackle' && event.report.type === 'hit'));
+  } finally { await server.close(); }
+});
+
 test('LAN publishes dash motion and both players’ rainbow punch events without changing their gauges', { timeout: 15_000 }, async () => {
   const server = await startLanServer({ port: 0, host: '127.0.0.1' });
   const origin = `http://127.0.0.1:${server.port}`;

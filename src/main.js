@@ -35,6 +35,7 @@ const characterStage = select('character-stage');
 const selectStart = select('select-start');
 const cpuChoice = select('cpu-choice');
 const cpuCharacter = select('cpu-character');
+const cpuDifficulty = select('cpu-difficulty');
 const secondary = select('secondary');
 const restart = select('restart');
 const chooseAgain = select('choose-again');
@@ -267,7 +268,7 @@ function clearInput() {
 
 function newRound(practice = false, character = DEFAULT_CHARACTER, keepSeries = false, opponent = null) {
   match?.free?.();
-  match = newMatch(Math.random, { practice, character, opponent });
+  match = newMatch(Math.random, { practice, character, opponent, difficulty: cpuDifficulty.value });
   resetRoundView(practice, character, keepSeries);
 }
 

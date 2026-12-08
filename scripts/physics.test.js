@@ -1182,30 +1182,94 @@ test('CPU approaches on planted fists and can start a fight', () => {
   }
 });
 
-test('CPU retracts a committed arm when a glove is on course to hit its body', () => {
-  function extension(approaching) {
-    const match = newMatch(seeded());
+test('CPU reacts to visible glove motion with a delay and guards on the incoming side', () => {
+  function response(difficulty, side, approaching) {
+    const match = newMatch(() => 0.5, { difficulty });
     const [player, cpu] = match.fighters;
     try {
       stepFor(match, input(), 0.55);
       const fist = armTip(player.arms[0]).link;
-      const target = cpu.torso.translation();
-      player.arms[0].extension = 0.8;
-      fist.setTranslation({ x: target.x, y: target.y + 0.25, z: target.z + 1.25 }, true);
-      fist.setLinvel({ x: 0, y: 0, z: approaching ? -9 : 9 }, true);
-      cpu.arms[0].extension = 0.74;
-      cpu.arms[0].holding = true;
-      match.step(input());
-      return { phase: cpu.arms[0].phase, length: cpu.arms[0].extension,
-        opposite: cpu.arms[1].phase };
+      for (let frame = 0; frame < 27; frame++) {
+        const target = cpu.torso.translation();
+        player.arms[0].extension = 0.8;
+        fist.setTranslation({ x: target.x + (side ? -0.49 : 0.49), y: target.y + 0.25, z: target.z + 1.15 }, true);
+        fist.setLinvel({ x: 0, y: 0, z: approaching ? -8 : 8 }, true);
+        cpu.arms.forEach(arm => { arm.extension = 0; arm.phase = 'guard'; });
+        match.step(input());
+        if (cpu.arms.some(arm => arm.phase === 'return')) {
+          assert.equal(cpu.arms[side].phase, 'return');
+          assert.notEqual(cpu.arms[1 - side].phase, 'return');
+          return frame;
+        }
+      }
+      return Infinity;
     } finally { match.free(); }
   }
-  const guard = extension(true);
-  const retreating = extension(false);
-  assert.equal(guard.phase, 'return');
-  assert.equal(guard.opposite, 'return');
-  assert.ok(guard.length < 0.74);
-  assert.notEqual(retreating.opposite, 'return');
+  const advanced = response('advanced', 0, true);
+  const beginner = response('beginner', 1, true);
+  assert.ok(advanced > 0 && advanced < beginner && Number.isFinite(beginner));
+  assert.equal(response('standard', 0, false), Infinity);
+});
+
+test('CPU follows a closing dash with an attack and retreats from danger without dashing into the wall', () => {
+  for (const mode of ['approach', 'retreat', 'wall']) {
+    const match = newMatch(() => 0.2, { difficulty: 'advanced' });
+    const [player, cpu] = match.fighters;
+    try {
+      stepFor(match, input(), 0.9);
+      const distance = mode === 'approach' ? 4.6 : 1.52;
+      const cpuZ = mode === 'wall' ? -4.53 : -distance / 2;
+      for (const [fighter, z] of [[player, cpuZ + distance], [cpu, cpuZ]]) {
+        const delta = new Vector3(0, 0, z - fighter.body.translation().z);
+        for (const body of [fighter.body, ...fighter.arms.flatMap(arm => arm.links.map(({ link }) => link))]) {
+          body.setTranslation(pos(body).add(delta), true);
+          body.setLinvel(new Vector3(), true);
+        }
+      }
+      if (mode !== 'approach') cpu.hp = 24;
+      const events = [];
+      for (let i = 0; i < 170; i++) events.push(...match.step(input()).filter(report => report.fighterId === 1));
+      const dashes = events.filter(report => report.type === 'dash-start');
+      assert.equal(dashes.length, 1);
+      const { direction } = dashes[0];
+      if (mode === 'approach') {
+        assert.ok(direction.z > 0.8);
+        const punch = events.find(report => report.type === 'dash-punch-start');
+        assert.ok(punch && events.some(report => report.type === 'dash-punch-trail' && report.attackId === punch.attackId));
+      } else {
+        assert.ok(mode === 'wall' ? Math.abs(direction.x) > 0.8 && Math.abs(direction.z) < 0.3 : direction.z < -0.8);
+        assert.ok(!events.some(report => report.type === 'dash-punch-start'));
+      }
+    } finally { match.free(); }
+  }
+});
+
+test('CPU uses horizontal swings on level ground and vertical swings against an opponent above', () => {
+  for (const height of [0, 0.86]) {
+    const match = newMatch(() => 0.2, { difficulty: 'advanced' });
+    const [player, cpu] = match.fighters;
+    try {
+      stepFor(match, input(), 0.9);
+      const distance = height ? 2.25 : 2.15;
+      for (const [fighter, y, z] of [[player, height, distance / 2], [cpu, 0, -distance / 2]]) {
+        const delta = new Vector3(0, y, z - fighter.body.translation().z);
+        for (const body of [fighter.body, ...fighter.arms.flatMap(arm => arm.links.map(({ link }) => link))]) {
+          body.setTranslation(pos(body).add(delta), true);
+          body.setLinvel(new Vector3(), true);
+        }
+      }
+      if (height) {
+        player.standing = player.grounded = false;
+        player.body.setBodyType(R.RigidBodyType.KinematicPositionBased, true);
+        player.body.setNextKinematicTranslation(player.body.translation());
+      } else player.body.setLinvel({ x: 0.9, y: 0, z: 0 }, true);
+      const hits = [];
+      for (let i = 0; i < 190; i++) {
+        hits.push(...match.step(input()).filter(report => report.type === 'hit' && report.attacker === 1));
+      }
+      assert.ok(hits.some(report => report.attack === (height ? 'slam' : 'hook')));
+    } finally { match.free(); }
+  }
 });
 
 test('the long-range CPU can attack from beyond the short-range fighter’s reach', () => {

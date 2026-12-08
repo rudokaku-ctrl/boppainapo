@@ -7,7 +7,8 @@ import { newMatch, preparePhysics, STEP } from '../src/physics.js';
 import { idleInput, LAN_PORT, LAN_PUBLIC_ORIGIN, LAN_VERSION, snapshot, validRoomCode } from '../src/lan-state.js';
 import { createDuel } from '../server/duel.js';
 import { lanInterfaces, startDiscovery } from './lan-discovery.mjs';
-import { CLOUDFLARE_PAGES_ORIGIN } from '../src/public-origins.js';
+
+const CLOUDFLARE_PAGES_ORIGIN = 'https://boppainapo.pages.dev';
 const reconnectWindow = 15_000;
 
 export async function startLanServer({ port = LAN_PORT, host = '0.0.0.0', makeMatch = newMatch, debug = false,

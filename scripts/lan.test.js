@@ -288,6 +288,34 @@ test('closer guarded punches push or launch farther without changing damage or c
   }
 });
 
+test('compact guards double horizontal impulse without changing charge, lift, or the launch threshold', async () => {
+  await preparePhysics();
+  for (const speed of [12, 27]) {
+    const results = [2.8, 1.08].map(separation => {
+      const match = newMatch(() => 0.25);
+      const [defender] = match.fighters;
+      try {
+        contact(match, speed, { guard: true, offset: -4, separation });
+        const event = match.step(idleInput(0), false).find(report => report.type === 'guard');
+        assert.ok(event, `guard should register at ${separation}`);
+        assert.equal(event.clinch, separation < 2);
+        const { x, y, z } = defender.body.linvel();
+        return { speed: Math.hypot(x, z), lift: y, charge: match.techniques.charge,
+          hp: defender.hp, force: event.force, launched: event.launched };
+      } finally { match.free(); }
+    });
+    const [normal, compact] = results;
+    assert.equal(compact.launched, normal.launched);
+    assert.ok(Math.abs(compact.hp - normal.hp) < 0.5, JSON.stringify(results));
+    assert.equal(compact.charge, normal.charge);
+    const power = force => Math.max(0.25, Math.min(1, (force - 16) / 11));
+    const base = force => normal.launched ? 2.8 + 2 * power(force) : Math.min(2.75, 0.22 + 0.135 * force);
+    assert.ok(Math.abs(compact.lift - (compact.launched ? 1.35 + 0.65 * power(compact.force) : 0)) < 0.05, JSON.stringify(results));
+    assert.ok(Math.abs((compact.speed / base(compact.force)) / (normal.speed / base(normal.force)) - 2) < 0.12,
+      JSON.stringify(results));
+  }
+});
+
 test('prediction moves only the local glove before confirmation and converges to the server pose', async () => {
   await preparePhysics();
   const character = findCharacter('yellow-piner');
@@ -318,7 +346,7 @@ test('prediction moves only the local glove before confirmation and converges to
   } finally { match.free(); }
 });
 
-test('LAN sends the same shortened arms, untangling and restored reach to both seats', { timeout: 15_000 }, async () => {
+test('LAN sends the same shortened and compact arms, untangling and restored reach to both seats', { timeout: 15_000 }, async () => {
   const server = await startLanServer({ port: 0, host: '127.0.0.1', makeMatch(random, options) {
     const match = newMatch(random, options);
     const step = match.step;
@@ -336,6 +364,8 @@ test('LAN sends the same shortened arms, untangling and restored reach to both s
     match.step = (input, ...args) => {
       reposition(1.28, 0.45);
       reposition(4.6, 1.09);
+      reposition(1.08, 1.83);
+      reposition(4.6, 2.59);
       return step(input, ...args);
     };
     return match;
@@ -368,6 +398,18 @@ test('LAN sends the same shortened arms, untangling and restored reach to both s
     const recovered = await host.get('state', e => e.state.time > 1.6 && e.state.fighters.every(fighter =>
       fighter.arms.every(arm => !arm.untangling && arm.reachScale > 0.99)));
     assert.deepEqual(await guest.get('state', e => e.state.time === recovered.state.time), recovered);
+    const compact = await host.get('state', e => e.state.time > 1.83 && e.state.fighters.every(fighter =>
+      fighter.clinch && fighter.clinchBlend > 0.95 && fighter.arms.every(arm => !arm.floorContactEnabled)));
+    assert.deepEqual(await guest.get('state', e => e.state.time === compact.state.time), compact);
+    replica.push(compact.state, 200, true);
+    for (const [i, fighter] of replica.render(200, 1).fighters.entries()) {
+      const confirmed = compact.state.fighters[i];
+      assert.ok(fighter.clinch && fighter.clinchBlend === confirmed.clinchBlend);
+      assert.deepEqual(armTip(fighter.arms[0]).link.translation().toArray(), confirmed.arms[0].links.at(-1));
+    }
+    const separated = await host.get('state', e => e.state.time > 2.59 && e.state.fighters.every(fighter =>
+      !fighter.clinch && fighter.clinchBlend === 0 && fighter.arms.every(arm => arm.reachScale === 1)));
+    assert.deepEqual(await guest.get('state', e => e.state.time === separated.state.time), separated);
   } finally { await server.close(); }
 });
 

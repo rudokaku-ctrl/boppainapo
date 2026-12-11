@@ -6,7 +6,7 @@ import { createVictory, frameVictoryCamera } from '../src/victory.js';
 import { createSetCelebration, frameSetCamera, setParticlePosition, SET_CELEBRATION_DURATION } from '../src/set-celebration.js';
 import test from 'node:test';
 import { PerspectiveCamera, Quaternion, Vector3 } from 'three';
-import { armTip, canControlFighter, CLOSE_ARM, fighterPosition, fighterRotation, FLOOR_AIM_ENTER, FLOOR_AIM_EXIT,
+import { armTip, canControlFighter, CLINCH_ARM, CLOSE_ARM, fighterPosition, fighterRotation, FLOOR_AIM_ENTER, FLOOR_AIM_EXIT,
   newMatch, preparePhysics, RING, shoulderPosition, STEP } from '../src/physics.js';
 import { CHARACTERS } from '../src/characters.js';
 import { centerAimDirection, directionToAim, firstPersonPosition } from '../src/aim.js';
@@ -759,6 +759,70 @@ test('a shortened fist still hits an opening and can be stopped by a close guard
       assert.ok(contact && contact.defender === 1);
       assert.ok(contact.point.distanceTo(pos(armTip(player.arms[0]).link)) < 0.5);
       assert.equal(defender.hp < 100, !guard);
+    } finally { match.free(); }
+  }
+});
+
+test('compact arms enter and leave smoothly, keep their contact geometry, and release clear of the floor', () => {
+  for (const guard of [false, true]) {
+    const match = newMatch(() => 0.5);
+    const [player, defender] = match.fighters;
+    const arm = player.arms[0];
+    const cover = { ...input(), yaw: guard ? Math.PI : 0 };
+    const punch = { ...input(), held: [true, false], pitch: -0.14 };
+    const distance = () => pos(armTip(arm).link).distanceTo(shoulderPosition(player, arm));
+    const radii = player.torso.radius() + defender.torso.radius();
+    function place(gap) {
+      for (const fighter of match.fighters) {
+        const z = (fighter.id === 0 ? 1 : -1) * (radii + gap) / 2;
+        const shift = new Vector3(0, 0, z - fighter.body.translation().z);
+        if (fighter === defender && !guard) fighter.body.setRotation(new Quaternion(), true);
+        for (const body of [fighter.body, ...fighter.arms.flatMap(arm => arm.links.map(({ link }) => link))]) {
+          body.setTranslation(pos(body).add(shift), true);
+          body.setLinvel(new Vector3(), true);
+        }
+      }
+    }
+    try {
+      place(0.22);
+      match.step(input(), false, cover);
+      assert.equal(player.clinch, false);
+      place(0.09);
+      match.step(input(), false, cover);
+      assert.ok(player.clinch && player.clinchBlend > 0 && player.clinchBlend < 0.25);
+      place(0.22);
+      match.step(input(), false, cover);
+      assert.ok(player.clinch);
+      place(0.09);
+      for (let i = 0; i < 100; i++) match.step(input(), false, cover);
+      assert.equal(player.clinchBlend, 1);
+      assert.ok(distance() < 0.70);
+      for (let i = 0; i < 20; i++) match.step({ ...punch, pitch: -1.3, yaw: 0.7 + i * 0.15 }, false, cover);
+      assert.ok(!arm.floorContactEnabled && !arm.grip && !arm.untangling);
+      for (let i = 0; i < 65; i++) match.step(input(), false, cover);
+      assert.equal(arm.extension, 0);
+      place(0.09);
+      const reports = [];
+      for (let i = 0; i < 40; i++) {
+        reports.push(...match.step(punch, false, cover));
+        if (player.clinch) assert.ok(distance() < CLINCH_ARM.punchReach + 0.31, String(distance()));
+      }
+      const contact = reports.find(report => report.type === (guard ? 'guard' : 'hit') && report.defender === 1);
+      assert.ok(contact, JSON.stringify(reports));
+      assert.equal(reports.filter(report => report.type === contact.type && report.attackId === contact.attackId).length, 1);
+      if (guard) assert.ok(reports.filter(report => report.type === 'hit').every(report => report.blocked));
+      else assert.ok(defender.hp < 100);
+      for (let i = 0; i < 45; i++) match.step(input(), false, cover);
+      assert.equal(arm.extension, 0);
+      place(0.09);
+      for (let i = 0; i < 50; i++) match.step(input(), false, cover);
+      assert.ok(player.clinch);
+      place(3.6);
+      match.step(punch, false, cover);
+      assert.ok(!player.clinch && player.clinchBlend > 0.7);
+      for (let i = 0; i < 90; i++) match.step(punch, false, cover);
+      assert.equal(player.clinchBlend, 0);
+      assert.ok(distance() > CLINCH_ARM.punchReach * 2);
     } finally { match.free(); }
   }
 });

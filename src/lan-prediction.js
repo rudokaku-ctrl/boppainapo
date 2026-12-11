@@ -7,7 +7,8 @@ const LIMIT = RING - 0.23;
 
 export function predictArm(points, arm, fighter, input, serverInput) {
   if (fighter.phase !== 'ready' || fighter.guardStunned || fighter.special || !input || !serverInput
-    || arm.grip || arm.planted || arm.untangling || arm.dashAttack === 'return') {
+    || arm.grip || arm.planted || arm.untangling || arm.dashAttack === 'return'
+    || (fighter.clinchBlend > 0 && !arm.dashAttack)) {
     return arm.extension;
   }
   const index = arm.side < 0 ? 0 : 1;

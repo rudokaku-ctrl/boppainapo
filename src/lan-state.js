@@ -30,7 +30,8 @@ export function snapshot(match) {
   return { time: match.time, winner: match.winner, timeStop: match.timeStop, fighters: match.fighters.map((fighter, i) => {
     const { hp, grounded, yaw, bodyYaw, pitch, phase, wobble, landing, leaves, tilt, knockback, special, dash } = fighter;
     return { hp, invulnerable: fighter.invulnerable, grounded, yaw, bodyYaw, pitch, phase, guardStunned: fighter.guardStunned, guardHits: fighter.guardHits,
-      guardBreak: fighter.guardBreak, wobble, landing, leaves: xyz(leaves), tilt: xyz(tilt),
+      guardBreak: fighter.guardBreak, clinch: fighter.clinch, clinchBlend: round(fighter.clinchBlend),
+      wobble, landing, leaves: xyz(leaves), tilt: xyz(tilt),
       timeLocked: Boolean(fighter.timeLocked), frozenAt: fighter.frozenAt ?? null,
       torso: xyz(fighter.body.translation()), rotation: quaternion(fighter.body.rotation()).toArray().map(round), velocity: xyz(fighter.body.linvel()),
       knockback: knockback && { large: knockback.large, guarded: knockback.guarded, origin: xyz(knockback.origin) }, charge: match.gauges[i].charge,
@@ -114,7 +115,8 @@ export function createReplica(characters) {
       if ((snap || confirmed.timeLocked) && id === seat) target.corrections.length = 0;
       Object.assign(fighter, properties, { hp: confirmed.hp, invulnerable: confirmed.invulnerable, phase: confirmed.phase, special: confirmed.special,
         timeLocked: confirmed.timeLocked, frozenAt: confirmed.frozenAt, guardStunned: confirmed.guardStunned, dash: confirmed.dash,
-        guardHits: confirmed.guardHits, guardBreak: confirmed.guardBreak,
+        guardHits: confirmed.guardHits, guardBreak: confirmed.guardBreak, clinch: confirmed.clinch,
+        clinchBlend: Math.max(confirmed.clinchBlend ?? 0, MathUtils.lerp(prior.clinchBlend ?? 0, next.clinchBlend ?? 0, Math.min(1, mix))),
         knockback: knockback && { ...knockback, origin: new Vector3(...knockback.origin) } });
       fighter.leaves.fromArray(leaves);
       fighter.tilt.fromArray(tilt);

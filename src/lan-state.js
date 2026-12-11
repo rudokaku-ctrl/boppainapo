@@ -31,6 +31,7 @@ export function snapshot(match) {
     const { hp, grounded, yaw, bodyYaw, pitch, phase, wobble, landing, leaves, tilt, knockback, special, dash } = fighter;
     return { hp, invulnerable: fighter.invulnerable, grounded, yaw, bodyYaw, pitch, phase, guardStunned: fighter.guardStunned, guardHits: fighter.guardHits,
       guardBreak: fighter.guardBreak, clinch: fighter.clinch, clinchBlend: round(fighter.clinchBlend),
+      wallArmBlend: round(fighter.wallArmBlend),
       wobble, landing, leaves: xyz(leaves), tilt: xyz(tilt),
       timeLocked: Boolean(fighter.timeLocked), frozenAt: fighter.frozenAt ?? null,
       torso: xyz(fighter.body.translation()), rotation: quaternion(fighter.body.rotation()).toArray().map(round), velocity: xyz(fighter.body.linvel()),
@@ -117,6 +118,7 @@ export function createReplica(characters) {
         timeLocked: confirmed.timeLocked, frozenAt: confirmed.frozenAt, guardStunned: confirmed.guardStunned, dash: confirmed.dash,
         guardHits: confirmed.guardHits, guardBreak: confirmed.guardBreak, clinch: confirmed.clinch,
         clinchBlend: Math.max(confirmed.clinchBlend ?? 0, MathUtils.lerp(prior.clinchBlend ?? 0, next.clinchBlend ?? 0, Math.min(1, mix))),
+        wallArmBlend: Math.max(confirmed.wallArmBlend ?? 0, MathUtils.lerp(prior.wallArmBlend ?? 0, next.wallArmBlend ?? 0, Math.min(1, mix))),
         knockback: knockback && { ...knockback, origin: new Vector3(...knockback.origin) } });
       fighter.leaves.fromArray(leaves);
       fighter.tilt.fromArray(tilt);

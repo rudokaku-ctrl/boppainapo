@@ -115,6 +115,50 @@ test('extended arms meet the ring wall while links stay attached during quick tu
   }
 });
 
+test('the wall and corner shorten arms facing into the ring and keep the floor grip available', () => {
+  const match = newMatch(seeded(), { practice: true });
+  const [player] = match.fighters;
+  const arm = player.arms[0];
+  const punch = { ...input(), held: [true, false] };
+  const reach = () => pos(armTip(arm).link).distanceTo(shoulderPosition(player, arm));
+  const edge = RING - player.torso.radius() - 0.17;
+  function place(x, z) {
+    const delta = new Vector3(x, player.body.translation().y, z).sub(pos(player.body));
+    for (const body of [player.body, ...player.arms.flatMap(arm => arm.links.map(({ link }) => link))]) {
+      body.setTranslation(pos(body).add(delta), true);
+      body.setLinvel(new Vector3(), true);
+    }
+  }
+  try {
+    stepFor(match, punch, 0.7);
+    const normalReach = reach();
+    assert.equal(player.wallArmBlend, 0);
+    place(0, edge);
+    match.step(punch, false);
+    assert.ok(player.wallArmBlend > 0 && player.wallArmBlend < 0.25);
+    stepFor(match, punch, 0.65);
+    assert.equal(player.wallArmBlend, 1);
+    assert.equal(player.clinch, false);
+    assert.ok(reach() < normalReach * 0.43, String(reach()));
+    place(edge, edge);
+    stepFor(match, { ...punch, yaw: Math.PI / 4 }, 0.65);
+    assert.equal(player.wallArmBlend, 1);
+    assert.ok(reach() < normalReach * 0.43);
+    stepFor(match, input(), 0.3);
+    const grab = { ...punch, yaw: Math.PI / 4, pitch: -1.08 };
+    stepFor(match, grab, 0.65);
+    assert.ok(arm.planted && arm.floorContactEnabled);
+    match.step({ ...grab, held: [false, false] }, false);
+    assert.ok(arm.grip);
+    place(0, 0);
+    match.step(punch, false);
+    assert.ok(player.wallArmBlend > 0.7 && player.wallArmBlend < 1);
+    stepFor(match, punch, 0.7);
+    assert.equal(player.wallArmBlend, 0);
+    assert.ok(reach() > normalReach * 0.90);
+  } finally { match.free(); }
+});
+
 test('a light player hit stays in first person and a hard hit can rebound off the wall', () => {
   // The small launch needs enough speed after the arm solver damps the injected velocity.
   for (const [speed, guarded] of [[4, false], [14, true], [8.6, false], [14, false]]) {

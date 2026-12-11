@@ -346,15 +346,16 @@ test('prediction moves only the local glove before confirmation and converges to
   } finally { match.free(); }
 });
 
-test('LAN sends the same shortened and compact arms, untangling and restored reach to both seats', { timeout: 15_000 }, async () => {
+test('LAN sends the same shortened arms at close range and near a wall, and restores reach for both seats', { timeout: 15_000 }, async () => {
   const server = await startLanServer({ port: 0, host: '127.0.0.1', makeMatch(random, options) {
     const match = newMatch(random, options);
     const step = match.step;
-    const reposition = (distance, at) => {
+    const reposition = (distance, at, playerX = 0) => {
       if (match.time < at || match.time - at >= 1 / 120) return;
       for (const fighter of match.fighters) {
         const z = (fighter.id === 0 ? distance : -distance) / 2;
-        const delta = new Vector3(0, 0, z - fighter.body.translation().z);
+        const x = fighter.id === 0 ? playerX : 0;
+        const delta = new Vector3(x - fighter.body.translation().x, 0, z - fighter.body.translation().z);
         for (const body of [fighter.body, ...fighter.arms.flatMap(arm => arm.links.map(part => part.link))]) {
           body.setTranslation(new Vector3().copy(body.translation()).add(delta), true);
           body.setLinvel(new Vector3(), true);
@@ -366,6 +367,8 @@ test('LAN sends the same shortened and compact arms, untangling and restored rea
       reposition(4.6, 1.09);
       reposition(1.08, 1.83);
       reposition(4.6, 2.59);
+      reposition(4.6, 3.20, RING - 0.68);
+      reposition(4.6, 4.05);
       return step(input, ...args);
     };
     return match;
@@ -410,6 +413,16 @@ test('LAN sends the same shortened and compact arms, untangling and restored rea
     const separated = await host.get('state', e => e.state.time > 2.59 && e.state.fighters.every(fighter =>
       !fighter.clinch && fighter.clinchBlend === 0 && fighter.arms.every(arm => arm.reachScale === 1)));
     assert.deepEqual(await guest.get('state', e => e.state.time === separated.state.time), separated);
+    const wall = await host.get('state', e => e.state.fighters[0].wallArmBlend > 0.95);
+    assert.equal(wall.state.fighters[1].wallArmBlend, 0);
+    assert.equal(wall.state.fighters[0].clinch, false);
+    assert.deepEqual(await guest.get('state', e => e.state.time === wall.state.time), wall);
+    replica.push(wall.state, 300, true);
+    const wallFighter = replica.render(300, 0).fighters[0];
+    assert.equal(wallFighter.wallArmBlend, wall.state.fighters[0].wallArmBlend);
+    assert.deepEqual(armTip(wallFighter.arms[0]).link.translation().toArray(), wall.state.fighters[0].arms[0].links.at(-1));
+    const away = await host.get('state', e => e.state.time > wall.state.time && e.state.fighters[0].wallArmBlend === 0);
+    assert.deepEqual(await guest.get('state', e => e.state.time === away.state.time), away);
   } finally { await server.close(); }
 });
 

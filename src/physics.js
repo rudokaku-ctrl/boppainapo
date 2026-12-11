@@ -54,7 +54,7 @@ export const CLOSE_ARM = {
   startDistance: 2.20,
   fullDistance: 1.25,
   maxHeightDifference: 1.15,
-  minReach: 0.48, // Minimum fraction of the extra reach above the resting arm length.
+  minReach: 0.44, // Minimum fraction of the extra reach above the resting arm length.
   shortenRate: 14,
   restoreRate: 9,
   stallTime: 0.24,
@@ -69,8 +69,13 @@ export const CLINCH_ARM = {
   shortenRate: 22,
   restoreRate: 13,
   restReach: 0.48,
-  punchReach: 0.96,
+  punchReach: 0.85,
   guardPush: 2,
+};
+const WALL_ARM = {
+  startGap: 0.97,
+  fullGap: 0.24,
+  floorReach: 0.65,
 };
 const LINEAR_DRAG = 0.72;
 export const BODY_Y = 0.86;
@@ -133,7 +138,7 @@ function makeFighter(world, contacts, id, z, yaw, character) {
     hp: stats.maxHp, invulnerable: false, special: null,
     dash: null, dashGesture: { phase: 'idle' },
     immuneUntil: 0, guardUntil: 0, guardStunned: false, guardHits: 0, lastGuardAt: -Infinity, guardBreak: null,
-    clinch: false, clinchBlend: 0,
+    clinch: false, clinchBlend: 0, wallArmBlend: 0,
     wobble: 0, landing: 0, tilt: v(), arms: [], timeLocked: false, frozenAt: null,
     foot, hull: [foot], grounded: true, phase: 'ready', phaseSince: 0,
     leaves: v(), leafVelocity: v(), previousVelocity: v() };
@@ -211,18 +216,27 @@ function followTorso(fighter) {
   armRoot.setNextKinematicRotation(rotation);
 }
 
-function clinchArm(fighter, arm) {
-  return fighter.phase === 'ready' && !fighter.special && !arm.dashAttack ? fighter.clinchBlend : 0;
+function compactArm(fighter, arm) {
+  return fighter.phase === 'ready' && !fighter.special && !arm.dashAttack
+    ? Math.max(fighter.clinchBlend, fighter.wallArmBlend) : 0;
+}
+
+function blendArmDistance(current, target) {
+  const rate = target > current ? CLINCH_ARM.shortenRate : CLINCH_ARM.restoreRate;
+  const next = current + (target - current) * (1 - Math.exp(-rate * STEP));
+  return Math.abs(target - next) < 0.002 ? target : next;
 }
 
 function steerArm(fighter, arm, held, pose = {}) {
   const { yaw = fighter.yaw, pitch = fighter.pitch, loose = false, swing = 0, specialReach = null,
     returnToGuard = false, shield = null, strikeDirection = null, strikeWeight = 1, sweepVelocity = null } = pose;
   const close = !loose && !specialReach && !fighter.special && fighter.phase === 'ready';
-  const compact = loose || specialReach ? 0 : clinchArm(fighter, arm);
-  const escaping = close && arm.untangling && !compact;
-  const floor = pose.floor && !escaping && !compact;
-  const floorCollision = !escaping && !compact && (pose.floorCollision ?? true);
+  const compact = loose || specialReach ? 0 : compactArm(fighter, arm);
+  const clinch = compact ? fighter.clinchBlend : 0;
+  const wallBlend = compact ? fighter.wallArmBlend : 0;
+  const escaping = close && arm.untangling && !clinch;
+  const floor = pose.floor && !escaping && !clinch;
+  const floorCollision = !escaping && !clinch && (pose.floorCollision ?? true);
   const previousExtension = arm.extension;
   const guidedReturn = !loose && (returnToGuard || (!held && !arm.grip && !specialReach
     && (previousExtension > 0 || arm.phase === 'return' || arm.phase === 'grip-release')));
@@ -255,8 +269,9 @@ function steerArm(fighter, arm, held, pose = {}) {
   const flatAim = yawRotation(yaw);
   const floorBlend = floor ? clamp((-pitch - 0.33) / 0.32, 0, 1) * clamp(extension * 2.5, 0, 1) : 0;
   const sightReach = (shoulder.y - 0.25) / Math.tan(Math.max(0.36, -pitch));
-  const flatReach = clamp(sightReach, 0.30 + 0.31 * smooth * reachScale,
+  const normalFlatReach = clamp(sightReach, 0.30 + 0.31 * smooth * reachScale,
     (0.47 + 1.90 * smooth * reachScale) * fighter.stats.reach);
+  const flatReach = normalFlatReach - wallBlend * Math.max(0, normalFlatReach - WALL_ARM.floorReach);
   const downReach = clamp(shoulder.y + 0.28, 0, 2.45);
   const toPlant = grip?.point.clone().sub(shoulder);
   const floorLength = Math.hypot(flatReach, Math.max(0, downReach - 0.35));
@@ -264,7 +279,7 @@ function steerArm(fighter, arm, held, pose = {}) {
   const length = specialReach ? Math.max(0.48, specialReach.length()) : reach + (targetLength - reach) * (grip ? 1 : floorBlend);
   const gap = (length - (escaping ? Math.max(0, length - 1.30 * fighter.stats.reach) * arm.escapeBlend : 0)) / SEGMENTS;
   const escapeDirection = escaping ? v(arm.side * 0.52, -0.18, -0.55).applyQuaternion(yawRotation(fighter.bodyYaw)) : null;
-  const reachPlane = fighter.closeAxis && Math.max(fighter.reachPlane + compact * 0.02, shoulder.dot(fighter.closeAxis) + 0.25);
+  const reachPlane = fighter.closeAxis && Math.max(fighter.reachPlane + clinch * 0.02, shoulder.dot(fighter.closeAxis) + 0.25);
   const bodyVelocity = from(fighter.body.linvel());
   const dampSwing = !loose && !specialReach && !grip;
   const settledReturn = guidedReturn && dampSwing ? clamp(1 - extension / 0.60, 0, 1) : 0;
@@ -297,10 +312,15 @@ function steerArm(fighter, arm, held, pose = {}) {
     if (close && fighter.closeAxis && !grip && !shield && !returnToGuard && extension > 0.12) {
       // At close range aim within the opponent's near side rather than around their back.
       const overreach = positionGoal.dot(fighter.closeAxis) - reachPlane;
-      if (overreach > 0) positionGoal.addScaledVector(fighter.closeAxis, -overreach * Math.max(compact, closeBlend));
+      if (overreach > 0) positionGoal.addScaledVector(fighter.closeAxis, -overreach * Math.max(clinch, closeBlend));
     }
     const size = i === SEGMENTS - 1 ? radius * arm.fistScale : radius;
-    if (compact) positionGoal.y = Math.max(positionGoal.y, size + 0.12);
+    if (compact && !floor && !grip) positionGoal.y = Math.max(positionGoal.y, size + 0.12);
+    if (wallBlend) {
+      const limit = RING - size - 0.04;
+      positionGoal.x = clamp(positionGoal.x, -limit, limit);
+      positionGoal.z = clamp(positionGoal.z, -limit, limit);
+    }
     if (escaping) {
       const path = escapeDirection.clone().multiplyScalar(t).add(shoulder);
       positionGoal.lerp(path, arm.escapeBlend);
@@ -337,9 +357,9 @@ function steerArm(fighter, arm, held, pose = {}) {
       const stability = (2.4 + (4.9 + 2.7 * settledReturn) * t) * fighter.stats.armDamping;
       acceleration.addScaledVector(lateral, -stability * (1 - 0.65 * floorBlend));
     }
-    if (compact && !shield) {
+    if (compact && !shield && !grip) {
       const radial = position.clone().sub(shoulder);
-      const excess = radial.length() - (reach + 0.10) * t;
+      const excess = radial.length() - (length + 0.10) * t;
       if (excess > 0) {
         radial.normalize();
         acceleration.addScaledVector(radial, -compact * (260 * excess + 13 * Math.max(0, relativeVelocity.dot(radial))));
@@ -426,7 +446,7 @@ function steerAimedArm(fighter, arm, held, yaw, pitch, time, floor, pickAim, ver
     if (fighter.dash && !fighter.special && fighter.phase === 'ready') arm.dashAttack = 'strike';
     else if (fighter.arms.some(other => other !== arm && other.dashAttack)) held = false;
   }
-  const compact = clinchArm(fighter, arm);
+  const clinch = compactArm(fighter, arm) && fighter.clinchBlend;
   const turn = shortestArmTurn(arm.aimYaw, yaw);
   const tilt = pitch - arm.aimPitch;
   const down = Math.max(0, -tilt);
@@ -461,12 +481,12 @@ function steerAimedArm(fighter, arm, held, yaw, pitch, time, floor, pickAim, ver
   arm.holding = held;
   arm.lastYaw = yaw;
   arm.lastPitch = pitch;
-  const floorRelease = floor && !compact && !arm.aimedAtOpponent && heldTime > 0.25;
+  const floorRelease = floor && !clinch && !arm.aimedAtOpponent && heldTime > 0.25;
   // Blend into the separate floor-grab motion after a sustained look down.
-  arm.wantsGrip = held && !compact && arm.lookingDown && (!arm.strikeDirection || floorRelease);
-  if (arm.grip && (compact || held || !arm.lookingDown || time >= arm.grip.until)) arm.grip = null;
+  arm.wantsGrip = held && !clinch && arm.lookingDown && (!arm.strikeDirection || floorRelease);
+  if (arm.grip && (clinch || held || !arm.lookingDown || time >= arm.grip.until)) arm.grip = null;
   // A release anchors the actual contact location from the last physics step.
-  if (released && !compact && !arm.untangling && arm.lookingDown && arm.planted && arm.extension > 0.28
+  if (released && !clinch && !arm.untangling && arm.lookingDown && arm.planted && arm.extension > 0.28
     && time >= arm.nextGrip && time - arm.bounceAt >= 0.085) {
     arm.grip = { point: from(armTip(arm).link.translation()), start: time,
       until: time + GRIP_RELEASE_TIME * fighter.stats.grip * fighter.stats.releaseGrip };
@@ -1304,6 +1324,7 @@ export function newMatch(random = Math.random, { practice = false, character = D
     fighter.body.setAngvel(zero, true);
     fighter.pitch = 0;
     fighter.yaw = fighter.bodyYaw = yaw;
+    fighter.wallArmBlend = 0;
     move.yaw = yaw;
     for (const arm of fighter.arms) {
       const shoulder = shoulderPosition(fighter, arm);
@@ -1618,7 +1639,8 @@ export function newMatch(random = Math.random, { practice = false, character = D
         && (bypassGuard(first, second) || bypassGuard(second, first))) return R.SolverFlags.EMPTY;
       // Combat still reads the contact geometry, but compact arms cannot trap either body.
       if (first && second && first.fighter !== second.fighter
-        && ((first.arm && clinchArm(first.fighter, first.arm)) || (second.arm && clinchArm(second.fighter, second.arm)))) {
+        && ((first.arm && first.fighter.clinchBlend && compactArm(first.fighter, first.arm))
+          || (second.arm && second.fighter.clinchBlend && compactArm(second.fighter, second.arm)))) {
         return R.SolverFlags.EMPTY;
       }
       if (first && second && first.fighter !== second.fighter && first.fighter.closeAxis && second.fighter.closeAxis) {
@@ -1788,7 +1810,7 @@ export function newMatch(random = Math.random, { practice = false, character = D
       if (defender.invulnerable) continue;
       for (const arm of attacker.arms) {
         const attempt = arm.attackAttempt;
-        if (!(attempt?.dash || attempt?.clinch) || attempt.hit || !normalAttack(arm, attacker)
+        if (!(attempt?.dash || attempt?.compact) || attempt.hit || !normalAttack(arm, attacker)
           || (attempt.guarded && (attempt.dash || attempt.shieldUntil < time))) continue;
         const sweepGuard = !attempt.guarded && (arm.impactLevel !== MAX_IMPACT_LEVEL || attempt.dash);
         const targets = [
@@ -1878,7 +1900,7 @@ export function newMatch(random = Math.random, { practice = false, character = D
           }
           continue;
         }
-        if (attempt.clinch || !arm.guardContacts.size) continue;
+        if (attempt.compact || !arm.guardContacts.size) continue;
         for (const target of arm.guardContacts) {
           const defender = target.fighter;
           if (!guarding(defender, target.arm)) continue;
@@ -1906,9 +1928,9 @@ export function newMatch(random = Math.random, { practice = false, character = D
       const attempt = arm.attackAttempt;
       const dashAttack = Boolean(attempt?.dash);
       const powered = arm.impactLevel === MAX_IMPACT_LEVEL && !dashAttack;
-      const sweptAttack = dashAttack || attempt?.clinch;
+      const sweptAttack = dashAttack || attempt?.compact;
       if (!attempt || attempt.hit || (attempt.guarded && attempt.guardArms) || (sweptAttack && !sweep)
-        || (attempt.guarded && (dashAttack || (attempt.clinch && attempt.shieldUntil < time)))) continue;
+        || (attempt.guarded && (dashAttack || (attempt.compact && attempt.shieldUntil < time)))) continue;
       const targetCenter = from(target.collider.translation());
       const point = sweep?.point ?? from(attacker.link.translation());
       const direction = sweep?.direction ?? targetCenter.clone().sub(point).normalize();
@@ -2010,16 +2032,15 @@ export function newMatch(random = Math.random, { practice = false, character = D
   }
 
   function updateCloseArms() {
-    if (fighters.length < 2) return;
     const positions = fighters.map(fighterPosition);
-    const between = positions[1].clone().sub(positions[0]);
+    const between = positions[1]?.clone().sub(positions[0]) ?? v();
     const distance = Math.hypot(between.x, between.z);
-    const nearby = winner === null && Math.abs(between.y) < CLOSE_ARM.maxHeightDifference
+    const nearby = fighters.length === 2 && winner === null && Math.abs(between.y) < CLOSE_ARM.maxHeightDifference
       && fighters.every(fighter => fighter.phase === 'ready' && !fighter.timeLocked && !fighter.special);
     const proximity = nearby ? clamp((CLOSE_ARM.startDistance - distance)
       / (CLOSE_ARM.startDistance - CLOSE_ARM.fullDistance), 0, 1) : 0;
     const pressure = proximity ** 2 * (3 - 2 * proximity);
-    const gap = distance - fighters[0].torso.radius() - fighters[1].torso.radius();
+    const gap = distance - fighters[0].torso.radius() - (fighters[1]?.torso.radius() ?? 0);
     const clinch = nearby && Math.abs(between.y) < CLINCH_ARM.maxHeightDifference
       && gap <= (fighters[0].clinch ? CLINCH_ARM.exitGap : CLINCH_ARM.enterGap);
     for (const fighter of fighters) {
@@ -2027,26 +2048,31 @@ export function newMatch(random = Math.random, { practice = false, character = D
       const axis = between.clone().setY(0).normalize().multiplyScalar(fighter.id === 0 ? 1 : -1);
       fighter.closePressure = pressure;
       fighter.closeAxis = pressure > 0 && distance > 0.001 ? axis : null;
-      fighter.reachPlane = positions[1 - fighter.id].dot(axis) + 0.05;
+      fighter.reachPlane = fighter.closeAxis ? positions[1 - fighter.id].dot(axis) + 0.05 : 0;
       fighter.clinch = clinch;
-      const rate = clinch ? CLINCH_ARM.shortenRate : CLINCH_ARM.restoreRate;
-      fighter.clinchBlend += (Number(clinch) - fighter.clinchBlend) * (1 - Math.exp(-rate * STEP));
-      if (Math.abs(Number(clinch) - fighter.clinchBlend) < 0.002) fighter.clinchBlend = Number(clinch);
+      const position = positions[fighter.id];
+      const wallGap = RING - Math.max(Math.abs(position.x), Math.abs(position.z)) - fighter.torso.radius();
+      const nearWall = clamp((WALL_ARM.startGap - wallGap) / (WALL_ARM.startGap - WALL_ARM.fullGap), 0, 1);
+      // The teleport intentionally lands at a wall and leaves a window to counterattack.
+      const teleportActive = timeStop?.owner === fighter.id && time < timeStop.endsAt;
+      const wallTarget = teleportActive ? 0 : nearWall ** 2 * (3 - 2 * nearWall);
+      fighter.clinchBlend = blendArmDistance(fighter.clinchBlend, Number(clinch));
+      fighter.wallArmBlend = blendArmDistance(fighter.wallArmBlend, wallTarget);
       for (const arm of fighter.arms) {
-        const compact = clinchArm(fighter, arm);
-        if (compact) {
+        const clinchArm = compactArm(fighter, arm) && fighter.clinchBlend;
+        if (clinchArm) {
           arm.grip = null;
           arm.wantsGrip = false;
           arm.escapeUntil = 0;
         }
-        arm.untangling = Boolean(!compact && fighter.closeAxis && time < arm.escapeUntil);
+        arm.untangling = Boolean(!clinchArm && fighter.closeAxis && time < arm.escapeUntil);
         arm.escapeBlend = arm.untangling
           ? clamp((arm.escapeUntil - time) / 0.08, 0, 1) * clamp((time + CLOSE_ARM.escapeTime - arm.escapeUntil) / 0.05, 0, 1) : 0;
         const target = 1 - (1 - CLOSE_ARM.minReach) * Math.max(pressure, arm.escapeBlend);
         const rate = target < arm.reachScale ? CLOSE_ARM.shortenRate : CLOSE_ARM.restoreRate;
         arm.reachScale += (target - arm.reachScale) * (1 - Math.exp(-rate * STEP));
         if (Math.abs(target - arm.reachScale) < 0.001) arm.reachScale = target;
-        const soften = Boolean(compact || fighter.guardBreak || (fighter.closeAxis && (pressure >= 0.45 || arm.untangling)));
+        const soften = Boolean(clinchArm || fighter.guardBreak || (fighter.closeAxis && (pressure >= 0.45 || arm.untangling)));
         if (soften !== Boolean(arm.softContacts)) {
           arm.softContacts = soften;
           for (const { collider, kind } of arm.links) {
@@ -2059,7 +2085,8 @@ export function newMatch(random = Math.random, { practice = false, character = D
   }
 
   function checkArmTangle(fighter, arm) {
-    if (!fighter.closeAxis || clinchArm(fighter, arm) || fighter.guardBreak || arm.untangling || time < arm.nextEscape || arm.phase === 'guard') {
+    if (!fighter.closeAxis || (fighter.clinchBlend && compactArm(fighter, arm))
+      || fighter.guardBreak || arm.untangling || time < arm.nextEscape || arm.phase === 'guard') {
       arm.stall = null;
       return;
     }
@@ -2283,12 +2310,12 @@ export function newMatch(random = Math.random, { practice = false, character = D
         else if (!arm.attackAttempt && arm.extension >= ATTACK_EXTENSION) {
           arm.attackAttempt = { attackId: ++nextAttackId, guarded: false, shieldUntil: -Infinity };
         }
-        if (arm.attackAttempt && clinchArm(fighter, arm)) arm.attackAttempt.clinch = true;
+        if (arm.attackAttempt && compactArm(fighter, arm)) arm.attackAttempt.compact = true;
         for (const part of arm.links) part.velocity = from(part.link.linvel());
       }
     }
     let flySweeps, clashes, punchSweeps;
-    if (cpu && fighters.some(fighter => fighter.arms.some(arm => arm.dashAttack === 'strike' || arm.attackAttempt?.clinch)
+    if (cpu && fighters.some(fighter => fighter.arms.some(arm => arm.dashAttack === 'strike' || arm.attackAttempt?.compact)
       || ascending(fighter) || fighter.special?.phase === 'windup'
       || ['strike', 'dash', 'spin'].includes(fighter.special?.phase))) {
       world.propagateModifiedBodyPositionsToColliders();
